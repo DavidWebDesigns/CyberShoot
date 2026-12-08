@@ -50,6 +50,39 @@
       #server-status[data-state='closed'] {
         color: #ff3b6b;
       }
+      #hud .dim {
+        color: #8a80b8;
+      }
+      #help {
+        position: fixed;
+        left: 12px;
+        bottom: 12px;
+        padding: 8px 10px;
+        font: 12px/1.6 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+        color: #c9bfff;
+        background: rgba(10, 8, 24, 0.62);
+        border-left: 2px solid #19f5e1;
+        pointer-events: none;
+        user-select: none;
+      }
+      #help kbd {
+        color: #19f5e1;
+        font: inherit;
+      }
+      #loading {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        font: 16px ui-monospace, 'Cascadia Mono', Consolas, monospace;
+        letter-spacing: 0.2em;
+        color: #19f5e1;
+        text-shadow: 0 0 8px #19f5e1;
+        pointer-events: none;
+      }
+      #loading[hidden] {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -58,7 +91,14 @@
       <div class="title">CYBERSHOOT</div>
       <div id="server-status" data-state="connecting">Servidor: conectando…</div>
       <div id="fps">FPS —</div>
+      <div id="world-stats" class="dim"></div>
+      <div id="place"></div>
     </div>
+    <div id="help">
+      <kbd>Clic</kbd> capturar mouse · <kbd>Esc</kbd> soltar · <kbd>WASD</kbd> mover · <kbd>Espacio</kbd>/<kbd>C</kbd> subir/bajar ·
+      <kbd>Shift</kbd> rápido · <kbd>1</kbd>–<kbd>9</kbd> lugares
+    </div>
+    <div id="loading">GENERANDO MAPA…</div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

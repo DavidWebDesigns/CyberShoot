@@ -1,0 +1,232 @@
+import { Block, BLOCK_TABLE_SIZE, type BlockId } from '@cybershoot/shared/blocks';
+import { ENV_EMISSIVE_MAX } from '@cybershoot/shared/constants';
+import type { LightTint } from '@cybershoot/shared/maps/mapDef';
+
+// Todo el estilo visual del juego: colores, neones, luz, niebla, cielo, agua (docs/arte.md).
+// Se ajusta aquí sin tocar la lógica. Este archivo es solo datos (sin Three.js) porque
+// también lo usa el Web Worker que calcula la luz.
+//
+// El tema `nightVision` (verde sobre negro) llega en la fase 3, junto con la tecla V.
+
+// ── Paleta del mundo (docs/arte.md → "Paleta del mundo") ───────────
+
+export const PALETTE = {
+  skyZenith: '#0B0D1F',
+  skyHorizon: '#2A1745',
+  concreteDark: '#1C2030',
+  concreteMid: '#262B3D',
+  concreteLight: '#30364A',
+  metal: '#2B3245',
+  wetFloor: '#151826',
+  neonMagenta: '#FF2BD6',
+  neonTurquoise: '#19F5E1',
+  neonAcid: '#E6FF3B',
+  neonViolet: '#8A5CFF',
+  ambient: '#3A3F7A',
+  fog: '#1A1630',
+} as const;
+
+/** Color de cada tinte de luz del escenario (los neones tiñen la luz por voxel). */
+export const LIGHT_TINTS: Record<LightTint, string> = {
+  magenta: PALETTE.neonMagenta,
+  turquoise: PALETTE.neonTurquoise,
+  acid: PALETTE.neonAcid,
+  violet: PALETTE.neonViolet,
+  cold: '#C8D2F0',
+};
+
+// ── Bloques ─────────────────────────────────────────────────────────
+
+/** Patrones que el shader del mundo dibuja sobre las caras (por posición en el mundo). */
+export const BlockPattern = {
+  NONE: 0,
+  /** Juntas de paneles cada `panel` voxeles (concreto prefabricado, losas). */
+  PANELS: 1,
+  /** Grid holográfico tenue en cada borde de voxel (pisos y paredes técnicas). */
+  GRID: 2,
+  /** Nervaduras verticales (contenedores, chapa). */
+  RIBS: 3,
+  /** Anillos cada `panel` voxeles (tubos). */
+  RINGS: 4,
+  /** Malla de alambre en rombos (recortado). */
+  FENCE: 5,
+  /** Rejilla de huecos cuadrados (recortado). */
+  GRATE: 6,
+  /** Baranda: barra arriba y postes (recortado). */
+  RAILING: 7,
+  /** Escalera de mano: peldaños y largueros (recortado). */
+  LADDER: 8,
+  /** Pantalla con líneas de escaneo animadas (emisivo). */
+  SCREEN: 9,
+  /** Tubo de neón: núcleo más claro en el centro de la cara (emisivo). */
+  NEON: 10,
+} as const;
+
+export interface BlockStyle {
+  color: string;
+  pattern?: (typeof BlockPattern)[keyof typeof BlockPattern];
+  /** Tamaño de panel o anillo, en voxeles. */
+  panel?: number;
+  /** Brillo propio de 0 a 1 (se multiplica por ENV_EMISSIVE_MAX). */
+  emissive?: number;
+  /** Luz que emite hacia el cálculo por voxel. */
+  light?: { level: number; tint: LightTint };
+  /** Piso mojado: charcos que reflejan la luz de los neones (0–1). */
+  wet?: number;
+  /** Probabilidad (0–1) de que cada voxel de este bloque parpadee de vez en cuando. */
+  flicker?: number;
+}
+
+export const BLOCK_STYLES: Partial<Record<BlockId, BlockStyle>> = {
+  [Block.DIRT]: { color: '#1B1A24' },
+  [Block.GRAVEL]: { color: '#23232F' },
+  [Block.ASPHALT]: { color: '#16171F', wet: 0.6 },
+  [Block.ROAD_LINE]: { color: '#5A5E3A', wet: 0.4 },
+  [Block.FLOOR_WET]: { color: PALETTE.wetFloor, pattern: BlockPattern.PANELS, panel: 8, wet: 1 },
+  [Block.TECH_FLOOR]: { color: '#181B2B', pattern: BlockPattern.GRID, wet: 0.5 },
+
+  [Block.CONCRETE_DARK]: { color: PALETTE.concreteDark, pattern: BlockPattern.PANELS, panel: 4 },
+  [Block.CONCRETE_MID]: { color: PALETTE.concreteMid, pattern: BlockPattern.PANELS, panel: 4 },
+  [Block.CONCRETE_LIGHT]: { color: PALETTE.concreteLight, pattern: BlockPattern.PANELS, panel: 4 },
+  [Block.TECH_WALL]: { color: '#1E2236', pattern: BlockPattern.GRID },
+  [Block.ROOF]: { color: '#1A1D2B', pattern: BlockPattern.PANELS, panel: 6 },
+  [Block.METAL]: { color: PALETTE.metal },
+  [Block.METAL_PLATE]: { color: '#262C3E', pattern: BlockPattern.PANELS, panel: 2 },
+  [Block.PIPE]: { color: '#2E3448', pattern: BlockPattern.RINGS, panel: 4 },
+  [Block.TANK]: { color: '#2A3044', pattern: BlockPattern.RIBS },
+
+  [Block.SHELF]: { color: '#323A52' },
+  [Block.CRATE]: { color: '#3A3346', pattern: BlockPattern.PANELS, panel: 2 },
+  [Block.CRATE_DARK]: { color: '#262434', pattern: BlockPattern.PANELS, panel: 2 },
+  [Block.PALLET]: { color: '#3B3530' },
+  [Block.CONTAINER_RUST]: { color: '#4A2A2C', pattern: BlockPattern.RIBS },
+  [Block.CONTAINER_TEAL]: { color: '#1F3D44', pattern: BlockPattern.RIBS },
+  [Block.CONTAINER_OCHRE]: { color: '#4A3F24', pattern: BlockPattern.RIBS },
+  [Block.CONTAINER_SLATE]: { color: '#2C3350', pattern: BlockPattern.RIBS },
+  [Block.VEHICLE]: { color: '#3A3F55' },
+  [Block.VEHICLE_DARK]: { color: '#191B26' },
+  [Block.ROCK]: { color: '#2A2833' },
+  [Block.RUBBLE]: { color: '#2C2E3A' },
+
+  [Block.FENCE]: { color: '#4A5068', pattern: BlockPattern.FENCE },
+  [Block.GRATE]: { color: '#3A4058', pattern: BlockPattern.GRATE },
+  [Block.RAILING]: { color: '#4A5068', pattern: BlockPattern.RAILING },
+  [Block.LADDER]: { color: '#596079', pattern: BlockPattern.LADDER },
+
+  [Block.WATER]: { color: '#0A1A2A' },
+
+  [Block.NEON_MAGENTA]: { color: PALETTE.neonMagenta, pattern: BlockPattern.NEON, emissive: 1, light: { level: 12, tint: 'magenta' } },
+  [Block.NEON_TURQUOISE]: { color: PALETTE.neonTurquoise, pattern: BlockPattern.NEON, emissive: 1, light: { level: 12, tint: 'turquoise' } },
+  [Block.NEON_ACID]: { color: PALETTE.neonAcid, pattern: BlockPattern.NEON, emissive: 1, light: { level: 11, tint: 'acid' } },
+  [Block.NEON_VIOLET]: { color: PALETTE.neonViolet, pattern: BlockPattern.NEON, emissive: 1, light: { level: 12, tint: 'violet' } },
+  [Block.LAMP_COLD]: { color: '#D8E6FF', pattern: BlockPattern.NEON, emissive: 1, light: { level: 14, tint: 'cold' }, flicker: 0.12 },
+  [Block.LABEL_LIGHT]: { color: PALETTE.neonTurquoise, emissive: 0.8, light: { level: 6, tint: 'turquoise' } },
+  [Block.SCREEN]: { color: '#5A3CFF', pattern: BlockPattern.SCREEN, emissive: 0.9, light: { level: 9, tint: 'violet' } },
+};
+
+/** Color de un bloque sin estilo definido (rosa chillón para que se note el olvido). */
+export const MISSING_BLOCK_COLOR = '#FF00FF';
+
+// ── Tema nocturno ───────────────────────────────────────────────────
+
+export interface WorldTheme {
+  sky: { zenith: string; horizon: string; below: string; horizonBand: number };
+  fog: {
+    color: string;
+    /** Inicio y fin de la niebla como fracción de la distancia de visión. */
+    start: number;
+    end: number;
+    /** Cuánto resisten la niebla los neones (0 = nada, 1 = la ignoran). */
+    emissiveResist: number;
+  };
+  /** Luz ambiental: `tint` = cuánto tiñe del color (0 = blanca, 1 = color puro). */
+  ambient: { color: string; tint: number; strength: number };
+  /** Luz por voxel: brillo = (nivel / 15) ^ gamma × strength. */
+  voxelLight: { strength: number; gamma: number };
+  /** Sombreado facetado por cara: +X, −X, +Y, −Y, +Z, −Z. */
+  faceShade: readonly [number, number, number, number, number, number];
+  /** Oscurecimiento máximo por oclusión ambiental (0–1). */
+  aoStrength: number;
+  /** Variación de brillo de cada voxel (efecto facetado). */
+  cellJitter: number;
+  /** Cuánto oscurecen las juntas de paneles. */
+  seamDarken: number;
+  /** Grid holográfico de pisos y paredes técnicas. */
+  grid: { color: string; strength: number };
+  /** Reflejo falso de los neones en pisos mojados. */
+  wet: { reflect: number; puddleScale: number };
+  /** Brillo máximo de los neones del escenario (docs/constantes.md). */
+  emissiveMax: number;
+  water: { deep: string; shallow: string; alpha: number; reflect: number; ripple: number };
+}
+
+export const NIGHT_THEME: WorldTheme = {
+  sky: { zenith: PALETTE.skyZenith, horizon: PALETTE.skyHorizon, below: PALETTE.fog, horizonBand: 0.18 },
+  fog: { color: PALETTE.fog, start: 0.08, end: 0.95, emissiveResist: 0.35 },
+  ambient: { color: PALETTE.ambient, tint: 0.55, strength: 1.0 },
+  voxelLight: { strength: 1.7, gamma: 1.8 },
+  faceShade: [0.78, 0.72, 1.0, 0.5, 0.86, 0.66],
+  aoStrength: 0.55,
+  cellJitter: 0.1,
+  seamDarken: 0.35,
+  grid: { color: '#7A5CFF', strength: 0.45 },
+  wet: { reflect: 0.9, puddleScale: 0.09 },
+  emissiveMax: ENV_EMISSIVE_MAX,
+  water: { deep: '#050B18', shallow: '#123049', alpha: 0.82, reflect: 1.1, ripple: 1 },
+};
+
+// ── Letrero faro y siluetas de ciudad ─────────────────────────────
+
+/** Letreros de neón gigantes (MapDef.beaconSigns): se ven desde todo el mapa para orientarse. */
+export const BEACON_STYLE = {
+  /** Tamaño de cada píxel del letrero (m) y grosor de la placa. */
+  pixelM: 1.25,
+  pixelFill: 0.86,
+  depthM: 0.5,
+  /** Margen de la placa oscura alrededor del texto (en píxeles). */
+  plateMarginPx: 1,
+  plateColor: '#0B0A16',
+  /** Giro lento para que se lea desde cualquier lado (rad/s). */
+  spinRadS: 0.12,
+  /** Pulso suave del brillo. */
+  pulse: 0.12,
+  pulseHz: 0.35,
+  /** Niebla: llega a `fogMax` a `fogDistanceM`; nunca lo tapa del todo. */
+  fogDistanceM: 900,
+  fogMax: 0.55,
+} as const;
+
+/** Ciudad lejana alrededor del mapa: solo siluetas con ventanas, sin colisión. */
+export const SKYLINE_STYLE = {
+  seed: 4242,
+  count: 230,
+  /** Distancia al centro del mapa (m). */
+  ringMinM: 1300,
+  ringMaxM: 2100,
+  widthM: [30, 110] as const,
+  heightM: [50, 300] as const,
+  /** Los edificios más lejanos tienden a ser más altos. */
+  heightByDistance: 0.6,
+  color: '#0D0A1A',
+  /** Bruma: la base se funde con la niebla hasta esta altura (m). */
+  hazeHeightM: 140,
+  /** Ventanas: celda (ancho × alto en m), fracción encendida y brillo. */
+  windowCellM: [5, 4] as const,
+  windowLit: 0.09,
+  windowBrightness: 0.45,
+  windowColors: ['#C8D2F0', '#FF2BD6', '#19F5E1', '#FFB45C', '#8A5CFF'] as const,
+  /** Fracción de edificios con una franja de neón cerca de la azotea. */
+  accentChance: 0.3,
+  accentBrightness: 0.5,
+} as const;
+
+// ── Tablas para el shader y el worker ──────────────────────────────
+
+/** Luz que emite cada id de bloque (R4 G4 B4 empaquetado; 0 = no emite). */
+export function blockEmissionTable(tintToPacked: (hex: string, level: number) => number): Uint16Array {
+  const table = new Uint16Array(BLOCK_TABLE_SIZE);
+  for (const [id, style] of Object.entries(BLOCK_STYLES)) {
+    if (style.light) table[Number(id)] = tintToPacked(LIGHT_TINTS[style.light.tint], style.light.level);
+  }
+  return table;
+}

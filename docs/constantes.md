@@ -23,9 +23,11 @@ Todos estos valores viven en `shared/constants.ts` (y las armas en `shared/weapo
 | `VOXEL_SIZE_M` | 0.5 |
 | `MAP_HEIGHT_VOXELS` | 64 (32 m) |
 | `CHUNK_SIZE` | 32³ |
-| `VIEW_DISTANCE_M` | 200 (PC) / 100 (Móvil, preset Bajo) |
-| Núcleo de la bodega (modos rápidos) | ~100 × 70 m |
-| Nivel de luz por voxel | 0–15 |
+| `MAP_SIZE_VOXELS` | 2000 (= `MAP_SIZE_M` / `VOXEL_SIZE_M`) |
+| `VIEW_DISTANCE_M` / `VIEW_DISTANCE_LOW_M` | 200 (PC) / 100 (Móvil, preset Bajo) |
+| `WAREHOUSE_CORE_SIZE_M` (núcleo de la bodega, modos rápidos) | ~100 × 70 m |
+| `LIGHT_LEVEL_MAX` (nivel de luz por voxel) | 0–15 |
+| Suelo del mapa 1 (`groundLevel`) | y = 12 voxeles (6 m): el agua y el túnel quedan por debajo |
 
 ## Jugador
 | Constante | Valor |

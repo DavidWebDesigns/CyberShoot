@@ -6,6 +6,8 @@ import { defineConfig } from 'vite';
 // `npm run build` genera client/dist, que el servidor sirve en producción.
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
+  // El worker del mundo (client/world/meshWorker.ts) es un módulo ES.
+  worker: { format: 'es' },
   build: {
     outDir: 'dist',
     emptyOutDir: true,

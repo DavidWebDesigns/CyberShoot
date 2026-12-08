@@ -2,28 +2,27 @@
 
 ## Formato de mapas
 
-Cada mapa es un módulo en `shared/maps/` que exporta:
+Cada mapa es un módulo en `shared/maps/` registrado en `shared/maps/index.ts`. Cliente y servidor corren el mismo `build`, así el mapa nunca viaja por la red. **Todas las posiciones y cajas están en voxeles** (1 voxel = `VOXEL_SIZE_M`); las cajas son semiabiertas (incluyen `min`, excluyen `max`).
+
+Lo que ya existe (fase 1):
 
 ```ts
 interface MapDef {
   id: string;
   name: string;
-  size: { x: number; y: number; z: number };  // en voxeles
-  build(grid: VoxelGrid): void;               // genera los voxeles por código
-  palette: Record<number, string>;            // id de bloque → color
-  spawns: { teamA: Vec3[]; teamB: Vec3[] };
-  weaponSpawnPoints: Vec3[];                   // 40+ puntos candidatos repartidos por todo el mapa (el sistema elige al azar)
-  ffaSpawns: Vec3[];                           // 30+ spawns repartidos para Último en pie
-  botWaypoints: { pos: Vec3; links: number[] }[]; // grafo de navegación para bots
-  zoneCenterCandidates: Vec3[];                // posibles centros finales de la zona
-  hillZones: { center: Vec3; size: Vec3 }[];   // zonas para Rey de la Colina
-  lights: { pos: Vec3; level: number }[];      // fuentes de luz para el cálculo por voxel
-  darkZones: { min: Vec3; max: Vec3 }[];       // volúmenes sin luz (visión nocturna)
-  medkitPoints: Vec3[];                        // 25+ puntos de botiquín, muchos escondidos
-  water: { min: Vec3; max: Vec3 }[];           // pozo y canal
-  playAreas: Record<ModeId, { min: Vec3; max: Vec3 }>; // área jugable por modo
+  size: Vec3;                       // en voxeles
+  groundLevel: number;              // primera capa de aire sobre el terreno plano
+  build(grid: VoxelGrid): void;     // genera los voxeles por código, con semillas fijas
+  lights: MapLight[];               // { pos, level 1–15, tint } luces puntuales; los bloques emisivos ya iluminan solos
+  darkZones: Box3[];                // volúmenes sin ninguna luz (visión nocturna)
+  water: Box3[];                    // cajas con agua (pozo y canal)
+  pointsOfInterest: PointOfInterest[]; // { id, label, pos, lookAt } lugares con nombre (cámara libre; luego minimapa)
+  beaconSigns: BeaconSign[];        // { text, pos, tint } letreros de neón que se ven desde todo el mapa
 }
 ```
+
+- Los bloques son ids de `shared/blocks.ts` (qué es opaco, recortado tipo reja, o líquido). **Los colores no están en el mapa**: cada id de bloque tiene su color, patrón y brillo en `client/render/style.ts`, y los tintes de luz (`magenta`, `turquoise`, `acid`, `violet`, `cold`) también.
+- Se agregan en su fase, cada uno en su documento: `spawns` y `ffaSpawns`, `weaponSpawnPoints` (40+), `medkitPoints` (25+), `botWaypoints`, `zoneCenterCandidates`, `hillZones` y `playAreas` por modo.
 
 Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
 
@@ -46,11 +45,13 @@ Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
 - **Último en pie:** el complejo completo, con la zona que se cierra.
 - **Deathmatch, Rey de la Colina, 5v5 y 1v1:** solo el **núcleo de la bodega** (~100 × 70 m), delimitado por paredes de grid. Así esos modos tienen ritmo rápido de Counter-Strike y no hay que esperar a encontrarse.
 
+**Código del mapa 1** (`shared/maps/`): `industrialComplex.ts` arma el `MapDef`; en `industrial/` están `layout.ts` (el plano: dónde va cada cosa, en voxeles), `warehouse.ts` (la bodega) y `outdoors.ts` (terreno, caminos y exteriores). Orden de construcción: terreno → caminos → bodega → exteriores. Norte = +z, este = +x; la bodega está en el centro (x 900–1100, z 930–1070). El suelo está en y = 12 (`groundLevel`): bajo él hay 12 capas para el agua (y 2–6), el sótano y el túnel.
+
 **Lugares del mapa:**
 - **Bodega principal (el núcleo):** estanterías altas en pasillos paralelos, cajas y pallets como cobertura, oficina en una esquina, tres caminos entre los spawns (largo, medio, corto).
 - **Lugares altos:**
   - Pasarela elevada dentro de la bodega con dos escaleras.
-  - **Torre de agua o grúa** en el patio, con escalera: el mejor punto de francotirador del mapa, pero muy expuesto.
+  - **Torre de agua** junto al patio de contenedores, con escalera de mano hasta la pasarela (16 m): el mejor punto de francotirador del mapa, pero muy expuesto. Sobre ella gira el letrero faro **ZETA-9**, visible desde cualquier punto para orientarse.
   - **Techos** de bodegas pequeñas, a los que se sube por escaleras exteriores o apilando cajas.
 - **Lugares oscuros (visión nocturna):**
   - Sótano / cuarto frío bajo la oficina.
@@ -61,18 +62,23 @@ Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
   - Te mueves al 50 %, no puedes saltar y el sonido se oye apagado.
   - Si te sumerges con Ctrl, eres casi invisible desde arriba, pero no puedes disparar.
   - El fondo del pozo conecta con el túnel oscuro: una ruta secreta.
-  - El agua es un bloque translúcido azul claro con la superficie ondulando en el shader.
+  - El agua es un bloque translúcido oscuro que refleja los neones, con la superficie ondulando en el shader.
 - **Puente:** cruza un **canal de agua** que divide el mapa en dos. Además hay:
   - Un puente principal ancho y expuesto, y una pasarela angosta de tubería como alternativa.
   - Debajo del puente, una zona de sombra con cobertura.
   - Caerse al canal no mata, pero te deja lento y vulnerable.
-- **Patio de contenedores**, **zona de carga con camiones** (cobertura grande) y **cerca perimetral**.
+- **Patio de contenedores** (pilas de hasta tres, algunos abiertos y oscuros por dentro), **zona de carga con camiones** junto al portón oeste (cobertura grande), tres **bodegas pequeñas** al sur, un **depósito** al este del canal, **farolas** en todos los caminos y **cerca perimetral** con aberturas para los caminos y el canal.
+- **Afuera del complejo:** terreno con lomas suaves, parches de grava y cobertura dispersa (rocas, ruinas, vehículos), con caminos que llegan a los bordes. En el horizonte, la silueta de una ciudad con ventanas y neones (solo decorado).
 
 **Puntos de armas y spawns:**
 - Los puntos candidatos de armas se reparten por todas las zonas, con más densidad en lugares de riesgo (torre, fondo del pozo, puente). Qué arma sale y dónde lo decide el sistema aleatorio (docs/jugador-y-armas.md).
 - Paleta y estilo: ver docs/arte.md (cyberpunk low poly de noche). El agua del canal y del pozo es oscura y refleja los neones.
 
 ## Render del voxel
-- Mapa estático → generar **una malla por chunk (32 × 32 × 32)** con **greedy meshing**, flat shading y colores por vértice.
-- Shader de grid: dibuja las líneas de cada celda voxel en las caras (usando la posición en el mundo), aunque la malla esté fusionada por greedy meshing.
-- Nivel de luz por voxel (0–15) calculado al cargar el mapa; oclusión ambiental sutil; niebla violeta. Detalles en docs/arte.md.
+- **Grilla dispersa** (`shared/voxelGrid.ts`): chunks de 32³ guardados como 32 capas de 32 × 32; una capa uniforme (toda aire, toda tierra) se comparte y no ocupa memoria. El mapa completo pesa ~43 MB.
+- **Web Worker** (`client/world/meshWorker.ts`): genera el mapa, calcula la luz una vez al cargar y arma la malla de cada chunk que le pide el hilo principal. El hilo principal (`client/world/world.ts`) pide los chunks dentro de la distancia de visión, primero los cercanos y los de enfrente, y descarga los que quedan lejos.
+- **Greedy meshing** con **una malla por chunk**: une caras iguales (mismo bloque, misma luz y oclusión en las 4 esquinas). Los bloques tipo reja (rejilla, baranda, cerca, escalera de mano) van en un grupo aparte con recorte; el agua en otra malla translúcida.
+- **Shader del mundo** (`client/render/worldMaterial.ts`): color, patrón y brillo de cada bloque salen de una textura de paleta (no hay colores por vértice). Dibuja paneles, grid holográfico, nervaduras de contenedor, rejas y pantallas usando la posición en el mundo, así se ven aunque la malla esté fusionada. Flat shading por cara, reflejos falsos en el piso mojado y niebla violeta.
+- **Luz por voxel** (0–15, RGB): la emiten los bloques de neón y las luces del mapa, se propaga por el aire y tiñe las superficies del color del neón. La luz ambiental es 15 en todo el mapa y 0 en las zonas oscuras, que no dejan pasar ninguna luz (negro puro sin visión nocturna). Oclusión ambiental sutil en las esquinas.
+- **Más allá de la distancia de visión** solo hay niebla, salvo el **letrero faro** (`client/render/beacon.ts`, su propia niebla nunca lo tapa del todo) y la **ciudad lejana** (`client/render/skyline.ts`, un anillo de siluetas a 1.3–2.1 km del centro, un solo draw call).
+- Valores de estilo (colores, niebla, luz, letrero, ciudad) en `client/render/style.ts`; detalles visuales en docs/arte.md.
