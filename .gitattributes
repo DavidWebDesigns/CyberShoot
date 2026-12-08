@@ -1,0 +1,14 @@
+# Finales de línea LF en el repo, también en Windows
+* text=auto eol=lf
+
+# Binarios: modelos, imágenes, audio y archivos de Blender
+*.glb binary
+*.gltf binary
+*.blend binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ogg binary
+*.mp3 binary
+*.wav binary

@@ -1,0 +1,22 @@
+{
+  "name": "@cybershoot/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Servidor autoritativo: sirve el cliente y abre el WebSocket del juego en el mismo puerto.",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false dev.ts",
+    "build": "vite build",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@cybershoot/shared": "*",
+    "sirv": "^3.0.2",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
+    "vite": "^8.4.2"
+  }
+}

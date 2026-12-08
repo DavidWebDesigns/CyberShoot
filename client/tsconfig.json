@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"]
+  },
+  "include": ["**/*.ts"],
+  // vite.config.ts corre en Node: lo revisa el tsconfig.json de la raíz.
+  "exclude": ["node_modules", "dist", "vite.config.ts"]
+}

@@ -1,0 +1,6 @@
+{
+  // Sin DOM ni Node: lo que está aquí debe correr igual en el navegador y en el servidor.
+  "extends": "../tsconfig.base.json",
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

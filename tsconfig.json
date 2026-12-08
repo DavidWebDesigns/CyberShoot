@@ -1,0 +1,9 @@
+{
+  // Solo para los archivos de configuración de herramientas.
+  // Cada workspace (shared, client, server) tiene su propio tsconfig.json.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "files": ["vitest.config.ts", "client/vite.config.ts", "server/vite.config.ts"]
+}
