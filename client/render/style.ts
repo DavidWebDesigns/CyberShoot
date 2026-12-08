@@ -220,6 +220,11 @@ export const SKYLINE_STYLE = {
   accentBrightness: 0.5,
 } as const;
 
+// ── Bajo el agua ───────────────────────────────────────────────────
+
+/** Velo de pantalla cuando los ojos quedan bajo el agua (pozo, canal). */
+export const UNDERWATER_STYLE = { color: '#04202E', opacity: 0.72 } as const;
+
 // ── Tablas para el shader y el worker ──────────────────────────────
 
 /** Luz que emite cada id de bloque (R4 G4 B4 empaquetado; 0 = no emite). */

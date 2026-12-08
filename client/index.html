@@ -69,6 +69,14 @@
         color: #19f5e1;
         font: inherit;
       }
+      #underwater {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+      }
+      #underwater[hidden] {
+        display: none;
+      }
       #loading {
         position: fixed;
         inset: 0;
@@ -87,16 +95,22 @@
   </head>
   <body>
     <div id="app"></div>
+    <div id="underwater" hidden></div>
     <div id="hud">
       <div class="title">CYBERSHOOT</div>
       <div id="server-status" data-state="connecting">Servidor: conectando…</div>
       <div id="fps">FPS —</div>
       <div id="world-stats" class="dim"></div>
       <div id="place"></div>
+      <div id="player"></div>
     </div>
     <div id="help">
-      <kbd>Clic</kbd> capturar mouse · <kbd>Esc</kbd> soltar · <kbd>WASD</kbd> mover · <kbd>Espacio</kbd>/<kbd>C</kbd> subir/bajar ·
-      <kbd>Shift</kbd> rápido · <kbd>1</kbd>–<kbd>9</kbd> lugares
+      <span data-mode="player"
+        ><kbd>Clic</kbd> capturar mouse · <kbd>Esc</kbd> soltar · <kbd>WASD</kbd> mover · <kbd>Espacio</kbd> saltar ·
+        <kbd>Ctrl</kbd>/<kbd>C</kbd> agacharse (en el agua, sumergirse) · <kbd>Shift</kbd> caminar · <kbd>1</kbd>–<kbd>9</kbd> lugares</span
+      ><span data-mode="fly" hidden
+        ><kbd>WASD</kbd> volar · <kbd>Espacio</kbd>/<kbd>Ctrl</kbd> subir/bajar · <kbd>Shift</kbd> rápido · <kbd>1</kbd>–<kbd>9</kbd> lugares</span
+      ><span data-dev hidden> · <kbd>F</kbd> cámara libre / jugador</span>
     </div>
     <div id="loading">GENERANDO MAPA…</div>
     <script type="module" src="./main.ts"></script>

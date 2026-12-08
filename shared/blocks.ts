@@ -75,9 +75,12 @@ export const BLOCK_RENDER_KIND = new Uint8Array(BLOCK_TABLE_SIZE);
 export const BLOCK_OPAQUE = new Uint8Array(BLOCK_TABLE_SIZE);
 /** 1 si el bloque es líquido (agua). */
 export const BLOCK_LIQUID = new Uint8Array(BLOCK_TABLE_SIZE);
+/** 1 si el jugador choca con el bloque (todo menos aire, agua y escaleras de mano). */
+export const BLOCK_SOLID = new Uint8Array(BLOCK_TABLE_SIZE);
 
 for (const id of Object.values(Block)) {
   if (id === Block.AIR) continue;
+  if (id !== Block.WATER && id !== Block.LADDER) BLOCK_SOLID[id] = 1;
   if (id === Block.WATER) {
     BLOCK_RENDER_KIND[id] = RenderKind.LIQUID;
     BLOCK_LIQUID[id] = 1;

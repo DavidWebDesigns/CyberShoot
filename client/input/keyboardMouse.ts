@@ -1,8 +1,11 @@
-import type { ButtonAction, InputSource, LookDelta } from './actions';
+import type { ButtonAction, InputSource, LookDelta, MoveAxes } from './actions';
 
 // Entrada de PC: teclado + mouse con Pointer Lock (clic en el juego para capturar el mouse,
 // Esc para soltarlo). Se usa `event.code`, que es la posición física de la tecla: WASD queda
 // igual en teclados en español, inglés o francés.
+//
+// Agacharse va en Ctrl y también en C: fuera de pantalla completa el navegador se reserva
+// Ctrl+W (cerrar pestaña) y Ctrl+D, así que C es la alternativa segura mientras se camina.
 
 const KEY_BINDINGS: Readonly<Record<string, ButtonAction>> = {
   KeyW: 'moveForward',
@@ -13,12 +16,13 @@ const KEY_BINDINGS: Readonly<Record<string, ButtonAction>> = {
   ArrowLeft: 'moveLeft',
   KeyD: 'moveRight',
   ArrowRight: 'moveRight',
-  Space: 'moveUp',
-  KeyE: 'moveUp',
-  KeyC: 'moveDown',
-  KeyQ: 'moveDown',
-  ShiftLeft: 'sprint',
-  ShiftRight: 'sprint',
+  Space: 'jump',
+  ControlLeft: 'crouch',
+  ControlRight: 'crouch',
+  KeyC: 'crouch',
+  ShiftLeft: 'walk',
+  ShiftRight: 'walk',
+  KeyF: 'toggleFly',
   Digit1: 'slot1',
   Digit2: 'slot2',
   Digit3: 'slot3',
@@ -64,6 +68,15 @@ export class KeyboardMouseInput implements InputSource {
 
   get pointerLocked(): boolean {
     return document.pointerLockElement === this.target;
+  }
+
+  get active(): boolean {
+    return this.pointerLocked;
+  }
+
+  moveAxes(): MoveAxes {
+    const axis = (plus: ButtonAction, minus: ButtonAction): number => (this.down.has(plus) ? 1 : 0) - (this.down.has(minus) ? 1 : 0);
+    return { forward: axis('moveForward', 'moveBack'), strafe: axis('moveRight', 'moveLeft') };
   }
 
   isDown(action: ButtonAction): boolean {

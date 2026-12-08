@@ -6,7 +6,7 @@
 
 | Acción | Tecla |
 |---|---|
-| Moverse / saltar / agacharse / caminar silencioso | WASD / Espacio / Ctrl / Shift |
+| Moverse / saltar / agacharse / caminar silencioso | WASD / Espacio / Ctrl o C / Shift |
 | Disparar / apuntar (zoom con francotirador) | Clic izquierdo / clic derecho |
 | Recargar / cambiar arma | R / 1, 2 o rueda del mouse |
 | Recoger | E |
@@ -16,13 +16,19 @@
 | Rueda de gestos / gestos favoritos | mantener B / 5, 6, 7, 8 |
 | Marcador / pausa y ajustes | Tab / Esc |
 
-  Todas las teclas se pueden cambiar en Ajustes → Controles.
+  Todas las teclas se pueden cambiar en Ajustes → Controles. Agacharse también va en C porque, fuera de pantalla completa, el navegador se reserva Ctrl+W (cerrar pestaña).
+  Toda la entrada pasa por `client/input/` como acciones (`jump`, `crouch`, `walk`…) y ejes analógicos de movimiento, así el control táctil (fase 12) maneja al jugador igual que el teclado.
 - Velocidades: correr normal 5 m/s, caminar silencioso (Shift) 2.5 m/s, agachado 2 m/s. Con arma pesada (francotirador) 10 % más lento.
+- **Física compartida** (`shared/physics.ts`): la misma en el cliente (predicción) y en el servidor, a paso fijo de 60 Hz y determinista. Gravedad, salto de 1.15 m (alcanza para subir a cajas de 1 m), aceleración rápida en el suelo y poco control en el aire.
+- **Agacharse:** la caja baja a 1.2 m y los ojos a 1.05 m; no se puede volver a parar bajo un techo bajo.
 - Agua: movimiento al 50 %, sin salto, Ctrl para sumergirse (sin disparar).
+  - En agua honda se **flota** con los ojos justo sobre la superficie; al soltar Ctrl se vuelve a flote.
+  - Desde el agua se trepa solo a una **orilla baja** (hasta 1.5 m sobre los pies: la rampa del pozo, el túnel). Para salir del canal hay **escaleras de mano**.
+- **Escaleras de mano** (torre de agua, techos de las bodegas chicas, canal): al tocarlas, W o Espacio sube y S o Ctrl baja; arriba se pasa al piso solo.
 - **Daño por caída:** desde más de 4 m, daño creciente; desde más de 12 m (la torre) es mortal. Caer al agua no hace daño.
 - **Protección al reaparecer:** 2 s de invulnerabilidad (se cancela si disparas), en modos con reaparición.
 - **Sonido de pasos posicional** (3D, Web Audio con PannerNode): se oyen los pasos de los enemigos cercanos y de qué lado vienen; caminar con Shift o agachado no hace ruido. Es clave en un juego tipo Counter-Strike.
-- Colisión: caja AABB (0.6 × 1.8 × 0.6 m) contra la grilla de voxeles, con escalones de 1 voxel automáticos.
+- Colisión: caja AABB (0.6 × 1.8 × 0.6 m) contra la grilla de voxeles, con escalones de 1 voxel automáticos (la cámara sube suave) y pegada al piso al bajar escaleras. Las rejas, barandas y cercas son sólidas; el agua y las escaleras de mano no.
 - Vida 100, sin armadura en MVP.
 - Modelo: soldado low poly futurista igual para todos, con el color que elige cada jugador (docs/arte.md y docs/personajes.md). Hitbox de cabeza separada (headshot).
 - Reaparición: 3 segundos, siempre con la pistola inicial y munición llena.

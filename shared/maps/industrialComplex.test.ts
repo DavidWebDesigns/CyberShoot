@@ -1,8 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BLOCK_OPAQUE, Block } from '../blocks';
-import { MAP_HEIGHT_VOXELS, MAP_SIZE_VOXELS } from '../constants';
+import { MAP_HEIGHT_VOXELS, MAP_SIZE_VOXELS, PHYSICS_HZ, VOXEL_SIZE_M } from '../constants';
+import { spawnBody, stepBody, type MoveInput, type PlayerBody } from '../physics';
 import { VoxelGrid } from '../voxelGrid';
-import { CANAL, G, ROADS, TOWER, TUNNEL, TUNNEL_Y0, WELL } from './industrial/layout';
+import { CANAL, G, ROADS, TOWER, TUNNEL, TUNNEL_Y0, WATER_TOP, WELL } from './industrial/layout';
 import { industrialComplex as map } from './industrialComplex';
 import type { Box3, Vec3 } from './mapDef';
 
@@ -10,6 +11,24 @@ function buildMap(): VoxelGrid {
   const grid = new VoxelGrid(map.size.x, map.size.y, map.size.z);
   map.build(grid);
   return grid;
+}
+
+const V = VOXEL_SIZE_M;
+/** Yaw para mirar hacia cada lado (0 = -z). */
+const FACE = { west: Math.PI / 2, east: -Math.PI / 2, north: Math.PI, south: 0 } as const;
+
+/** Jugador en (x, y, z) en voxeles, apoyado en lo que haya debajo. */
+function spawnAt(grid: VoxelGrid, x: number, y: number, z: number): PlayerBody {
+  return spawnBody(grid, x * V, y * V, z * V);
+}
+
+/** Simula `seconds` con la misma entrada; corta antes si `until` se cumple. */
+function walk(grid: VoxelGrid, body: PlayerBody, seconds: number, input: Partial<MoveInput>, until?: (b: PlayerBody) => boolean): void {
+  const move: MoveInput = { forward: 0, strafe: 0, yaw: 0, jump: false, crouch: false, walk: false, ...input };
+  for (let i = 0; i < seconds * PHYSICS_HZ; i++) {
+    stepBody(body, move, grid);
+    if (until?.(body)) return;
+  }
 }
 
 function inBox(p: Vec3, b: Box3): boolean {
@@ -96,6 +115,42 @@ describe('mapa 1: complejo industrial', () => {
       expect(grid.inBounds(light.pos.x, light.pos.y, light.pos.z)).toBe(true);
       expect(light.level).toBeGreaterThan(0);
     }
+  });
+
+  // Recorridos con la física compartida: que cada lugar se pueda alcanzar caminando.
+  it('se sube a la pasarela de la bodega por la escalera oeste', () => {
+    const body = spawnAt(grid, 933, G, 942.5);
+    walk(grid, body, 6, { forward: 1, yaw: FACE.west }, (b) => b.x / V <= 915.5);
+    walk(grid, body, 1.5, { forward: 1, yaw: FACE.south });
+    expect(body.y / V).toBeCloseTo(G + 10, 5);
+    expect(body.z / V).toBeLessThan(940);
+  });
+
+  it('se sube a la torre de agua por la escalera de mano', () => {
+    const body = spawnAt(grid, TOWER.x + 15, G, TOWER.z);
+    walk(grid, body, 15, { forward: 1, yaw: FACE.west }, (b) => b.onGround && b.y / V > TOWER.legTop);
+    walk(grid, body, 0.5, { forward: 1, yaw: FACE.west });
+    expect(body.y / V).toBeCloseTo(TOWER.legTop + 1, 5);
+    expect(body.x / V).toBeLessThan(TOWER.x + TOWER.walkR - 1);
+  });
+
+  it('del agua del pozo se sale al túnel secreto', () => {
+    const body = spawnAt(grid, WELL.x + 4, WATER_TOP, WELL.z + 0.5);
+    walk(grid, body, 2, {});
+    expect(body.swimming).toBe(true);
+    walk(grid, body, 8, { forward: 1, yaw: FACE.east }, (b) => b.x / V > WELL.x + WELL.r + 3);
+    expect(body.inWater).toBe(false);
+    expect(body.y / V).toBeCloseTo(TUNNEL_Y0, 5);
+  });
+
+  it('del canal se sale por una escalera de mano', () => {
+    const body = spawnAt(grid, CANAL.x0 + 5, WATER_TOP, 1080.5);
+    walk(grid, body, 2, {});
+    expect(body.swimming).toBe(true);
+    walk(grid, body, 10, { forward: 1, yaw: FACE.west }, (b) => b.onGround && b.y / V >= G);
+    walk(grid, body, 1, { forward: 1, yaw: FACE.west });
+    expect(body.y / V).toBeCloseTo(G, 5);
+    expect(body.x / V).toBeLessThan(CANAL.x0 - 1);
   });
 
   it('se genera igual siempre (cliente y servidor ven el mismo mapa)', () => {

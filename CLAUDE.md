@@ -88,7 +88,7 @@ Una fase = una sesión de Claude Code = un commit.
 |---|---|---|---|---|
 | 0 | ✅ | Monorepo, TypeScript, Vite, servidor que sirve el cliente, Vitest | — | `npm run dev` abre una página con Three.js |
 | 1 | ✅ | Mapa y estética: primero la bodega, luego los exteriores; grid, luz por voxel, zonas oscuras, agua, chunks | arte, mapa | Recorrer el mapa con cámara libre |
-| 2 | ⬜ | Moverse: primera persona, física compartida, agua | jugador-y-armas | Caminar, saltar, nadar, subir a la pasarela |
+| 2 | ✅ | Moverse: primera persona, física compartida, agua | jugador-y-armas | Caminar, saltar, nadar, subir a la pasarela |
 | 3 | ⬜ | Armas en local + visión nocturna | jugador-y-armas, arte | Disparar a muñecos, también en la oscuridad |
 | 4 | ⬜ | Multijugador: salas con link y código, nombre y color, predicción, interpolación, maniquí procedural | red-y-salas, personajes | Dos pestañas se ven moverse fluido |
 | 5 | ⬜ | Combate en red: daño, headshots, compensación de lag, muerte, reaparición, caídas, pasos 3D, kill feed | red-y-salas, jugador-y-armas, modos (Marcador) | Dos pestañas se pueden matar |

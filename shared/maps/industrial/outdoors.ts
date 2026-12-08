@@ -302,8 +302,11 @@ function buildWaterTower(g: VoxelGrid): void {
   cylinder(g, tx, tz, tankR, legTop + 12, legTop + 13, Block.NEON_VIOLET, tankR - 1);
   for (let i = 0; i < 4; i++) cylinder(g, tx, tz, tankR - 2 * i, legTop + 13 + i, legTop + 14 + i, Block.ROOF);
   box(g, tx, legTop + 17, tz, tx + 1, MAP_HEIGHT_VOXELS, tz + 1, Block.METAL);
-  // Escalera de mano pegada a la pata noreste, hasta la pasarela.
-  box(g, tx + 8, G, tz + 6, tx + 9, legTop + 1, tz + 7, Block.LADDER);
+  // Escalera de mano por fuera del borde este de la pasarela, sobre un poste que la sostiene;
+  // arriba, un hueco en la baranda para pasar a la reja.
+  box(g, tx + walkR - 1, G, tz - 1, tx + walkR, legTop, tz + 1, Block.METAL);
+  box(g, tx + walkR, G, tz - 1, tx + walkR + 1, legTop + 1, tz + 1, Block.LADDER);
+  box(g, tx + walkR - 1, legTop + 1, tz - 2, tx + walkR, legTop + 3, tz + 2, Block.AIR);
 }
 
 function buildContainer(g: VoxelGrid, c: (typeof CONTAINERS)[number]): void {

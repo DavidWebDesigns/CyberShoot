@@ -33,10 +33,23 @@ Todos estos valores viven en `shared/constants.ts` (y las armas en `shared/weapo
 | Constante | Valor |
 |---|---|
 | `PLAYER_HP` | 100 |
-| Caja de colisión | 0.6 × 1.8 × 0.6 m |
+| Caja de colisión (`PLAYER_WIDTH_M` × `PLAYER_HEIGHT_M`) | 0.6 × 1.8 × 0.6 m |
+| `PLAYER_CROUCH_HEIGHT_M` (agachado) | 1.2 m |
+| `PLAYER_EYE_HEIGHT_M` / `PLAYER_CROUCH_EYE_HEIGHT_M` | 1.6 / 1.05 m |
 | `SPEED_RUN` / `SPEED_WALK` / `SPEED_CROUCH` | 5 / 2.5 / 2 m/s |
 | Penalización con francotirador | −10 % |
+| `GROUND_ACCEL` / `AIR_ACCEL` | 50 / 12 m/s² |
+| `GRAVITY` / `MAX_FALL_SPEED` | 20 m/s² / 40 m/s |
+| `JUMP_HEIGHT_M` | 1.15 (sube a cajas de 1 m) |
+| `STEP_HEIGHT_M` (escalón automático) | 0.5 (1 voxel) |
+| `PHYSICS_HZ` (paso fijo de la física, cliente y servidor) | 60 |
 | `WATER_SPEED_FACTOR` | 0.5 |
+| `WATER_SWIM_DEPTH_M` (desde aquí se nada) | 1.0 |
+| `WATER_FLOAT_DEPTH_M` (superficie sobre los pies al flotar) | 1.3 |
+| `SWIM_RISE_SPEED` / `SWIM_DIVE_SPEED` | 2 / 1.5 m/s |
+| `WATER_DRAG` | 6 /s |
+| `WATER_EXIT_STEP_M` (orilla a la que se trepa desde el agua) | 1.5 |
+| `LADDER_CLIMB_SPEED` (escaleras de mano) | 3 m/s |
 | `FALL_DAMAGE_MIN_M` / `FALL_DEATH_M` | 4 / 12 |
 | `RESPAWN_S` | 3 (Rey de la Colina: 5) |
 | `SPAWN_PROTECTION_S` | 2 |
