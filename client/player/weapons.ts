@@ -2,14 +2,14 @@ import { Vector3 } from 'three';
 import { fireShot, type BulletResult, type HitTarget } from '@cybershoot/shared/hitscan';
 import { createLoadout, givePrimary, stepLoadout, type LoadoutEvents, type ShotFired } from '@cybershoot/shared/loadout';
 import type { VoxelSource } from '@cybershoot/shared/physics';
-import { PRIMARY_WEAPONS, type WeaponSlot } from '@cybershoot/shared/weapons';
+import { PRIMARY_WEAPONS, type WeaponId, type WeaponSlot } from '@cybershoot/shared/weapons';
 import { TEST_WEAPON_ACTIONS, type InputSource } from '../input/actions';
 import type { LocalPlayer } from './localPlayer';
 
 // Armas del jugador local: traduce las acciones de client/input/ a la lógica compartida
 // (shared/loadout.ts) y dispara con shared/hitscan.ts desde los ojos, hacia donde apunta la
-// mira con el retroceso. En la fase 5 esto mismo se manda al servidor, que repite el disparo
-// con la misma semilla.
+// mira con el retroceso. Cada disparo también se manda al servidor (client/main.ts), que lo
+// valida y lo repite con la misma semilla: aquí solo se dibuja enseguida (trazadora, impacto).
 
 const DEG = Math.PI / 180;
 
@@ -17,7 +17,16 @@ const DEG = Math.PI / 180;
 export interface ShotReport {
   shot: ShotFired;
   eye: Vector3;
+  /** Hacia dónde apuntaba la mira con el retroceso (rad). */
+  yaw: number;
+  pitch: number;
   bullets: BulletResult[];
+}
+
+/** Lo que pasó con las armas en un cuadro. */
+export interface WeaponsUpdate extends LoadoutEvents {
+  /** Arma de prueba que se puso en este cuadro (teclas 3–6). */
+  given: WeaponId | null;
 }
 
 export interface WeaponsOverride {
@@ -26,12 +35,19 @@ export interface WeaponsOverride {
   aim?: boolean;
   /** Sacar un arma (una vez). */
   select?: WeaponSlot;
+  /** Poner un arma principal de prueba (una vez), como las teclas 3–6. */
+  give?: WeaponId;
 }
 
 export class PlayerWeapons {
-  readonly loadout = createLoadout();
+  loadout = createLoadout();
 
   constructor(private readonly world: VoxelSource) {}
+
+  /** Al reaparecer: solo la pistola, con munición llena (igual que el servidor). */
+  reset(): void {
+    this.loadout = createLoadout();
+  }
 
   /**
    * Avanza un cuadro. `targets` da los blancos vivos en el momento de cada disparo, y
@@ -44,7 +60,7 @@ export class PlayerWeapons {
     targets: () => HitTarget[],
     onShot: (report: ShotReport) => void,
     override: WeaponsOverride = {},
-  ): LoadoutEvents {
+  ): WeaponsUpdate {
     const l = this.loadout;
     let select: WeaponSlot | null = null;
     if (input.wasPressed('weaponPrimary')) select = 'primary';
@@ -52,10 +68,13 @@ export class PlayerWeapons {
     if (input.wasPressed('weaponNext') || input.wasPressed('weaponPrev')) select = l.active === 'primary' ? 'secondary' : 'primary';
     if (override.select) select = override.select;
     // Armero de prueba (hasta que haya drops en la fase 6).
+    let given: WeaponId | null = null;
     TEST_WEAPON_ACTIONS.forEach((action, i) => {
       const weapon = PRIMARY_WEAPONS[i];
-      if (weapon && input.wasPressed(action)) givePrimary(l, weapon);
+      if (weapon && input.wasPressed(action)) given = weapon;
     });
+    if (override.give) given = override.give;
+    if (given) givePrimary(l, given);
 
     const body = player.body;
     const events = stepLoadout(
@@ -79,9 +98,9 @@ export class PlayerWeapons {
       const cosPitch = Math.cos(pitch);
       const ray = { ox: eye.x, oy: eye.y, oz: eye.z, dx: -Math.sin(yaw) * cosPitch, dy: Math.sin(pitch), dz: -Math.cos(yaw) * cosPitch };
       const bullets = fireShot(this.world, { ray, weapon: shot.weapon, spreadDeg: shot.spreadDeg, seed: shot.seed }, targets());
-      onShot({ shot, eye, bullets });
+      onShot({ shot, eye, yaw, pitch, bullets });
     }
-    return events;
+    return { ...events, given };
   }
 
   /** Desvío de la mira por el retroceso, en radianes, para la cámara. */

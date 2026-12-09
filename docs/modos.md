@@ -76,9 +76,11 @@ Encaja con la estética cyberpunk: lo que queda fuera de la zona se "desconecta"
 Se abre manteniendo **Tab**. Columnas comunes a todos los modos:
 
 | Jugador | Bajas | Muertes | Asistencias | K/D | Daño total | Headshots | Ping |
+|---|---|---|---|---|---|---|---|
 
 (En PC el kill feed va arriba a la derecha; la ubicación exacta de cada elemento está en docs/hud-movil-ajustes.md.)
-|---|---|---|---|---|---|---|---|
+
+- **Hoy (fase 5):** existe en la sala de práctica con estas columnas. K/D = bajas ÷ muertes (sin muertes, igual a las bajas). **Daño total** = el daño que de verdad quitaste (no cuenta el que sobra al matar). **Headshots** = bajas con disparo a la cabeza. **Ping** = el último que midió el cliente. Orden: más bajas, luego menos muertes, luego más daño. Morir por caída suma una muerte y ninguna baja (el −1 de los modos por puntos llega con el sistema de modos, fase 8).
 
 - En 5v5 y 1v1: agrupado por equipo, con **rondas ganadas** arriba de cada equipo y un icono de calavera para los muertos de la ronda actual.
 - En Último en pie: ordenado por bajas, con columna de **posición** y contador de "vivos restantes".

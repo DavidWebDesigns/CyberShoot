@@ -65,6 +65,15 @@ interface Spark {
   spin: Vector3;
   ageS: number;
   lifeS: number;
+  sizeM: number;
+  gravity: number;
+}
+
+interface SparkStyle {
+  speed: number;
+  lifeS: number;
+  sizeM: number;
+  gravity: number;
 }
 
 export class Effects {
@@ -170,14 +179,21 @@ export class Effects {
     this.burst(point, back, EFFECTS_STYLE.bodySparks.count, EFFECTS_STYLE.bodySparks.color);
   }
 
+  /** Baja: estallido de triángulos del color de los neones del jugador, desde el torso. */
+  deathBurst(feet: Vector3, colorHex: string): void {
+    const style = EFFECTS_STYLE.deathBurst;
+    const center = feet.clone();
+    center.y += style.heightM;
+    this.burst(center, new Vector3(0, 0.6, 0), style.count, colorHex, style);
+  }
+
   /** Luz del fogonazo en el mundo: ilumina un instante alrededor de quien dispara. */
   muzzleLight(pos: Vector3): void {
     const light = EFFECTS_STYLE.muzzleLight;
     this.lighting.flash(pos, light.color, light.intensity, light.rangeM, light.durationS);
   }
 
-  private burst(point: Vector3, normal: Vector3, count: number, colorHex: string): void {
-    const style = EFFECTS_STYLE.sparks;
+  private burst(point: Vector3, normal: Vector3, count: number, colorHex: string, style: SparkStyle = EFFECTS_STYLE.sparks): void {
     const [r, g, b] = hexToRgb(colorHex);
     for (let i = 0; i < count; i++) {
       const index = this.nextSpark;
@@ -189,6 +205,8 @@ export class Effects {
         spin: new Vector3(Math.random() * 20, Math.random() * 20, Math.random() * 20),
         ageS: 0,
         lifeS: style.lifeS * (0.6 + Math.random() * 0.6),
+        sizeM: style.sizeM,
+        gravity: style.gravity,
       };
       const k = 1.5 + Math.random();
       this.sparkColor.setXYZ(index, r * k, g * k, b * k);
@@ -206,7 +224,6 @@ export class Effects {
       }
       t.material.uniforms['uOpacity']!.value = 1 - t.ageS / t.lifeS;
     }
-    const style = EFFECTS_STYLE.sparks;
     let changed = false;
     for (let i = 0; i < SPARK_POOL; i++) {
       const s = this.sparkState[i];
@@ -219,9 +236,9 @@ export class Effects {
         this.sparks.setMatrixAt(i, this.matrix);
         continue;
       }
-      s.vel.y -= style.gravity * dt;
+      s.vel.y -= s.gravity * dt;
       s.pos.addScaledVector(s.vel, dt);
-      const size = style.sizeM * (1 - s.ageS / s.lifeS);
+      const size = s.sizeM * (1 - s.ageS / s.lifeS);
       this.quat.setFromAxisAngle(this.scale.copy(s.spin).normalize(), s.spin.length() * s.ageS);
       this.matrix.compose(s.pos, this.quat, this.scale.setScalar(size));
       this.sparks.setMatrixAt(i, this.matrix);

@@ -1,8 +1,10 @@
-import { NAME_MAX_LENGTH, ROOM_CODE_LENGTH } from './constants';
+import { isDamageCause, type DamageCause } from './combat';
+import { NAME_MAX_LENGTH, PLAYER_HP, ROOM_CODE_LENGTH } from './constants';
 import { isHexColor } from './identity';
 import type { PlayerBody } from './physics';
 import { COMMAND_BUTTONS_MASK, PITCH_LIMIT_RAD, SPEED_MULT_MIN, wrapAngle, type InputCommand } from './playerCommand';
 import { isRoomCode } from './roomCode';
+import { WEAPONS, type WeaponId, type WeaponSlot } from './weapons';
 
 // Mensajes cliente ↔ servidor. Por ahora JSON; binario después si hace falta.
 // Todo lo que llega por la red se valida aquí antes de usarse: nunca confiar en el otro lado.
@@ -17,6 +19,12 @@ export const MAX_COMMANDS_PER_MESSAGE = 30;
 export const TOKEN_LENGTH = 32;
 /** Límite generoso para el texto crudo de un nombre antes de limpiarlo. */
 const RAW_NAME_MAX = NAME_MAX_LENGTH * 4;
+/** Tope del ping que se muestra en el marcador (ms). */
+const MAX_RTT_MS = 9999;
+/** Tope de la dispersión que se acepta (grados): más que el peor caso de cualquier arma. */
+const MAX_SPREAD_DEG = 45;
+/** Balas por disparo que se aceptan en un `shot` (la escopeta tira 10). */
+const MAX_SHOT_ENDS = 16;
 
 // ── Cliente → servidor ──────────────────────────────────────────────
 
@@ -25,6 +33,8 @@ export interface PingMessage {
   t: 'ping';
   /** Hora del cliente (ms) al enviar. */
   sentAt: number;
+  /** Último ida y vuelta que midió el cliente (ms), para la columna Ping del marcador. */
+  rttMs?: number;
 }
 
 /** Crear una sala privada. Quien la crea después entra con `joinRoom` como cualquiera. */
@@ -58,7 +68,50 @@ export interface NightVisionMessage {
   on: boolean;
 }
 
-export type ClientMessage = PingMessage | CreateRoomMessage | JoinRoomMessage | LeaveRoomMessage | InputMessage | NightVisionMessage;
+/**
+ * Un disparo (docs/red-y-salas.md → Disparos). El servidor lo procesa cuando llega al comando
+ * `seq` (el último que el cliente había aplicado al disparar), revisa cadencia y munición, y lo
+ * repite con la misma semilla contra donde el tirador veía a los demás en `tick`.
+ */
+export interface FireMessage {
+  t: 'fire';
+  seq: number;
+  /** Tick del servidor (con decimales) en que el cliente dibujaba a los demás jugadores. */
+  tick: number;
+  /** Ojos del tirador (m) y hacia dónde apuntaba la mira con el retroceso (rad). */
+  origin: [number, number, number];
+  yaw: number;
+  pitch: number;
+  weapon: WeaponId;
+  /** Radio del cono de dispersión (grados) y semilla de la dispersión. */
+  spread: number;
+  seed: number;
+}
+
+/** Empezó a recargar (con R o solo, al vaciar el cargador). */
+export interface ReloadMessage {
+  t: 'reload';
+  seq: number;
+}
+
+/** Sacó la otra arma. */
+export interface SwitchWeaponMessage {
+  t: 'switchWeapon';
+  seq: number;
+  slot: WeaponSlot;
+}
+
+/** Herramienta de prueba (teclas 3–6, hasta que haya drops): poner un arma principal. Solo en salas de práctica. */
+export interface TestWeaponMessage {
+  t: 'testWeapon';
+  seq: number;
+  weapon: WeaponId;
+}
+
+/** Lo que hace el jugador con sus armas: van en orden, intercalados con sus comandos. */
+export type CombatMessage = FireMessage | ReloadMessage | SwitchWeaponMessage | TestWeaponMessage;
+
+export type ClientMessage = PingMessage | CreateRoomMessage | JoinRoomMessage | LeaveRoomMessage | InputMessage | NightVisionMessage | CombatMessage;
 
 // ── Servidor → cliente ──────────────────────────────────────────────
 
@@ -115,6 +168,12 @@ export const PlayerFlag = {
   onLadder: 8,
   nightVision: 16,
   inWater: 32,
+  /** Muerto, esperando reaparecer (no se dibuja). */
+  dead: 64,
+  /** Recién reaparecido: invulnerable (brilla). */
+  protected: 128,
+  /** Camina con Shift: sus pasos no suenan. */
+  walking: 256,
 } as const;
 
 /** Lo que un cliente necesita de otro jugador para dibujarlo. */
@@ -129,6 +188,16 @@ export interface RemotePlayerState {
   flags: number;
 }
 
+/** Vida y estado del jugador propio (los decide el servidor). */
+export interface SelfState {
+  hp: number;
+  dead: boolean;
+  /** Muerto: segundos que faltan para reaparecer. */
+  respawnS: number;
+  /** Segundos de protección que le quedan al reaparecer (0 = ninguna). */
+  protectedS: number;
+}
+
 /** Estado del mundo en un tick, armado para cada cliente. */
 export interface SnapshotMessage {
   t: 'snapshot';
@@ -137,8 +206,100 @@ export interface SnapshotMessage {
   ack: number;
   /** El cuerpo propio completo, con toda la precisión (el cliente reprograma desde aquí). */
   you: PlayerBody;
+  me: SelfState;
   /** Los demás jugadores cercanos (radio de interés). */
   players: RemotePlayerState[];
+}
+
+/** Al tirador: su disparo le pegó a `target` (para el hitmarker y el número de daño). */
+export interface HitMessage {
+  t: 'hit';
+  target: number;
+  damage: number;
+  head: boolean;
+  killed: boolean;
+}
+
+/** A la víctima: recibió daño (para el indicador de dirección). `attacker` 0 = nadie (caída). */
+export interface HurtMessage {
+  t: 'hurt';
+  attacker: number;
+  /** Desde dónde vino (m): la posición del atacante, o la propia si no hay atacante. */
+  x: number;
+  z: number;
+  damage: number;
+  hp: number;
+  cause: DamageCause;
+}
+
+/** A todos: una baja (kill feed). `killer` 0 = nadie (caída: suicidio). */
+export interface KillMessage {
+  t: 'kill';
+  killer: number;
+  victim: number;
+  cause: DamageCause;
+  headshot: boolean;
+}
+
+/** Al jugador: reapareció; el próximo snapshot trae su cuerpo nuevo. */
+export interface RespawnMessage {
+  t: 'respawn';
+  /** Hacia dónde mira al aparecer (rad). */
+  yaw: number;
+}
+
+/** Dónde terminó una bala: en el aire (alcance máximo), en un jugador o en una pared. */
+export interface ShotEnd {
+  x: number;
+  y: number;
+  z: number;
+  impact: 'none' | 'body' | 'wall';
+  /** Pared: cara que tocó (índice en FACE_NORMALS). */
+  face: number;
+}
+
+/** Normales de las caras de un voxel, en el orden en que viajan. */
+export const FACE_NORMALS: readonly (readonly [number, number, number])[] = [
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 1, 0],
+  [0, -1, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+];
+
+export function faceIndex(nx: number, ny: number, nz: number): number {
+  const i = FACE_NORMALS.findIndex(([x, y, z]) => x === nx && y === ny && z === nz);
+  return Math.max(0, i);
+}
+
+/** A los cercanos: otro jugador disparó (trazadoras e impactos). */
+export interface ShotMessage {
+  t: 'shot';
+  shooter: number;
+  weapon: WeaponId;
+  /** Desde dónde salió (sus ojos, m). */
+  from: [number, number, number];
+  ends: ShotEnd[];
+}
+
+/** Una fila del marcador (docs/modos.md → Marcador). */
+export interface ScoreEntry {
+  id: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  /** Daño total hecho a otros. */
+  damage: number;
+  /** Bajas con disparo a la cabeza. */
+  headshots: number;
+  pingMs: number;
+}
+
+/** A todos: las estadísticas de la sala (cuando cambian, a lo sumo cada SCORE_SEND_INTERVAL_S). */
+export interface ScoreMessage {
+  t: 'score';
+  players: ScoreEntry[];
 }
 
 export type ErrorCode = 'roomNotFound' | 'roomFull' | 'badName' | 'badColor' | 'tooManyRooms' | 'rateLimited' | 'notInRoom';
@@ -155,6 +316,12 @@ export type ServerMessage =
   | WelcomeMessage
   | LobbyMessage
   | SnapshotMessage
+  | HitMessage
+  | HurtMessage
+  | KillMessage
+  | RespawnMessage
+  | ShotMessage
+  | ScoreMessage
   | ErrorMessage;
 
 // ── Codificar ───────────────────────────────────────────────────────
@@ -164,6 +331,7 @@ type WireCommand = [number, number, number, number, number, number, number, ([nu
 const BODY_NUMBERS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'waterDepthM', 'fallStartY', 'coyoteS', 'jumpBufferS'] as const;
 const BODY_BOOLEANS = ['onGround', 'crouching', 'inWater', 'swimming', 'headUnderwater', 'onLadder', 'jumpHeld'] as const;
 const round3 = (v: number): number => Math.round(v * 1000) / 1000;
+const round2 = (v: number): number => Math.round(v * 100) / 100;
 
 function commandToWire(c: InputCommand): WireCommand {
   const wire: WireCommand = [c.seq, c.forward, c.strafe, c.yaw, c.pitch, c.buttons, c.speedMult];
@@ -181,8 +349,23 @@ export function encodeMessage(message: ClientMessage | ServerMessage): string {
         k: message.tick,
         a: message.ack,
         y: message.you,
+        m: [message.me.hp, message.me.dead ? 1 : 0, round2(message.me.respawnS), round2(message.me.protectedS)],
         // Los demás solo se dibujan: con milímetros alcanza.
         p: message.players.map((p) => [p.id, round3(p.x), round3(p.y), round3(p.z), round3(p.yaw), round3(p.pitch), p.flags]),
+      });
+    case 'shot':
+      return JSON.stringify({
+        t: 'shot',
+        s: message.shooter,
+        w: message.weapon,
+        f: message.from.map(round2),
+        // Trazadoras e impactos: con centímetros alcanza. Impacto: 0 aire, 1 cuerpo, 2 + cara = pared.
+        e: message.ends.map((e) => [round2(e.x), round2(e.y), round2(e.z), e.impact === 'none' ? 0 : e.impact === 'body' ? 1 : 2 + e.face]),
+      });
+    case 'score':
+      return JSON.stringify({
+        t: 'score',
+        p: message.players.map((p) => [p.id, p.kills, p.deaths, p.assists, p.damage, p.headshots, Math.round(p.pingMs)]),
       });
     default:
       return JSON.stringify(message);
@@ -197,8 +380,41 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (!data) return null;
   switch (data['t']) {
     case 'ping': {
-      const sentAt = data['sentAt'];
-      return isFiniteNumber(sentAt) ? { t: 'ping', sentAt } : null;
+      const { sentAt, rttMs } = data;
+      if (!isFiniteNumber(sentAt)) return null;
+      const ping: PingMessage = { t: 'ping', sentAt };
+      if (isFiniteNumber(rttMs)) ping.rttMs = clamp(Math.round(rttMs), 0, MAX_RTT_MS);
+      return ping;
+    }
+    case 'fire': {
+      const { seq, tick, origin, yaw, pitch, weapon, spread, seed } = data;
+      if (!isNonNegativeInt(seq) || !isFiniteNumber(tick) || !isNonNegativeInt(seed) || !isWeaponId(weapon)) return null;
+      if (!isFiniteNumber(yaw) || !isFiniteNumber(pitch) || !isFiniteNumber(spread)) return null;
+      if (!Array.isArray(origin) || origin.length !== 3 || !origin.every(isFiniteNumber)) return null;
+      const [ox, oy, oz] = origin as number[];
+      return {
+        t: 'fire',
+        seq,
+        tick: Math.max(0, tick),
+        origin: [ox!, oy!, oz!],
+        yaw: wrapAngle(yaw),
+        pitch: clamp(pitch, -Math.PI / 2, Math.PI / 2),
+        weapon,
+        spread: clamp(spread, 0, MAX_SPREAD_DEG),
+        seed,
+      };
+    }
+    case 'reload': {
+      const seq = data['seq'];
+      return isNonNegativeInt(seq) ? { t: 'reload', seq } : null;
+    }
+    case 'switchWeapon': {
+      const { seq, slot } = data;
+      return isNonNegativeInt(seq) && (slot === 'primary' || slot === 'secondary') ? { t: 'switchWeapon', seq, slot } : null;
+    }
+    case 'testWeapon': {
+      const { seq, weapon } = data;
+      return isNonNegativeInt(seq) && isWeaponId(weapon) && WEAPONS[weapon].slot === 'primary' ? { t: 'testWeapon', seq, weapon } : null;
     }
     case 'createRoom':
       return { t: 'createRoom' };
@@ -293,10 +509,13 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return { t: 'lobby', hostId, players: list };
     }
     case 'snapshot': {
-      const { k: tick, a: ack, y: you, p: players } = data;
+      const { k: tick, a: ack, y: you, m, p: players } = data;
       if (!isNonNegativeInt(tick) || !isFiniteNumber(ack) || !Array.isArray(players)) return null;
       const body = parseBody(you);
       if (!body) return null;
+      if (!Array.isArray(m) || m.length !== 4 || !m.every(isFiniteNumber)) return null;
+      const [hp, dead, respawnS, protectedS] = m as number[];
+      const me: SelfState = { hp: clamp(hp!, 0, PLAYER_HP), dead: dead === 1, respawnS: Math.max(0, respawnS!), protectedS: Math.max(0, protectedS!) };
       const list: RemotePlayerState[] = [];
       for (const p of players) {
         if (!Array.isArray(p) || p.length !== 7) return null;
@@ -305,7 +524,54 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         if (!isFiniteNumber(yaw) || !isFiniteNumber(pitch) || !isNonNegativeInt(flags)) return null;
         list.push({ id, x, y, z, yaw, pitch, flags });
       }
-      return { t: 'snapshot', tick, ack, you: body, players: list };
+      return { t: 'snapshot', tick, ack, you: body, me, players: list };
+    }
+    case 'hit': {
+      const { target, damage, head, killed } = data;
+      if (!isNonNegativeInt(target) || !isNonNegativeInt(damage) || typeof head !== 'boolean' || typeof killed !== 'boolean') return null;
+      return { t: 'hit', target, damage, head, killed };
+    }
+    case 'hurt': {
+      const { attacker, x, z, damage, hp, cause } = data;
+      if (!isNonNegativeInt(attacker) || !isFiniteNumber(x) || !isFiniteNumber(z) || !isNonNegativeInt(damage)) return null;
+      if (!isNonNegativeInt(hp) || !isDamageCause(cause)) return null;
+      return { t: 'hurt', attacker, x, z, damage, hp, cause };
+    }
+    case 'kill': {
+      const { killer, victim, cause, headshot } = data;
+      if (!isNonNegativeInt(killer) || !isNonNegativeInt(victim) || !isDamageCause(cause) || typeof headshot !== 'boolean') return null;
+      return { t: 'kill', killer, victim, cause, headshot };
+    }
+    case 'respawn': {
+      const yaw = data['yaw'];
+      return isFiniteNumber(yaw) ? { t: 'respawn', yaw } : null;
+    }
+    case 'shot': {
+      const { s: shooter, w: weapon, f: from, e: ends } = data;
+      if (!isNonNegativeInt(shooter) || !isWeaponId(weapon) || !Array.isArray(ends) || ends.length > MAX_SHOT_ENDS) return null;
+      if (!Array.isArray(from) || from.length !== 3 || !from.every(isFiniteNumber)) return null;
+      const list: ShotEnd[] = [];
+      for (const e of ends) {
+        if (!Array.isArray(e) || e.length !== 4 || !e.every(isFiniteNumber)) return null;
+        const [x, y, z, kind] = e as number[];
+        if (!Number.isInteger(kind) || kind! < 0 || kind! >= 2 + FACE_NORMALS.length) return null;
+        list.push({ x: x!, y: y!, z: z!, impact: kind === 0 ? 'none' : kind === 1 ? 'body' : 'wall', face: Math.max(0, kind! - 2) });
+      }
+      const [fx, fy, fz] = from as number[];
+      return { t: 'shot', shooter, weapon, from: [fx!, fy!, fz!], ends: list };
+    }
+    case 'score': {
+      const players = data['p'];
+      if (!Array.isArray(players)) return null;
+      const list: ScoreEntry[] = [];
+      for (const p of players) {
+        if (!Array.isArray(p) || p.length !== 7) return null;
+        const [id, kills, deaths, assists, damage, headshots, pingMs] = p as unknown[];
+        if (!isNonNegativeInt(id) || !Number.isSafeInteger(kills) || !isNonNegativeInt(deaths) || !isNonNegativeInt(assists)) return null;
+        if (!isNonNegativeInt(damage) || !isNonNegativeInt(headshots) || !isNonNegativeInt(pingMs)) return null;
+        list.push({ id, kills: kills as number, deaths, assists, damage, headshots, pingMs });
+      }
+      return { t: 'score', players: list };
     }
     case 'error': {
       const { code, message } = data;
@@ -338,6 +604,10 @@ const ERROR_CODES: readonly ErrorCode[] = ['roomNotFound', 'roomFull', 'badName'
 
 function isErrorCode(value: string): value is ErrorCode {
   return (ERROR_CODES as readonly string[]).includes(value);
+}
+
+function isWeaponId(value: unknown): value is WeaponId {
+  return typeof value === 'string' && Object.hasOwn(WEAPONS, value);
 }
 
 function isToken(value: unknown): value is string {

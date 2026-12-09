@@ -1,0 +1,181 @@
+import { Vector3, type Camera } from 'three';
+import { FOOTSTEP_HEAR_RADIUS_M } from '@cybershoot/shared/constants';
+import { AUDIO_STYLE } from '../render/style';
+import type { StepSound } from './footsteps';
+
+// Sonido del juego con Web Audio, sin archivos (docs/hud-movil-ajustes.md → Sonido): pasos en
+// 3D con un PannerNode (HRTF: se oye de qué lado vienen y se apagan a FOOTSTEP_HEAR_RADIUS_M),
+// los pasos propios sin posición, y el sonido del hitmarker. El audio arranca con el primer
+// clic, toque o tecla: los navegadores no dejan sonar nada antes.
+
+type HitKind = 'body' | 'head' | 'kill';
+
+const NOISE_S = 1;
+
+export class GameAudio {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private noise: AudioBuffer | null = null;
+  private readonly listenerPos = new Vector3();
+  private readonly forward = new Vector3();
+  private readonly up = new Vector3();
+
+  constructor() {
+    const unlock = (): void => {
+      this.start();
+    };
+    for (const type of ['pointerdown', 'keydown', 'touchstart'] as const) {
+      window.addEventListener(type, unlock, { capture: true, passive: true });
+    }
+  }
+
+  /** Crea el contexto (o lo reanuda) dentro de un gesto del usuario. */
+  private start(): void {
+    if (!this.ctx) {
+      try {
+        this.ctx = new AudioContext();
+      } catch {
+        return;
+      }
+      this.master = this.ctx.createGain();
+      this.master.gain.value = AUDIO_STYLE.master;
+      this.master.connect(this.ctx.destination);
+      // Ruido blanco para los pasos: se genera una vez y se reutiliza.
+      const length = Math.floor(this.ctx.sampleRate * NOISE_S);
+      this.noise = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+      const data = this.noise.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+  }
+
+  private get running(): boolean {
+    return this.ctx !== null && this.ctx.state === 'running';
+  }
+
+  /** El oído va en la cámara: posición y hacia dónde mira. */
+  setListener(camera: Camera): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.running) return;
+    camera.getWorldPosition(this.listenerPos);
+    camera.getWorldDirection(this.forward);
+    this.up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    const l = ctx.listener;
+    const p = this.listenerPos;
+    if (l.positionX) {
+      const t = ctx.currentTime;
+      l.positionX.setValueAtTime(p.x, t);
+      l.positionY.setValueAtTime(p.y, t);
+      l.positionZ.setValueAtTime(p.z, t);
+      l.forwardX.setValueAtTime(this.forward.x, t);
+      l.forwardY.setValueAtTime(this.forward.y, t);
+      l.forwardZ.setValueAtTime(this.forward.z, t);
+      l.upX.setValueAtTime(this.up.x, t);
+      l.upY.setValueAtTime(this.up.y, t);
+      l.upZ.setValueAtTime(this.up.z, t);
+    } else {
+      // Firefox: la API vieja.
+      l.setPosition(p.x, p.y, p.z);
+      l.setOrientation(this.forward.x, this.forward.y, this.forward.z, this.up.x, this.up.y, this.up.z);
+    }
+  }
+
+  /**
+   * Un paso. Con `pos` suena en 3D (otro jugador) y no se oye más allá de
+   * FOOTSTEP_HEAR_RADIUS_M; sin `pos` es el propio, más bajo y sin posición.
+   */
+  footstep(step: StepSound, pos: Vector3 | null): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise || !this.running) return;
+    if (pos && pos.distanceTo(this.listenerPos) > FOOTSTEP_HEAR_RADIUS_M) return;
+    const style = AUDIO_STYLE.footstep;
+    const water = step.surface === 'water';
+    const t = ctx.currentTime;
+    const length = water ? AUDIO_STYLE.waterStep.lengthS : style.lengthS;
+    let volume = (pos ? (water ? AUDIO_STYLE.waterStep.volume : style.volume) : style.ownVolume) * (0.85 + Math.random() * 0.3);
+    if (step.landing) volume *= AUDIO_STYLE.landing.boost;
+
+    // Salida: con posición pasa por el panner.
+    let out: AudioNode = this.master;
+    if (pos) {
+      const panner = new PannerNode(ctx, {
+        panningModel: 'HRTF',
+        distanceModel: 'linear',
+        refDistance: style.fullVolumeM,
+        maxDistance: FOOTSTEP_HEAR_RADIUS_M,
+        rolloffFactor: 1,
+        positionX: pos.x,
+        positionY: pos.y,
+        positionZ: pos.z,
+      });
+      panner.connect(this.master);
+      out = panner;
+    }
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(volume, t + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + length);
+    gain.connect(out);
+
+    // Roce: ruido filtrado (grave en el piso, agudo y más largo en el agua).
+    const source = ctx.createBufferSource();
+    source.buffer = this.noise;
+    const filter = ctx.createBiquadFilter();
+    if (water) {
+      filter.type = 'bandpass';
+      filter.frequency.value = AUDIO_STYLE.waterStep.bandpassHz * (0.8 + Math.random() * 0.4);
+      filter.Q.value = 1.2;
+    } else {
+      filter.type = 'lowpass';
+      filter.frequency.value = style.lowpassHz * (0.8 + Math.random() * 0.4);
+    }
+    source.connect(filter).connect(gain);
+    source.start(t, Math.random() * (NOISE_S - length - 0.01), length + 0.01);
+
+    // Golpe del talón: un tono grave que cae.
+    if (!water) {
+      const thump = ctx.createOscillator();
+      thump.frequency.setValueAtTime(style.thumpHz * (step.landing ? 0.8 : 1), t);
+      thump.frequency.exponentialRampToValueAtTime(style.thumpHz * 0.5, t + length);
+      thump.connect(gain);
+      thump.start(t);
+      thump.stop(t + length + 0.01);
+    }
+  }
+
+  /** Confirmación de impacto: clic agudo, más agudo a la cabeza y más grave y largo si mató. */
+  hitmarker(kind: HitKind): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.running) return;
+    const style = AUDIO_STYLE.hitmarker;
+    const t = ctx.currentTime;
+    const hz = kind === 'head' ? style.headHz : kind === 'kill' ? style.killHz : style.bodyHz;
+    const length = kind === 'kill' ? style.lengthS * 3 : style.lengthS;
+    this.tone(hz, length, style.volume, 'triangle', t);
+    if (kind === 'head') this.tone(hz * 1.5, length, style.volume * 0.6, 'sine', t + 0.03);
+    if (kind === 'kill') this.tone(hz * 0.75, length, style.volume * 0.8, 'square', t + 0.05);
+  }
+
+  /** Golpe sordo al recibir daño. */
+  hurt(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.running) return;
+    const style = AUDIO_STYLE.hurt;
+    this.tone(style.hz, style.lengthS, style.volume, 'sine', ctx.currentTime, style.hz * 0.5);
+  }
+
+  private tone(hz: number, lengthS: number, volume: number, type: OscillatorType, at: number, endHz = hz): void {
+    const ctx = this.ctx!;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(hz, at);
+    if (endHz !== hz) osc.frequency.exponentialRampToValueAtTime(endHz, at + lengthS);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(volume, at + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + lengthS);
+    osc.connect(gain).connect(this.master!);
+    osc.start(at);
+    osc.stop(at + lengthS + 0.01);
+  }
+}

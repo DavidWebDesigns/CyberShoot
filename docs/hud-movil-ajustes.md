@@ -10,10 +10,13 @@
   - Arriba a la izquierda: minimapa pequeño y semitransparente.
   - Arriba a la derecha: kill feed.
   - Arriba al centro: marcador del modo (bajas, puntos de la colina, rondas o vivos restantes) y cuenta regresiva de la zona.
-- Marcador con Tab
-- Hitmarker + sonido al acertar, indicador de dirección de daño
+  - Hoy (fase 5) la ayuda de controles va a la derecha, encima del arma, para dejar arriba el kill feed (líneas de 5 s, "asesino [ARMA] ◎ víctima" con el color de cada uno; las tuyas se destacan).
+- Marcador con Tab: panel casi opaco arriba al centro con Jugador | Bajas | Muertes | Asistencias | K/D | Daño total | Headshots | Ping, ordenado por bajas (tu fila resaltada)
+- Hitmarker + sonido al acertar (llegan con la confirmación del servidor), indicador de dirección de daño (arcos rojos alrededor de la mira que apuntan a quien disparó y se desvanecen en 1.4 s) y borde rojo según el daño
+- Al morir: pantalla con quién te eliminó, el arma, si fue headshot y la cuenta para reaparecer; sin mira ni arma en la mano. Al reaparecer, "PROTEGIDO" con los segundos que quedan.
+- Al eliminar a alguien: "ELIMINASTE A …" abajo al centro
 - Fogonazo, trazadoras, partículas de impacto en voxeles, retroceso de cámara
-- Sonidos generados con Web Audio (sin assets externos al principio). El audio se activa con el primer toque o clic (los navegadores, sobre todo en celular, lo exigen).
+- Sonidos generados con Web Audio (sin assets externos al principio). El audio se activa con el primer toque, clic o tecla (los navegadores, sobre todo en celular, lo exigen). Hoy (fase 5): pasos en 3D, hitmarker y golpe al recibir daño (`client/audio/`, volúmenes en `AUDIO_STYLE` de `client/render/style.ts`).
 - **Minimapa** (PC: arriba a la izquierda; Móvil: icono que se abre al tocarlo). Muestra tu posición, la zona y los aliados; nunca los enemigos.
 - **Pausa:** si el mouse sale de la pantalla (Esc libera el Pointer Lock) se abre el menú con Ajustes y "Volver al juego". El juego sigue corriendo detrás (es multijugador).
 

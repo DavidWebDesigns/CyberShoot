@@ -97,15 +97,93 @@ describe('parseServerMessage', () => {
       tick: 120,
       ack: 57,
       you,
+      me: { hp: 75, dead: false, respawnS: 0, protectedS: 1.25 },
       players: [{ id: 2, x: 10.12345, y: 6, z: 20.98765, yaw: 1.23456, pitch: -0.5, flags: 3 }],
     };
     const parsed = parseServerMessage(encodeMessage(snapshot));
     expect(parsed).toEqual({ ...snapshot, players: [{ id: 2, x: 10.123, y: 6, z: 20.988, yaw: 1.235, pitch: -0.5, flags: 3 }] });
   });
 
-  it('rechaza un snapshot con el cuerpo incompleto', () => {
+  it('rechaza un snapshot con el cuerpo incompleto o sin el estado propio', () => {
     const you: Record<string, unknown> = { ...createBody(1, 2, 3) };
-    delete you['coyoteS'];
+    expect(parseServerMessage(JSON.stringify({ t: 'snapshot', k: 1, a: 0, y: you, m: [100, 0, 0, 0], p: [] }))).not.toBeNull();
     expect(parseServerMessage(JSON.stringify({ t: 'snapshot', k: 1, a: 0, y: you, p: [] }))).toBeNull();
+    delete you['coyoteS'];
+    expect(parseServerMessage(JSON.stringify({ t: 'snapshot', k: 1, a: 0, y: you, m: [100, 0, 0, 0], p: [] }))).toBeNull();
+  });
+
+  it('hit, hurt, kill, respawn y score vuelven iguales', () => {
+    const messages: ServerMessage[] = [
+      { t: 'hit', target: 2, damage: 63, head: true, killed: false },
+      { t: 'hurt', attacker: 0, x: 12.5, z: -3, damage: 50, hp: 50, cause: 'fall' },
+      { t: 'kill', killer: 1, victim: 2, cause: 'sniper', headshot: true },
+      { t: 'respawn', yaw: -1.5 },
+      { t: 'score', players: [{ id: 1, kills: 3, deaths: 1, assists: 2, damage: 340, headshots: 1, pingMs: 42 }] },
+    ];
+    for (const message of messages) expect(parseServerMessage(encodeMessage(message))).toEqual(message);
+  });
+
+  it('un shot viaja compacto (centímetros) con el tipo de impacto y la cara de la pared', () => {
+    const shot: ServerMessage = {
+      t: 'shot',
+      shooter: 4,
+      weapon: 'shotgun',
+      from: [10.123, 3.6, 20.987],
+      ends: [
+        { x: 30.456, y: 3.2, z: 20.001, impact: 'body', face: 0 },
+        { x: 50, y: 4, z: 21, impact: 'wall', face: 5 },
+        { x: 50, y: 4, z: 21, impact: 'none', face: 0 },
+      ],
+    };
+    expect(parseServerMessage(encodeMessage(shot))).toEqual({
+      ...shot,
+      from: [10.12, 3.6, 20.99],
+      ends: [
+        { x: 30.46, y: 3.2, z: 20, impact: 'body', face: 0 },
+        { x: 50, y: 4, z: 21, impact: 'wall', face: 5 },
+        { x: 50, y: 4, z: 21, impact: 'none', face: 0 },
+      ],
+    });
+    expect(parseServerMessage(JSON.stringify({ t: 'shot', s: 1, w: 'pistol', f: [0, 0, 0], e: [[0, 0, 0, 9]] }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ t: 'shot', s: 1, w: 'laser', f: [0, 0, 0], e: [] }))).toBeNull();
+  });
+
+  it('rechaza un kill con una causa desconocida', () => {
+    expect(parseServerMessage(JSON.stringify({ t: 'kill', killer: 1, victim: 2, cause: 'magia', headshot: false }))).toBeNull();
+  });
+});
+
+describe('mensajes de combate del cliente', () => {
+  const fire = { t: 'fire', seq: 12, tick: 340.5, origin: [10, 3.6, 20], yaw: 0.5, pitch: -0.1, weapon: 'rifle', spread: 0.4, seed: 7 };
+
+  it('un disparo válido pasa tal cual', () => {
+    expect(parseClientMessage(JSON.stringify(fire))).toEqual(fire);
+  });
+
+  it('recorta la dispersión y el pitch, y rechaza armas, semillas u orígenes inválidos', () => {
+    expect(parseClientMessage(JSON.stringify({ ...fire, spread: 500, pitch: 9 }))).toMatchObject({ spread: 45, pitch: Math.PI / 2 });
+    for (const bad of [
+      { ...fire, weapon: 'laser' },
+      { ...fire, seed: -1 },
+      { ...fire, seed: 1.5 },
+      { ...fire, origin: [1, 2] },
+      { ...fire, origin: [1, 2, 'x'] },
+      { ...fire, tick: null },
+    ]) {
+      expect(parseClientMessage(JSON.stringify(bad)), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('reload, switchWeapon y testWeapon (solo armas principales)', () => {
+    expect(parseClientMessage('{"t":"reload","seq":3}')).toEqual({ t: 'reload', seq: 3 });
+    expect(parseClientMessage('{"t":"switchWeapon","seq":3,"slot":"primary"}')).toEqual({ t: 'switchWeapon', seq: 3, slot: 'primary' });
+    expect(parseClientMessage('{"t":"switchWeapon","seq":3,"slot":"knife"}')).toBeNull();
+    expect(parseClientMessage('{"t":"testWeapon","seq":3,"weapon":"sniper"}')).toEqual({ t: 'testWeapon', seq: 3, weapon: 'sniper' });
+    expect(parseClientMessage('{"t":"testWeapon","seq":3,"weapon":"pistol"}')).toBeNull();
+  });
+
+  it('el ping puede traer el ida y vuelta medido para el marcador', () => {
+    expect(parseClientMessage('{"t":"ping","sentAt":5,"rttMs":41.6}')).toEqual({ t: 'ping', sentAt: 5, rttMs: 42 });
+    expect(parseClientMessage('{"t":"ping","sentAt":5,"rttMs":-3}')).toEqual({ t: 'ping', sentAt: 5, rttMs: 0 });
   });
 });

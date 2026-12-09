@@ -48,7 +48,8 @@ export class ServerConnection {
     this.socket?.close();
   }
 
-  private ping = (): void => this.send({ t: 'ping', sentAt: performance.now() });
+  /** El ping lleva el último ida y vuelta medido: el servidor lo muestra en el marcador. */
+  private ping = (): void => this.send(this.pingMs === null ? { t: 'ping', sentAt: performance.now() } : { t: 'ping', sentAt: performance.now(), rttMs: this.pingMs });
 
   private open(): void {
     this.handlers.onStatus({ state: 'connecting' });

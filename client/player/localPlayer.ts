@@ -44,6 +44,7 @@ export class LocalPlayer {
   private bobAmount = 0;
   /** Un toque de salto más corto que un cuadro se guarda hasta el próximo paso de física. */
   private jumpTapped = false;
+  private walkHeld = false;
 
   constructor(private readonly world: VoxelSource, position: Vector3) {
     this.body = spawnBody(world, position.x, position.y, position.z);
@@ -69,6 +70,18 @@ export class LocalPlayer {
     this.resetView();
   }
 
+  /**
+   * Reapareció (lo decide el servidor): el cuerpo nuevo tal cual. Los comandos sin confirmar
+   * eran de antes de morir y el servidor ya no los aplica.
+   */
+  respawn(body: PlayerBody, yaw: number): void {
+    this.pending = [];
+    this.outbox = [];
+    this.teleportTo = null;
+    this.jumpTapped = false;
+    this.setBody(body, yaw, 0);
+  }
+
   /** Cada conexión a una sala numera sus comandos desde 1. */
   resetNetwork(): void {
     this.seq = 0;
@@ -82,6 +95,16 @@ export class LocalPlayer {
     const commands = this.outbox;
     this.outbox = [];
     return commands;
+  }
+
+  /** Número del último comando creado: los disparos y recargas de este cuadro van con él. */
+  get lastSeq(): number {
+    return this.seq;
+  }
+
+  /** El último comando iba caminando con Shift (pasos silenciosos). */
+  get walking(): boolean {
+    return this.walkHeld;
   }
 
   /** Comandos esperando la confirmación del servidor (para el HUD de prueba). */
@@ -154,6 +177,7 @@ export class LocalPlayer {
       speedMult,
       ...override,
     };
+    this.walkHeld = move.walk;
 
     this.accumulator += frameDt;
     let steps = 0;

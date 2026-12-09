@@ -36,6 +36,7 @@ export function handleConnection(ws: WebSocket, context: ConnectionContext): voi
     switch (message.t) {
       case 'ping':
         link.send({ t: 'pong', sentAt: message.sentAt, serverTime: Date.now() });
+        if (message.rttMs !== undefined) current?.room.setPing(current.playerId, message.rttMs);
         break;
       case 'createRoom': {
         const result = registry.create(context.ip);
@@ -62,6 +63,12 @@ export function handleConnection(ws: WebSocket, context: ConnectionContext): voi
         break;
       case 'nightVision':
         current?.room.setNightVision(current.playerId, message.on);
+        break;
+      case 'fire':
+      case 'reload':
+      case 'switchWeapon':
+      case 'testWeapon':
+        current?.room.receiveCombat(current.playerId, message);
         break;
     }
   };

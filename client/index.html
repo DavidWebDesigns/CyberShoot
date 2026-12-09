@@ -56,7 +56,7 @@
       #help {
         position: fixed;
         right: 12px;
-        top: 12px;
+        bottom: 118px;
         max-width: 420px;
         padding: 8px 10px;
         font: 12px/1.6 ui-monospace, 'Cascadia Mono', Consolas, monospace;
@@ -360,6 +360,180 @@
         width: calc(var(--hp) * 100%);
         background: var(--hud-health);
       }
+      /* ── Combate en red (fase 5) ── */
+      #kill-feed {
+        position: fixed;
+        right: 12px;
+        top: 12px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 4px;
+        pointer-events: none;
+        user-select: none;
+      }
+      .feed-line {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 3px 10px;
+        font: 700 13px/1.3 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+        color: var(--hud-text);
+        background: var(--hud-plate);
+        text-shadow: 0 0 4px rgba(0, 0, 0, 0.9);
+      }
+      .feed-line.mine {
+        border-right: 2px solid var(--hud-accent);
+        background: rgba(25, 245, 225, 0.14);
+      }
+      .feed-name {
+        max-width: 160px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        text-shadow: 0 0 6px currentColor;
+      }
+      .feed-cause {
+        font-weight: 400;
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        color: var(--hud-dim);
+      }
+      .feed-head {
+        color: var(--hud-headshot);
+      }
+      #damage-dirs {
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        width: 0;
+        height: 0;
+        pointer-events: none;
+      }
+      .damage-dir {
+        position: absolute;
+        left: -46px;
+        top: -5px;
+        width: 92px;
+        height: 10px;
+        background: linear-gradient(to right, transparent, var(--hud-hurt) 30%, var(--hud-hurt) 70%, transparent);
+        clip-path: polygon(0 100%, 12% 0, 88% 0, 100% 100%, 50% 60%);
+        filter: drop-shadow(0 0 6px var(--hud-hurt));
+      }
+      #hurt-flash {
+        position: fixed;
+        inset: 0;
+        opacity: 0;
+        pointer-events: none;
+        background: radial-gradient(ellipse at center, transparent 50%, var(--hud-hurt) 140%);
+      }
+      #death {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        pointer-events: none;
+        background: radial-gradient(ellipse at center, rgba(40, 0, 12, 0.15), rgba(40, 0, 12, 0.55));
+      }
+      #death[hidden] {
+        display: none;
+      }
+      #death .plate {
+        padding: 14px 26px 16px;
+        text-align: center;
+        letter-spacing: 0.18em;
+        border-bottom: 2px solid var(--hud-hurt);
+      }
+      #death-title {
+        color: var(--hud-hurt);
+        text-shadow: 0 0 8px var(--hud-hurt);
+      }
+      #death-killer {
+        display: block;
+        margin: 4px 0 2px;
+        font-size: 24px;
+        letter-spacing: 0.1em;
+        text-shadow: 0 0 10px currentColor;
+      }
+      #death-cause {
+        color: var(--hud-dim);
+      }
+      #death-timer {
+        margin-top: 10px;
+        color: var(--hud-text);
+      }
+      #protected {
+        position: fixed;
+        left: 50%;
+        top: 60%;
+        transform: translateX(-50%);
+        padding: 5px 14px;
+        letter-spacing: 0.15em;
+        color: var(--hud-shield);
+        text-shadow: 0 0 6px var(--hud-shield);
+      }
+      #protected[hidden] {
+        display: none;
+      }
+      #scoreboard {
+        position: fixed;
+        left: 50%;
+        top: 12%;
+        transform: translateX(-50%);
+        min-width: min(720px, 96vw);
+        padding: 14px 18px 16px;
+        background: var(--hud-plate-solid);
+        border-top: 2px solid var(--hud-accent);
+      }
+      #scoreboard[hidden] {
+        display: none;
+      }
+      #scoreboard .score-title {
+        margin-bottom: 8px;
+        letter-spacing: 0.25em;
+        color: var(--hud-accent);
+      }
+      #scoreboard table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      #scoreboard th {
+        padding: 4px 8px;
+        font-weight: 400;
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        color: var(--hud-dim);
+        text-align: right;
+        border-bottom: 1px solid rgba(216, 228, 255, 0.18);
+      }
+      #scoreboard td {
+        padding: 4px 8px;
+        text-align: right;
+      }
+      #scoreboard th:first-child,
+      #scoreboard td:first-child {
+        text-align: left;
+      }
+      #scoreboard tr.me td {
+        background: rgba(25, 245, 225, 0.12);
+      }
+      .score-name {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        max-width: 220px;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .score-name::before {
+        content: '';
+        flex: none;
+        width: 9px;
+        height: 9px;
+        background: var(--c);
+        box-shadow: 0 0 6px var(--c);
+      }
       #underwater {
         position: fixed;
         inset: 0;
@@ -390,6 +564,12 @@
       body.in-menu #hint,
       body.in-menu #world-layer,
       body.in-menu #name-tags,
+      body.in-menu #kill-feed,
+      body.in-menu #damage-dirs,
+      body.in-menu #hurt-flash,
+      body.in-menu #death,
+      body.in-menu #protected,
+      body.in-menu #scoreboard,
       body.in-menu #hud > :not(.title):not(#server-status) {
         display: none;
       }
@@ -716,6 +896,36 @@
       <div id="reload-bar" hidden></div>
     </div>
     <div id="hint" class="plate" hidden></div>
+    <div id="hurt-flash"></div>
+    <div id="damage-dirs"></div>
+    <div id="protected" class="plate" hidden></div>
+    <div id="death" hidden>
+      <div class="plate">
+        <div id="death-title">ELIMINADO POR</div>
+        <b id="death-killer"></b>
+        <div id="death-cause"></div>
+        <div id="death-timer"></div>
+      </div>
+    </div>
+    <div id="kill-feed"></div>
+    <div id="scoreboard" class="plate" hidden>
+      <div class="score-title">MARCADOR</div>
+      <table>
+        <thead>
+          <tr>
+            <th>JUGADOR</th>
+            <th>BAJAS</th>
+            <th>MUERTES</th>
+            <th>ASISTENCIAS</th>
+            <th>K/D</th>
+            <th>DAÑO TOTAL</th>
+            <th>HEADSHOTS</th>
+            <th>PING</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
     <div id="glare"></div>
     <div id="help">
       <span data-mode="player"
@@ -723,7 +933,7 @@
         <kbd>Espacio</kbd> saltar · <kbd>Ctrl</kbd>/<kbd>C</kbd> agacharse · <kbd>Shift</kbd> caminar</span
       ><span data-mode="player"
         ><kbd>Clic izq.</kbd> disparar · <kbd>Clic der.</kbd> apuntar · <kbd>R</kbd> recargar · <kbd>1</kbd>/<kbd>2</kbd>/rueda cambiar arma ·
-        <kbd>V</kbd> visión nocturna</span
+        <kbd>V</kbd> visión nocturna · <kbd>Tab</kbd> marcador</span
       ><span data-mode="player"
         >Prueba: <kbd>3</kbd> SMG · <kbd>4</kbd> rifle · <kbd>5</kbd> escopeta · <kbd>6</kbd> francotirador · <kbd>P</kbd> siguiente lugar</span
       ><span data-mode="fly" hidden

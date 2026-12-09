@@ -1,5 +1,18 @@
 import type { InputCommand } from '@cybershoot/shared/playerCommand';
-import type { ErrorMessage, LobbyMessage, ServerMessage, SnapshotMessage, WelcomeMessage } from '@cybershoot/shared/protocol';
+import type {
+  CombatMessage,
+  ErrorMessage,
+  HitMessage,
+  HurtMessage,
+  KillMessage,
+  LobbyMessage,
+  RespawnMessage,
+  ScoreMessage,
+  ServerMessage,
+  ShotMessage,
+  SnapshotMessage,
+  WelcomeMessage,
+} from '@cybershoot/shared/protocol';
 import { ServerConnection, type ConnectionStatus } from './connection';
 
 // Sesión de juego: crear una sala, entrar con código y volver a entrar solo si se corta la
@@ -18,7 +31,22 @@ export type SessionState =
   | { kind: 'joining'; code: string; profile: Profile }
   | { kind: 'playing'; code: string; profile: Profile; playerId: number };
 
-export interface SessionEvents {
+/** Lo que pasa en el combate: llega solo mientras se está jugando en una sala. */
+export interface CombatEvents {
+  /** Un disparo propio le pegó a alguien (hitmarker). */
+  onHit(hit: HitMessage): void;
+  /** Recibió daño (indicador de dirección). */
+  onHurt(hurt: HurtMessage): void;
+  /** Una baja en la sala (kill feed). */
+  onKill(kill: KillMessage): void;
+  /** Reapareció: el próximo snapshot trae el cuerpo nuevo. */
+  onRespawn(respawn: RespawnMessage): void;
+  /** Otro jugador disparó (trazadoras). */
+  onShot(shot: ShotMessage): void;
+  onScore(score: ScoreMessage): void;
+}
+
+export interface SessionEvents extends CombatEvents {
   onStatus(status: ConnectionStatus): void;
   /** Entró (o volvió a entrar) a la sala. */
   onWelcome(welcome: WelcomeMessage): void;
@@ -76,6 +104,11 @@ export class GameSession {
     if (this.state.kind === 'playing') this.connection.send({ t: 'nightVision', on });
   }
 
+  /** Disparo, recarga, cambio de arma o arma de prueba: van después de los comandos de ese cuadro. */
+  sendCombat(message: CombatMessage): void {
+    if (this.state.kind === 'playing') this.connection.send(message);
+  }
+
   private sendJoin(code: string, profile: Profile): void {
     const token = sessionStorage.getItem(TOKEN_KEY(code));
     this.connection.send({ t: 'joinRoom', code, name: profile.name, color: profile.color, token });
@@ -105,6 +138,24 @@ export class GameSession {
         break;
       case 'snapshot':
         if (s.kind === 'playing') this.events.onSnapshot(message, performance.now());
+        break;
+      case 'hit':
+        if (s.kind === 'playing') this.events.onHit(message);
+        break;
+      case 'hurt':
+        if (s.kind === 'playing') this.events.onHurt(message);
+        break;
+      case 'kill':
+        if (s.kind === 'playing') this.events.onKill(message);
+        break;
+      case 'respawn':
+        if (s.kind === 'playing') this.events.onRespawn(message);
+        break;
+      case 'shot':
+        if (s.kind === 'playing') this.events.onShot(message);
+        break;
+      case 'score':
+        if (s.kind === 'playing') this.events.onScore(message);
         break;
       case 'error':
         if (s.kind === 'idle') break;

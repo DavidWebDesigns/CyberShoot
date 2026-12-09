@@ -1,12 +1,16 @@
 import { MathUtils, Vector3, type PerspectiveCamera } from 'three';
+import type { DamageCause } from '@cybershoot/shared/combat';
 import { NV_BATTERY_S, PLAYER_HP } from '@cybershoot/shared/constants';
 import type { HitPart } from '@cybershoot/shared/hitscan';
 import { HUD_STYLE } from '../render/style';
+import { causeLabel, type FeedPlayer } from './killFeed';
 
 // HUD de combate (docs/arte.md → Interfaz y docs/hud-movil-ajustes.md): mira de 4 líneas que
 // se abre con la dispersión real del arma y cambia de color según el fondo, marcador de
 // impacto, vida, munición, batería de las gafas, visor del francotirador, encandilamiento,
-// números de daño y barras de vida de los muñecos de prueba. Es DOM sobre el canvas.
+// números de daño y barras de vida de los muñecos de prueba; en red, el indicador de dirección
+// del daño recibido, el borde rojo, la pantalla de muerte y la protección al reaparecer.
+// Es DOM sobre el canvas.
 
 function el(id: string): HTMLElement {
   const element = document.getElementById(id);
@@ -22,6 +26,21 @@ const DAMAGE_NUMBER_RISE_PX = 40;
 const CROSSHAIR_MIN_GAP_PX = 4;
 /** Cuántos segmentos tienen las barras de vida y de batería. */
 const BAR_SEGMENTS = 10;
+/** Indicador de dirección del daño: cuánto dura (s), a qué distancia de la mira va (px). */
+const HURT_INDICATOR_S = 1.4;
+const HURT_INDICATOR_RADIUS_PX = 110;
+const MAX_HURT_INDICATORS = 6;
+/** Borde rojo al recibir daño: cuánto dura (s) y qué tan fuerte llega con 50 de daño. */
+const HURT_FLASH_S = 0.5;
+const HURT_FLASH_PER_50 = 0.7;
+
+/** Quién te eliminó, para la pantalla de muerte (killer null = nadie: caída, o no se sabe). */
+export interface DeathInfo {
+  killer: FeedPlayer | null;
+  /** null = no se sabe (volvió a entrar a la sala ya muerto). */
+  cause: DamageCause | null;
+  headshot: boolean;
+}
 
 export interface HudState {
   hp: number;
@@ -43,6 +62,17 @@ export interface HudState {
   glare: number;
   /** Lo que hay detrás de la mira es un neón o una luz fuerte. */
   brightBehindCrosshair: boolean;
+  /** Muerto: segundos para reaparecer (null = vivo). */
+  respawnS: number | null;
+  /** Segundos de protección que quedan (0 = ninguna). */
+  protectedS: number;
+}
+
+interface HurtIndicator {
+  element: HTMLElement;
+  x: number;
+  z: number;
+  ageS: number;
 }
 
 interface DamageNumber {
@@ -66,6 +96,18 @@ export class Hud {
   private readonly reloadBar = el('reload-bar');
   private readonly worldLayer = el('world-layer');
   private readonly hint = el('hint');
+  private readonly hurtLayer = el('damage-dirs');
+  private readonly hurtFlash = el('hurt-flash');
+  private readonly death = el('death');
+  private readonly deathTitle = el('death-title');
+  private readonly deathKiller = el('death-killer');
+  private readonly deathCause = el('death-cause');
+  private readonly deathTimer = el('death-timer');
+  private readonly shield = el('protected');
+  private readonly indicators: HurtIndicator[] = [];
+  private hurtFlashS = 0;
+  private hurtFlashPeak = 0;
+  private readonly forward = new Vector3();
   private hitmarkerS = 0;
   private hintS = 0;
   private readonly numbers: DamageNumber[] = [];
@@ -96,6 +138,39 @@ export class Hud {
     this.numbers.push({ element, pos: pos.clone(), ageS: 0 });
   }
 
+  /**
+   * Recibió daño: borde rojo y, si vino de alguien (`from` = su posición en m), un arco
+   * alrededor de la mira que apunta hacia allá mientras se desvanece.
+   */
+  hurt(from: { x: number; z: number } | null, damage: number): void {
+    this.hurtFlashPeak = Math.min(1, Math.max(this.hurtFlashS > 0 ? this.hurtFlashPeak : 0, (damage / 50) * HURT_FLASH_PER_50));
+    this.hurtFlashS = HURT_FLASH_S;
+    if (!from) return;
+    const element = document.createElement('div');
+    element.className = 'damage-dir';
+    this.hurtLayer.appendChild(element);
+    this.indicators.push({ element, x: from.x, z: from.z, ageS: 0 });
+    while (this.indicators.length > MAX_HURT_INDICATORS) this.indicators.shift()!.element.remove();
+  }
+
+  /** Pantalla de muerte (null = la quita al reaparecer). */
+  showDeath(info: DeathInfo | null): void {
+    this.death.hidden = !info;
+    if (!info) return;
+    this.deathTitle.textContent = info.killer ? 'ELIMINADO POR' : info.cause === 'fall' ? 'TE CAÍSTE' : 'ELIMINADO';
+    this.deathKiller.textContent = info.killer?.name ?? '';
+    this.deathKiller.style.color = info.killer?.color ?? '';
+    this.deathCause.textContent = info.killer && info.cause ? `[${causeLabel(info.cause)}]${info.headshot ? ' ◎ HEADSHOT' : ''}` : '';
+  }
+
+  /** Quita los indicadores de daño (al morir, al reaparecer o al salir de la sala). */
+  clearHurt(): void {
+    for (const indicator of this.indicators) indicator.element.remove();
+    this.indicators.length = 0;
+    this.hurtFlashS = 0;
+    this.hurtFlash.style.opacity = '0';
+  }
+
   /** Aviso corto en el centro de abajo (p. ej. "Sin batería"). */
   showHint(text: string, seconds = 1.5): void {
     this.hint.textContent = text;
@@ -110,7 +185,7 @@ export class Hud {
     // Mira: la separación de las líneas es el cono real de dispersión en pantalla.
     const gap = Math.max(CROSSHAIR_MIN_GAP_PX, (Math.tan(MathUtils.degToRad(s.spreadDeg)) / Math.tan(MathUtils.degToRad(s.fovDeg / 2))) * (height / 2));
     this.crosshair.style.setProperty('--gap', `${gap.toFixed(1)}px`);
-    this.crosshair.hidden = s.scoped;
+    this.crosshair.hidden = s.scoped || s.respawnS !== null;
     this.crosshair.dataset['tone'] = s.nvLevel > 0.5 ? 'nv' : s.brightBehindCrosshair ? 'bright' : 'normal';
     this.scope.hidden = !s.scoped;
 
@@ -137,6 +212,36 @@ export class Hud {
     this.reloadBar.style.setProperty('--progress', String(Math.max(0, s.reload)));
 
     this.glare.style.opacity = String(s.glare);
+
+    // Muerte y protección.
+    if (s.respawnS !== null) this.deathTimer.textContent = `REAPARECES EN ${Math.max(0, s.respawnS).toFixed(1)} s`;
+    this.shield.hidden = !(s.protectedS > 0 && s.respawnS === null);
+    if (!this.shield.hidden) this.shield.textContent = `PROTEGIDO ${s.protectedS.toFixed(1)} s · DISPARAR LA QUITA`;
+
+    // Daño recibido: borde rojo y arcos que apuntan hacia quien disparó.
+    this.hurtFlashS = Math.max(0, this.hurtFlashS - dt);
+    this.hurtFlash.style.opacity = String(this.hurtFlashPeak * (this.hurtFlashS / HURT_FLASH_S));
+    camera.getWorldDirection(this.forward);
+    const fx = this.forward.x;
+    const fz = this.forward.z;
+    const flat = Math.hypot(fx, fz) || 1;
+    for (let i = this.indicators.length - 1; i >= 0; i--) {
+      const indicator = this.indicators[i]!;
+      indicator.ageS += dt;
+      if (indicator.ageS >= HURT_INDICATOR_S) {
+        indicator.element.remove();
+        this.indicators.splice(i, 1);
+        continue;
+      }
+      // Ángulo desde el frente de la cámara, positivo hacia la derecha (como gira el CSS).
+      const dx = indicator.x - camera.position.x;
+      const dz = indicator.z - camera.position.z;
+      const ahead = (dx * fx + dz * fz) / flat;
+      const right = (dx * -fz + dz * fx) / flat;
+      const angle = Math.atan2(right, ahead);
+      indicator.element.style.transform = `rotate(${angle.toFixed(3)}rad) translateY(${-HURT_INDICATOR_RADIUS_PX}px)`;
+      indicator.element.style.opacity = String(1 - (indicator.ageS / HURT_INDICATOR_S) ** 2);
+    }
 
     if (this.hintS > 0) {
       this.hintS -= dt;

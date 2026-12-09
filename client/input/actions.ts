@@ -24,6 +24,8 @@ export const BUTTON_ACTIONS = [
   'weaponPrev',
   /** Gafas de visión nocturna. */
   'nightVision',
+  /** Marcador (mantener). */
+  'scoreboard',
   /** Herramienta de prueba: ir al siguiente lugar del mapa. */
   'nextPlace',
   /** Herramientas de prueba de la fase 3 (hasta que haya drops): poner un arma principal. */

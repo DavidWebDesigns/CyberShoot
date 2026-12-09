@@ -7,7 +7,10 @@ Todos estos valores viven en `shared/constants.ts` (y las armas en `shared/weapo
 |---|---|
 | `TICK_RATE` / `TICK_MS` | 30 por segundo / 33.3 ms (2 pasos de física por tick) |
 | `INTERP_DELAY_MS` | 100 |
-| `LAG_COMP_MAX_MS` / historial guardado | 200 ms / 1 s |
+| `LAG_COMP_MAX_MS` / `LAG_COMP_HISTORY_S` (retroceso máximo / historial de posiciones guardado) | 200 ms / 1 s |
+| `FIRE_TIMING_SLACK_S` (margen de la cadencia por variación de cuadros) | 0.05 s |
+| `FIRE_ORIGIN_TOLERANCE_M` (distancia aceptada entre los ojos del cliente y los del servidor) | 0.75 m |
+| `SCORE_SEND_INTERVAL_S` (el marcador viaja cuando cambia, como mucho cada) | 0.5 s |
 | `INTEREST_RADIUS_M` (jugadores que se envían a cada cliente) | 250 |
 | `ROOM_CODE_LENGTH` / `ROOM_CODE_ALPHABET` | 6 / `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (sin O/0, I/1) |
 | `ROOM_MAX_PLAYERS` | 24 |
@@ -66,9 +69,11 @@ Límites del servidor (no son de gameplay; viven en `server/config.ts`): 500 sal
 | `WATER_DRAG` | 6 /s |
 | `WATER_EXIT_STEP_M` (orilla a la que se trepa desde el agua) | 1.5 |
 | `LADDER_CLIMB_SPEED` (escaleras de mano) | 4 m/s |
-| `FALL_DAMAGE_MIN_M` / `FALL_DEATH_M` | 4 / 12 |
+| `FALL_DAMAGE_MIN_M` / `FALL_DEATH_M` | 4 / 12 m (en línea recta entre ambos, redondeado hacia arriba: 8 m = 50) |
 | `RESPAWN_S` | 3 (Rey de la Colina: 5) |
-| `SPAWN_PROTECTION_S` | 2 |
+| `SPAWN_PROTECTION_S` (también al entrar a la sala; disparar la corta) | 2 |
+| `ASSIST_MIN_DAMAGE` (daño a una víctima que mató otro para sumar asistencia) | 40 |
+| `FOOTSTEP_HEAR_RADIUS_M` (hasta dónde se oyen los pasos de los demás) | 35 m |
 | Armas que se cargan | 2 (pistola + 1 principal) |
 | `HITBOX_MARGIN_M` (cuánto sobresale cada hitbox de su pieza, por lado) | 0.02 |
 

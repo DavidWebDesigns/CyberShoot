@@ -37,6 +37,22 @@ export const INPUT_JITTER_STEPS = 4;
 export const INPUT_DRAIN_TICKS = 15;
 /** ...y nunca guarda más de estos, 0.5 s (los más viejos se descartan: el cliente se corrige solo). */
 export const INPUT_QUEUE_MAX_STEPS = 30;
+/**
+ * Compensación de lag: el servidor guarda LAG_COMP_HISTORY_S de posiciones y repite cada
+ * disparo contra donde el tirador veía a los demás, rebobinando como mucho LAG_COMP_MAX_MS.
+ */
+export const LAG_COMP_MAX_MS = 200;
+export const LAG_COMP_HISTORY_S = 1;
+/**
+ * Anti-trampa de disparos: margen de tiempo (s) para la cadencia, la recarga y el cambio de arma.
+ * El cliente cuenta el tiempo por cuadros y el servidor por comandos: pueden diferir en 1–2 pasos.
+ * No deja disparar más rápido de seguido: solo tolera que un disparo llegue un poco antes.
+ */
+export const FIRE_TIMING_SLACK_S = 0.05;
+/** El disparo sale de los ojos que ve el cliente: no más lejos que esto de los ojos según el servidor (m). */
+export const FIRE_ORIGIN_TOLERANCE_M = 0.75;
+/** El marcador se envía a lo sumo cada este tiempo, y solo si cambió (s). */
+export const SCORE_SEND_INTERVAL_S = 0.5;
 
 // ── Color del jugador (docs/personajes.md) ─────────────────────────
 
@@ -123,6 +139,15 @@ export const LADDER_CLIMB_SPEED = 4;
 export const PLAYER_HP = 100;
 /** Reaparición tras morir (s). Rey de la Colina usa 5. */
 export const RESPAWN_S = 3;
+/** Invulnerable al reaparecer (s); disparar la cancela. */
+export const SPAWN_PROTECTION_S = 2;
+/** Daño por caída: nada hasta FALL_DAMAGE_MIN_M, crece en línea recta y desde FALL_DEATH_M mata. */
+export const FALL_DAMAGE_MIN_M = 4;
+export const FALL_DEATH_M = 12;
+/** Asistencia: hacer al menos este daño a alguien que mató otro (en esa vida). */
+export const ASSIST_MIN_DAMAGE = 40;
+/** Los pasos de los demás se oyen hasta esta distancia (m). Agachado o caminando (Shift) no suenan. */
+export const FOOTSTEP_HEAR_RADIUS_M = 35;
 /** Multiplicador de daño a la cabeza: el francotirador (90) mata de un tiro a la cabeza. */
 export const HEADSHOT_MULT = 2.5;
 /** Cuánto sobresale cada hitbox de su pieza del modelo, por lado (m): apenas sobre la malla. */

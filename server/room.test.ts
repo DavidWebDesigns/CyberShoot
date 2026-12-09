@@ -59,7 +59,7 @@ class FakeLink implements PlayerLink {
   }
 }
 
-function makeRoom(options: { allowTeleport?: boolean } = {}): { room: Room; clock: { t: number } } {
+function makeRoom(options: { practiceTools?: boolean } = {}): { room: Room; clock: { t: number } } {
   const clock = { t: 0 };
   let tokens = 0;
   const room = new Room({
@@ -68,7 +68,7 @@ function makeRoom(options: { allowTeleport?: boolean } = {}): { room: Room; cloc
     world,
     now: () => clock.t,
     newToken: () => (++tokens).toString(16).padStart(32, '0'),
-    allowTeleport: options.allowTeleport ?? true,
+    practiceTools: options.practiceTools ?? true,
   });
   return { room, clock };
 }
@@ -198,13 +198,13 @@ describe('sala', () => {
   });
 
   it('el teletransporte de prueba solo vale en salas que lo permiten', () => {
-    for (const allowTeleport of [true, false]) {
-      const { room } = makeRoom({ allowTeleport });
+    for (const practiceTools of [true, false]) {
+      const { room } = makeRoom({ practiceTools });
       const a = join(room);
       room.receiveInput(a.welcome.playerId, [command({ teleport: [200, 10, 16] })]);
       room.step();
       const { x } = a.link.last('snapshot')!.you;
-      if (allowTeleport) expect(x).toBeCloseTo(200, 3);
+      if (practiceTools) expect(x).toBeCloseTo(200, 3);
       else expect(x).toBeLessThan(40);
     }
   });

@@ -1,18 +1,37 @@
 import { Group, Vector3, type PerspectiveCamera } from 'three';
 import { BLOCK_OPAQUE } from '@cybershoot/shared/blocks';
-import { PLAYER_CROUCH_HEIGHT_M, PLAYER_HEIGHT_M, TICK_RATE } from '@cybershoot/shared/constants';
+import { aimDirection } from '@cybershoot/shared/combat';
+import {
+  PLAYER_CROUCH_EYE_HEIGHT_M,
+  PLAYER_CROUCH_HEIGHT_M,
+  PLAYER_EYE_HEIGHT_M,
+  PLAYER_HEIGHT_M,
+  TICK_RATE,
+} from '@cybershoot/shared/constants';
+import { soldierHitboxes, type HitTarget } from '@cybershoot/shared/hitscan';
 import type { MapDef } from '@cybershoot/shared/maps/mapDef';
 import type { VoxelSource } from '@cybershoot/shared/physics';
 import { PlayerFlag, type LobbyMessage, type LobbyPlayer, type SnapshotMessage } from '@cybershoot/shared/protocol';
 import { raycastVoxels } from '@cybershoot/shared/raycast';
+import { FootstepTracker, type StepSound } from '../audio/footsteps';
 import { RemoteTrack, ServerClock } from '../net/interpolation';
 import type { Character, CharacterFactory } from '../render/characters';
-import { ACTOR_LIGHT, NAME_TAG_STYLE } from '../render/style';
+import { ACTOR_LIGHT, AUDIO_STYLE, COMBAT_FEEL, NAME_TAG_STYLE } from '../render/style';
 import { inDarkZone } from '../world/darkness';
 
 // Los demás jugadores de la sala: un personaje por jugador, dibujado INTERP_DELAY_MS en el
 // pasado entre los snapshots que lo rodean (client/net/interpolation.ts), animado según cómo se
-// mueve, y su nombre encima (solo si se lo ve: los nombres no atraviesan paredes).
+// mueve, y su nombre encima (solo si se lo ve: los nombres no atraviesan paredes). También da
+// sus hitboxes tal como se dibujan (el servidor rebobina a ese mismo momento para validar los
+// disparos), sus pasos y el momento en que caen (cuando la baja llega a lo que se dibuja).
+
+/** Los blancos de jugadores van con id negativo: los positivos son los muñecos de prueba. */
+export function remoteTargetId(playerId: number): number {
+  return -playerId;
+}
+/** Boca del arma de los demás: delante de los ojos, hacia donde apuntan (m). */
+const MUZZLE_FORWARD_M = 0.55;
+const MUZZLE_DROP_M = 0.12;
 
 /** Un jugador que dejó de llegar en los snapshots (salió del radio de interés) se esconde tras esto. */
 const STALE_TICKS = TICK_RATE / 2;
@@ -31,6 +50,19 @@ interface Avatar {
   speed: number;
   vy: number;
   light: number;
+  steps: FootstepTracker;
+  /** Pose dibujada este cuadro (null = no se ve o está muerto). */
+  pose: { x: number; y: number; z: number; yaw: number; pitch: number; crouching: boolean } | null;
+  /** Lo dibujado ya estaba muerto (para saber cuándo cae). */
+  dead: boolean;
+  hitFlashS: number;
+}
+
+export interface RemoteEvents {
+  /** Un paso de otro jugador, en sus pies. */
+  onFootstep(pos: Vector3, step: StepSound): void;
+  /** Lo que se dibuja de otro jugador acaba de morir (estallido del color de sus neones). */
+  onDeath(feet: Vector3, color: string): void;
 }
 
 export class RemotePlayers {
@@ -38,14 +70,17 @@ export class RemotePlayers {
   private readonly avatars = new Map<number, Avatar>();
   private readonly clock = new ServerClock();
   private localId = -1;
+  private elapsedS = 0;
   private readonly head = new Vector3();
   private readonly projected = new Vector3();
+  private readonly feet = new Vector3();
 
   constructor(
     private readonly factory: CharacterFactory,
     private readonly map: MapDef,
     private readonly grid: VoxelSource,
     private readonly tagLayer: HTMLElement,
+    private readonly events: RemoteEvents,
   ) {
     this.root.name = 'remote-players';
   }
@@ -97,18 +132,38 @@ export class RemotePlayers {
     }
   }
 
+  /** Tick del servidor (con decimales) que se está dibujando: va en cada disparo propio. */
+  viewTick(nowMs: number): number | null {
+    return this.clock.renderTick(nowMs);
+  }
+
   update(dt: number, nowMs: number, camera: PerspectiveCamera): void {
+    this.elapsedS += dt;
     const renderTick = this.clock.renderTick(nowMs);
     for (const avatar of this.avatars.values()) {
       const state = renderTick === null ? null : avatar.track.sample(renderTick);
       const stale = renderTick === null || renderTick - avatar.track.lastTick > STALE_TICKS;
       const root = avatar.character.root;
+      avatar.pose = null;
       if (!state || stale) {
         root.visible = false;
         avatar.tag.hidden = true;
         avatar.last = null;
+        avatar.steps.reset();
         continue;
       }
+      const dead = (state.flags & PlayerFlag.dead) !== 0;
+      if (dead) {
+        // Cae justo cuando la baja llega a lo que se dibuja (INTERP_DELAY_MS después del servidor).
+        if (!avatar.dead && root.visible) this.events.onDeath(this.feet.set(state.x, state.y, state.z), avatar.info.color);
+        avatar.dead = true;
+        root.visible = false;
+        avatar.tag.hidden = true;
+        avatar.last = null;
+        avatar.steps.reset();
+        continue;
+      }
+      avatar.dead = false;
       root.visible = true;
       root.position.set(state.x, state.y, state.z);
       // Velocidad medida entre cuadros (para el paso de la animación).
@@ -121,7 +176,32 @@ export class RemotePlayers {
       }
       avatar.last = (avatar.last ?? new Vector3()).set(state.x, state.y, state.z);
       const crouching = (state.flags & PlayerFlag.crouching) !== 0;
+      const onGround = (state.flags & PlayerFlag.onGround) !== 0;
+      const swimming = (state.flags & PlayerFlag.swimming) !== 0;
+      const onLadder = (state.flags & PlayerFlag.onLadder) !== 0;
+      avatar.pose = { x: state.x, y: state.y, z: state.z, yaw: state.yaw, pitch: state.pitch, crouching };
       const height = crouching ? PLAYER_CROUCH_HEIGHT_M : PLAYER_HEIGHT_M;
+
+      // Pasos: caminar con Shift, agacharse, nadar o trepar no hace ruido.
+      const step = avatar.steps.update({
+        x: state.x,
+        y: state.y,
+        z: state.z,
+        onGround,
+        inWater: (state.flags & PlayerFlag.inWater) !== 0,
+        silent: crouching || swimming || onLadder || (state.flags & PlayerFlag.walking) !== 0,
+      });
+      if (step) this.events.onFootstep(this.feet.set(state.x, state.y, state.z), step);
+
+      // Destello al recibir un disparo propio; brillo que late mientras está protegido.
+      avatar.hitFlashS = Math.max(0, avatar.hitFlashS - dt);
+      let glow = avatar.hitFlashS / COMBAT_FEEL.hitFlashS;
+      if ((state.flags & PlayerFlag.protected) !== 0) {
+        const { min, max } = COMBAT_FEEL.protectedGlow;
+        const pulse = 0.5 + 0.5 * Math.sin(this.elapsedS * COMBAT_FEEL.protectedPulseHz * Math.PI * 2);
+        glow = Math.max(glow, min + (max - min) * pulse);
+      }
+      avatar.character.setHit(glow);
       const lightTarget = inDarkZone(this.map, state.x, state.y + height * 0.7, state.z) ? ACTOR_LIGHT.dark : ACTOR_LIGHT.lit;
       avatar.light += (lightTarget - avatar.light) * (1 - Math.exp(-ACTOR_LIGHT.fade * dt));
       avatar.character.update(dt, {
@@ -129,15 +209,47 @@ export class RemotePlayers {
         pitch: state.pitch,
         speed: avatar.speed,
         vy: avatar.vy,
-        onGround: (state.flags & PlayerFlag.onGround) !== 0,
+        onGround,
         crouching,
-        swimming: (state.flags & PlayerFlag.swimming) !== 0,
-        onLadder: (state.flags & PlayerFlag.onLadder) !== 0,
+        swimming,
+        onLadder,
         nightVision: (state.flags & PlayerFlag.nightVision) !== 0,
         light: avatar.light,
       });
       this.placeTag(avatar, state.x, state.y + height + NAME_TAG_STYLE.aboveHeadM, state.z, camera);
     }
+  }
+
+  /** Hitboxes de los jugadores tal como se dibujan ahora, para la predicción del disparo propio. */
+  targets(): HitTarget[] {
+    const targets: HitTarget[] = [];
+    for (const avatar of this.avatars.values()) {
+      const p = avatar.pose;
+      if (!p) continue;
+      targets.push({ id: remoteTargetId(avatar.id), ...soldierHitboxes(p.x, p.y, p.z, p.yaw, p.crouching) });
+    }
+    return targets;
+  }
+
+  /** Punto a `heightM` sobre los pies de un jugador tal como se dibuja (null si no se ve). */
+  anchor(playerId: number, heightM: number, out: Vector3): Vector3 | null {
+    const p = this.avatars.get(playerId)?.pose;
+    return p ? out.set(p.x, p.y + heightM, p.z) : null;
+  }
+
+  /** Boca del arma de un jugador tal como se dibuja (para su trazadora); null si no se ve. */
+  muzzle(playerId: number, out: Vector3): Vector3 | null {
+    const p = this.avatars.get(playerId)?.pose;
+    if (!p) return null;
+    const [dx, dy, dz] = aimDirection(p.yaw, p.pitch);
+    const eye = p.crouching ? PLAYER_CROUCH_EYE_HEIGHT_M : PLAYER_EYE_HEIGHT_M;
+    return out.set(p.x + dx * MUZZLE_FORWARD_M, p.y + eye - MUZZLE_DROP_M + dy * MUZZLE_FORWARD_M, p.z + dz * MUZZLE_FORWARD_M);
+  }
+
+  /** Un disparo propio le pegó (lo confirmó el servidor): destello blanco. */
+  flashHit(playerId: number): void {
+    const avatar = this.avatars.get(playerId);
+    if (avatar) avatar.hitFlashS = COMBAT_FEEL.hitFlashS;
   }
 
   /** Nombre sobre la cabeza: solo cerca, delante de la cámara y sin paredes en medio. */
@@ -169,7 +281,21 @@ export class RemotePlayers {
     tag.style.color = info.color;
     tag.hidden = true;
     this.tagLayer.appendChild(tag);
-    return { id: info.id, info, character, track: new RemoteTrack(), tag, last: null, speed: 0, vy: 0, light: 1 };
+    return {
+      id: info.id,
+      info,
+      character,
+      track: new RemoteTrack(),
+      tag,
+      last: null,
+      speed: 0,
+      vy: 0,
+      light: 1,
+      steps: new FootstepTracker(AUDIO_STYLE.footstep.strideM, AUDIO_STYLE.landing.minFallM),
+      pose: null,
+      dead: false,
+      hitFlashS: 0,
+    };
   }
 
   private removeAvatar(avatar: Avatar): void {
@@ -178,11 +304,12 @@ export class RemotePlayers {
   }
 
   /** Estado para pruebas en desarrollo. */
-  debugState(): { id: number; name: string; visible: boolean; x: number; y: number; z: number; speed: number }[] {
+  debugState(): { id: number; name: string; visible: boolean; dead: boolean; x: number; y: number; z: number; speed: number }[] {
     return [...this.avatars.values()].map((a) => ({
       id: a.id,
       name: a.info.name,
       visible: a.character.root.visible,
+      dead: a.dead,
       x: a.character.root.position.x,
       y: a.character.root.position.y,
       z: a.character.root.position.z,

@@ -1,16 +1,22 @@
 import { Color, MathUtils, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
-import { PLAYER_EYE_HEIGHT_M, PLAYER_HP, VIEW_DISTANCE_M, VOXEL_SIZE_M, WEAPON_SWITCH_S } from '@cybershoot/shared/constants';
+import { BLOCK_OPAQUE } from '@cybershoot/shared/blocks';
+import { PHYSICS_HZ, PLAYER_EYE_HEIGHT_M, PLAYER_HP, VIEW_DISTANCE_M, VOXEL_SIZE_M, WEAPON_SWITCH_S } from '@cybershoot/shared/constants';
 import type { HitPart } from '@cybershoot/shared/hitscan';
-import { activeGun, activeWeapon, currentSpreadDeg, givePrimary } from '@cybershoot/shared/loadout';
+import { activeGun, activeWeapon, currentSpreadDeg } from '@cybershoot/shared/loadout';
 import { DEFAULT_MAP_ID, getMap } from '@cybershoot/shared/maps/index';
 import type { PointOfInterest } from '@cybershoot/shared/maps/mapDef';
 import type { MoveInput } from '@cybershoot/shared/physics';
-import type { LobbyMessage } from '@cybershoot/shared/protocol';
+import { FACE_NORMALS, type CombatMessage, type LobbyMessage, type ScoreEntry, type SelfState } from '@cybershoot/shared/protocol';
+import { raycastVoxels } from '@cybershoot/shared/raycast';
 import { roomCodeFromHash } from '@cybershoot/shared/roomCode';
 import { VoxelGrid } from '@cybershoot/shared/voxelGrid';
 import type { WeaponId } from '@cybershoot/shared/weapons';
+import { GameAudio } from './audio/audio';
+import { FootstepTracker } from './audio/footsteps';
 import { FreeCamera } from './camera/freeCamera';
 import { Hud } from './hud/hud';
+import { KillFeed, type FeedPlayer } from './hud/killFeed';
+import { Scoreboard, type ScoreRow } from './hud/scoreboard';
 import { KeyboardMouseInput, type MouseLookMode } from './input/keyboardMouse';
 import { Menu } from './menu/menu';
 import type { ConnectionStatus } from './net/connection';
@@ -18,7 +24,7 @@ import { GameSession } from './net/session';
 import { RemotePlayers } from './players/remotePlayers';
 import { Goggles } from './player/goggles';
 import { LocalPlayer } from './player/localPlayer';
-import { PlayerWeapons, type ShotReport, type WeaponsOverride } from './player/weapons';
+import { PlayerWeapons, type ShotReport, type WeaponsOverride, type WeaponsUpdate } from './player/weapons';
 import { ActorMaterials } from './render/actorMaterial';
 import { createBeacons } from './render/beacon';
 import { CharacterFactory } from './render/characters';
@@ -27,7 +33,16 @@ import { NightVisionPass } from './render/nightVision';
 import { SceneLighting } from './render/sceneUniforms';
 import { createSky } from './render/sky';
 import { createSkyline } from './render/skyline';
-import { ACTOR_LIGHT, NIGHT_THEME, NIGHT_VISION_THEME, PLAYER_DEFAULT_NEON, PREVIEW_STYLE, UNDERWATER_STYLE } from './render/style';
+import {
+  ACTOR_LIGHT,
+  AUDIO_STYLE,
+  COMBAT_FEEL,
+  NIGHT_THEME,
+  NIGHT_VISION_THEME,
+  PLAYER_DEFAULT_NEON,
+  PREVIEW_STYLE,
+  UNDERWATER_STYLE,
+} from './render/style';
 import { Viewmodel } from './render/viewmodel';
 import { createWorldMaterials } from './render/worldMaterial';
 import { TrainingDummies } from './training/dummies';
@@ -119,6 +134,10 @@ console.info(`[physics] mapa de colisión listo en ${(performance.now() - collis
 const input = new KeyboardMouseInput(renderer.domElement);
 const freeCamera = new FreeCamera(camera);
 const hud = new Hud();
+const audio = new GameAudio();
+const killFeed = new KillFeed(getElement('kill-feed'));
+const scoreboard = new Scoreboard(getElement('scoreboard'));
+const localSteps = new FootstepTracker(AUDIO_STYLE.footstep.strideM, AUDIO_STYLE.landing.minFallM);
 const weapons = new PlayerWeapons(grid);
 const goggles = new Goggles(map, grid);
 const dummies = new TrainingDummies(map, grid, actorMaterials);
@@ -166,11 +185,17 @@ function setMode(next: 'player' | 'fly'): void {
 }
 
 // ── Disparos: efectos, daño a los muñecos y HUD ─────────────────────
+// Los disparos propios se dibujan enseguida (trazadora, impacto) y van al servidor, que decide
+// el daño a los demás jugadores con compensación de lag: el hitmarker llega en su respuesta
+// (mensaje `hit`). Los muñecos de prueba son solo locales.
 const muzzle = new Vector3();
 const bulletEnd = new Vector3();
 const bulletNormal = new Vector3();
+/** Disparos de este cuadro, para mandarlos al servidor en orden después de los comandos. */
+const frameShots: ShotReport[] = [];
 
 function handleShot(report: ShotReport): void {
+  frameShots.push(report);
   // Boca del cañón en el mundo (aproximada desde el arma en primera persona), para la trazadora y la luz.
   viewmodel.muzzleOffset(muzzle).applyQuaternion(camera.quaternion).add(camera.position);
   effects.muzzleLight(muzzle);
@@ -183,6 +208,8 @@ function handleShot(report: ShotReport): void {
       effects.wallImpact(bulletEnd, bulletNormal.set(bullet.wall.nx, bullet.wall.ny, bullet.wall.nz));
     } else if (bullet.target) {
       effects.bodyImpact(bulletEnd, report.eye);
+      // Otro jugador (id negativo): el daño lo decide el servidor.
+      if (bullet.target.id < 0) continue;
       const sum = perTarget.get(bullet.target.id);
       if (sum) {
         sum.damage += bullet.target.damage;
@@ -202,7 +229,10 @@ function handleShot(report: ShotReport): void {
 
 // ── Multijugador: personajes, sala, menú y vista previa ─────────────
 const characters = await CharacterFactory.load(actorMaterials);
-const remotePlayers = new RemotePlayers(characters, map, grid, nameTagsEl);
+const remotePlayers = new RemotePlayers(characters, map, grid, nameTagsEl, {
+  onFootstep: (pos, step) => audio.footstep(step, pos),
+  onDeath: (feet, color) => effects.deathBurst(feet, color),
+});
 scene.add(remotePlayers.root);
 /** Color propio (el que confirmó el servidor): trazadoras. */
 let localColor = PLAYER_DEFAULT_NEON;
@@ -215,6 +245,98 @@ let lobby: LobbyMessage | null = null;
 let lastSentNv = false;
 /** ?at=lugar: al aparecer, ir a ese lugar del mapa (herramienta de prueba). */
 const startAt = new URLSearchParams(location.search).get('at');
+
+// ── Combate en red: vida, muerte, reaparición, kill feed y marcador ─
+const ALIVE: SelfState = { hp: PLAYER_HP, dead: false, respawnS: 0, protectedS: 0 };
+/** Vida y estado propios: los decide el servidor (llegan en cada snapshot). */
+let self: SelfState = { ...ALIVE };
+/** Llegó `respawn`: el próximo snapshot vivo trae el cuerpo nuevo. */
+let respawnPending = false;
+/** Nombre y color de cada jugador que pasó por la sala (el kill feed los necesita aunque se vayan). */
+const names = new Map<number, FeedPlayer>();
+let score: ScoreEntry[] = [];
+/** Último `seq` usado por un evento de armas: el servidor los quiere en orden. */
+let lastCombatSeq = 0;
+/** Cámara al morir: sale de los ojos y mira a quien te eliminó. */
+const deathCam = { eye: new Vector3(), to: new Vector3(), killer: 0 };
+/** Altura (m sobre los pies) del número de daño al pegarle a otro jugador. */
+const HIT_NUMBER_HEIGHT_M = { head: PLAYER_EYE_HEIGHT_M + 0.2, body: 1.25 } as const;
+const tmpA = new Vector3();
+const tmpB = new Vector3();
+
+function alive(): boolean {
+  return !self.dead && !respawnPending;
+}
+
+function playerInfo(id: number): FeedPlayer {
+  return names.get(id) ?? { name: `#${id}`, color: PLAYER_DEFAULT_NEON };
+}
+
+function refreshScoreboard(): void {
+  const rows: ScoreRow[] = [];
+  const seen = new Set<number>();
+  for (const entry of score) {
+    rows.push({ ...entry, ...playerInfo(entry.id) });
+    seen.add(entry.id);
+  }
+  // Recién entrados que todavía no están en el último `score`.
+  for (const p of lobby?.players ?? []) {
+    if (!seen.has(p.id)) rows.push({ id: p.id, kills: 0, deaths: 0, assists: 0, damage: 0, headshots: 0, pingMs: 0, name: p.name, color: p.color });
+  }
+  scoreboard.set(rows, localId);
+}
+
+/** Murió (lo dijo el snapshot): estallido, la cámara se aparta y el arma desaparece. */
+function onLocalDeath(): void {
+  const b = player.body;
+  effects.deathBurst(tmpA.set(b.x, b.y, b.z), localColor);
+  hud.clearHurt();
+  player.eyePosition(deathCam.eye);
+  const { riseM, backM } = COMBAT_FEEL.deathCam;
+  const dir = tmpB.set(Math.sin(player.yaw) * backM, riseM, Math.cos(player.yaw) * backM);
+  const length = dir.length();
+  dir.divideScalar(length);
+  // Que la cámara no atraviese una pared al apartarse.
+  const ray = { ox: deathCam.eye.x, oy: deathCam.eye.y, oz: deathCam.eye.z, dx: dir.x, dy: dir.y, dz: dir.z };
+  const hit = raycastVoxels(grid, ray, length, BLOCK_OPAQUE);
+  deathCam.to.copy(deathCam.eye).addScaledVector(dir, hit ? Math.max(0, hit.distanceM - 0.3) : length);
+}
+
+/** Muerto: la cámara se aparta del cuerpo y sigue a quien te eliminó (o mira el cuerpo). */
+function updateDeathCam(dt: number): void {
+  camera.position.lerp(deathCam.to, 1 - Math.exp(-COMBAT_FEEL.deathCam.ease * dt));
+  const look = (deathCam.killer && remotePlayers.anchor(deathCam.killer, 1.2, tmpA)) || tmpA.copy(deathCam.eye).setY(deathCam.eye.y - 0.8);
+  camera.lookAt(look);
+}
+
+/** Manda lo que hicieron las armas en este cuadro, en el orden en que pasó, con el `seq` del comando. */
+function sendCombat(events: WeaponsUpdate, seqBefore: number, nowMs: number): void {
+  const last = player.lastSeq;
+  const floor = Math.max(lastCombatSeq, Math.min(seqBefore + 1, last));
+  const send = (message: CombatMessage): void => {
+    lastCombatSeq = Math.max(lastCombatSeq, message.seq);
+    session.sendCombat(message);
+  };
+  if (events.given) send({ t: 'testWeapon', seq: floor, weapon: events.given });
+  if (events.switched) send({ t: 'switchWeapon', seq: floor, slot: weapons.loadout.active });
+  const tick = Math.max(0, remotePlayers.viewTick(nowMs) ?? 0);
+  frameShots.forEach((report, i) => {
+    // Varios disparos en un cuadro largo: cada uno con el paso de física en que salió.
+    const stepsPerShot = Math.ceil(PHYSICS_HZ / report.shot.weapon.fireRate);
+    send({
+      t: 'fire',
+      seq: Math.max(floor, lastCombatSeq, last - (frameShots.length - 1 - i) * stepsPerShot),
+      tick,
+      origin: [report.eye.x, report.eye.y, report.eye.z],
+      yaw: report.yaw,
+      pitch: report.pitch,
+      weapon: report.shot.weapon.id,
+      spread: report.shot.spreadDeg,
+      seed: report.shot.seed,
+    });
+  });
+  if (events.reloadStarted) send({ t: 'reload', seq: Math.max(last, lastCombatSeq) });
+}
 
 // El menú va antes que la sesión: la conexión avisa su estado apenas se crea.
 const menu = new Menu({
@@ -247,6 +369,9 @@ const session = new GameSession({
     awaitingSpawn = true;
     player.resetNetwork();
     remotePlayers.reset(welcome.playerId);
+    // Cada conexión empieza con la pistola (el servidor hace lo mismo).
+    weapons.reset();
+    resetCombat();
     menu.showRoom(welcome.roomCode);
     history.replaceState(null, '', `${location.pathname}${location.search}#${welcome.roomCode}`);
     lastSentNv = false;
@@ -255,19 +380,78 @@ const session = new GameSession({
   },
   onLobby: (message) => {
     lobby = message;
+    for (const p of message.players) names.set(p.id, { name: p.name, color: p.color });
     remotePlayers.onLobby(message);
     menu.setPlayers(message.players, message.hostId, localId);
+    refreshScoreboard();
   },
   onSnapshot: (snapshot, arrivedAtMs) => {
+    const wasDead = self.dead;
     if (awaitingSpawn) {
       // Al volver tras un corte se conserva hacia dónde se miraba.
       player.setBody(snapshot.you, resumed ? player.yaw : spawnYaw, resumed ? player.pitch : 0);
       awaitingSpawn = false;
       if (!resumed && startAt) cybershootGoTo(startAt);
+      if (snapshot.me.dead) hud.showDeath({ killer: null, cause: null, headshot: false });
+    } else if (respawnPending && !snapshot.me.dead) {
+      // Reapareció: el cuerpo nuevo, la pistola y nada pendiente de antes de morir.
+      player.respawn(snapshot.you, spawnYaw);
+      weapons.reset();
+      localSteps.reset();
+      hud.showDeath(null);
+      hud.clearHurt();
+      respawnPending = false;
     } else {
       lastCorrectionM = player.reconcile(snapshot.you, snapshot.ack);
     }
+    self = snapshot.me;
+    if (!wasDead && self.dead && !awaitingSpawn) onLocalDeath();
+    if (wasDead && !self.dead) hud.showDeath(null);
     remotePlayers.onSnapshot(snapshot, arrivedAtMs);
+  },
+  onHit: (hit) => {
+    const part: HitPart = hit.head ? 'head' : 'body';
+    hud.hit(part, hit.killed);
+    audio.hitmarker(hit.killed ? 'kill' : part);
+    remotePlayers.flashHit(hit.target);
+    const at = remotePlayers.anchor(hit.target, HIT_NUMBER_HEIGHT_M[part], tmpA);
+    if (at) hud.damageNumber(at, hit.damage, part, hit.killed);
+  },
+  onHurt: (hurt) => {
+    self = { ...self, hp: hurt.hp };
+    hud.hurt(hurt.attacker ? { x: hurt.x, z: hurt.z } : null, hurt.damage);
+    audio.hurt();
+  },
+  onKill: (kill) => {
+    const victim = playerInfo(kill.victim);
+    const killer = kill.killer ? playerInfo(kill.killer) : null;
+    killFeed.add({ killer, victim, cause: kill.cause, headshot: kill.headshot, mine: kill.killer === localId || kill.victim === localId });
+    if (kill.victim === localId) {
+      deathCam.killer = kill.killer;
+      hud.showDeath({ killer, cause: kill.cause, headshot: kill.headshot });
+    } else if (kill.killer === localId) {
+      hud.showHint(`ELIMINASTE A ${victim.name.toUpperCase()}${kill.headshot ? ' · HEADSHOT' : ''}`, 2);
+    }
+  },
+  onRespawn: (respawn) => {
+    spawnYaw = respawn.yaw;
+    respawnPending = true;
+  },
+  onShot: (shot) => {
+    // Otro jugador disparó: trazadoras desde su arma tal como se dibuja, e impactos.
+    const color = playerInfo(shot.shooter).color;
+    const from = remotePlayers.muzzle(shot.shooter, tmpA) ?? tmpA.set(...shot.from);
+    effects.muzzleLight(from);
+    for (const end of shot.ends) {
+      bulletEnd.set(end.x, end.y, end.z);
+      effects.tracer(from, bulletEnd, color);
+      if (end.impact === 'wall') effects.wallImpact(bulletEnd, bulletNormal.set(...(FACE_NORMALS[end.face] ?? [0, 1, 0])));
+      else if (end.impact === 'body') effects.bodyImpact(bulletEnd, from);
+    }
+  },
+  onScore: (message) => {
+    score = message.players;
+    refreshScoreboard();
   },
   onError: (error) => {
     leaveToMenu();
@@ -277,10 +461,25 @@ const session = new GameSession({
   },
 });
 
+/** Combate de cero: vivo, sin kill feed, sin marcador, sin pantalla de muerte. */
+function resetCombat(): void {
+  self = { ...ALIVE };
+  respawnPending = false;
+  lastCombatSeq = 0;
+  deathCam.killer = 0;
+  score = [];
+  killFeed.clear();
+  hud.clearHurt();
+  hud.showDeath(null);
+  localSteps.reset();
+  refreshScoreboard();
+}
+
 function leaveToMenu(): void {
   awaitingSpawn = false;
   localId = -1;
   lobby = null;
+  resetCombat();
   remotePlayers.clear();
   if (document.pointerLockElement) document.exitPointerLock();
 }
@@ -413,7 +612,10 @@ if (import.meta.env.DEV) {
       click: (n = 1) => {
         scriptedClicks += n;
       },
-      give: (weapon: WeaponId) => givePrimary(weapons.loadout, weapon),
+      /** Pone un arma principal de prueba, como las teclas 3–6 (también en el servidor). */
+      give: (weapon: WeaponId) => {
+        scriptedWeapons.give = weapon;
+      },
       nightVision: () => {
         scriptedNvToggle = true;
       },
@@ -427,6 +629,8 @@ if (import.meta.env.DEV) {
         scriptedWeapons.select = slot;
       },
       combat: () => ({
+        self: { ...self, respawnPending },
+        lastCombatSeq,
         weapon: activeWeapon(weapons.loadout).id,
         gun: { ...activeGun(weapons.loadout) },
         loadout: { ...weapons.loadout },
@@ -451,6 +655,7 @@ if (import.meta.env.DEV) {
         lastCorrectionM,
         lobby,
         remote: remotePlayers.debugState(),
+        score,
         characters: characters.source,
       }),
     },
@@ -482,11 +687,12 @@ renderer.setAnimationLoop((now) => {
   renderer.info.reset();
 
   const playing = inGame();
-  if (playing && input.wasPressed('nextPlace')) {
+  const living = playing && alive();
+  if (living && input.wasPressed('nextPlace')) {
     placeIndex = (placeIndex + 1) % places.length;
     goTo(places[placeIndex]!);
   }
-  if (playing && import.meta.env.DEV && input.wasPressed('toggleFly')) setMode(mode === 'fly' ? 'player' : 'fly');
+  if (living && import.meta.env.DEV && input.wasPressed('toggleFly')) setMode(mode === 'fly' ? 'player' : 'fly');
   const mouseLook = input.mouseLook;
   if (mouseLook === 'follow' && lastMouseLook !== 'follow') hud.showHint('LA CÁMARA SIGUE AL MOUSE · ESC LA SUELTA', 2.5);
   lastMouseLook = mouseLook;
@@ -510,20 +716,43 @@ renderer.setAnimationLoop((now) => {
       camera.updateProjectionMatrix();
     }
     input.consumeLook();
+  } else if (mode === 'player' && !living) {
+    // Muerto: la cámara de muerte; el mouse no mueve nada.
+    input.consumeLook();
+    updateDeathCam(dt);
+    if (camera.fov !== CAMERA_FOV) {
+      camera.fov = CAMERA_FOV;
+      camera.updateProjectionMatrix();
+    }
   } else if (mode === 'player') {
     // Apuntar acerca la cámara (zoom) y achica el giro del mouse en la misma proporción.
     const aim = loadout.aim * loadout.aim * (3 - 2 * loadout.aim);
     const fov = MathUtils.lerp(CAMERA_FOV, weapon.aimFovDeg, aim);
     const lookScale = Math.tan(MathUtils.degToRad(fov / 2)) / Math.tan(MathUtils.degToRad(CAMERA_FOV / 2));
+    const seqBefore = player.lastSeq;
     player.update(dt, input, { speedMult: weapon.moveSpeedMult, lookScale, override: scriptedMove });
     session.sendInput(player.takeCommands());
     player.applyToCamera(camera, weapons.kick);
-    const events = weapons.update(dt, input, player, () => dummies.targets(), handleShot, {
+    frameShots.length = 0;
+    const events = weapons.update(dt, input, player, () => [...dummies.targets(), ...remotePlayers.targets()], handleShot, {
       ...scriptedWeapons,
       trigger: clickTrigger ?? scriptedWeapons.trigger,
     });
+    if (session.current.kind === 'playing') sendCombat(events, seqBefore, now);
     shotsThisFrame = events.shots.length;
+    // Pasos propios (sin posición, más bajos que los de los demás).
+    const b = player.body;
+    const step = localSteps.update({
+      x: b.x,
+      y: b.y,
+      z: b.z,
+      onGround: b.onGround,
+      inWater: b.inWater,
+      silent: b.crouching || b.swimming || b.onLadder || player.walking,
+    });
+    if (step) audio.footstep(step, null);
     scriptedWeapons.select = undefined;
+    scriptedWeapons.give = undefined;
     player.applyToCamera(camera, weapons.kick);
     if (camera.fov !== fov) {
       camera.fov = fov;
@@ -537,6 +766,8 @@ renderer.setAnimationLoop((now) => {
     }
   }
   camera.getWorldDirection(cameraDir);
+  audio.setListener(camera);
+  scoreboard.show(playing && input.isDown('scoreboard'));
 
   // Gafas de visión nocturna y encandilamiento (los demás ven el visor verde).
   const nv = goggles.update(dt, playing && (input.wasPressed('nightVision') || scriptedNvToggle), camera.position, cameraDir);
@@ -552,6 +783,7 @@ renderer.setAnimationLoop((now) => {
 
   dummies.update(dt, elapsed);
   remotePlayers.update(dt, now, camera);
+  killFeed.update(dt);
   lighting.update(dt, goggles.level);
   effects.update(dt);
 
@@ -578,8 +810,7 @@ renderer.setAnimationLoop((now) => {
   hud.update(
     dt,
     {
-      // Nada daña al jugador todavía (la fase 5 trae el daño en red y las caídas).
-      hp: PLAYER_HP,
+      hp: self.hp,
       weaponName: gunDef.name,
       mag: gun.mag,
       magazine: gunDef.magazine,
@@ -591,12 +822,14 @@ renderer.setAnimationLoop((now) => {
         crouching: player.body.crouching,
       }),
       fovDeg: camera.fov,
-      scoped: mode === 'player' && scoped,
+      scoped: living && mode === 'player' && scoped,
       nvLevel: goggles.level,
       nvOn: goggles.state.on,
       batteryS: goggles.state.batteryS,
       glare: goggles.glareAmount,
       brightBehindCrosshair: goggles.lookingAtLight(camera.position, cameraDir, CROSSHAIR_PROBE_M),
+      respawnS: playing && !alive() ? self.respawnS : null,
+      protectedS: playing ? self.protectedS : 0,
     },
     camera,
     dummies.labels(),
@@ -611,7 +844,7 @@ renderer.setAnimationLoop((now) => {
   renderer.setRenderTarget(nvActive ? nightVisionPass.renderTarget : null);
   renderer.clear();
   renderer.render(scene, camera);
-  if (playing && mode === 'player') {
+  if (living && mode === 'player') {
     renderer.clearDepth();
     renderer.render(viewmodel.scene, viewmodel.camera);
   }

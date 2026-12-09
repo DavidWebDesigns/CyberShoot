@@ -349,6 +349,18 @@ export const SOLDIER_STYLE = {
   smoothing: 10,
 } as const;
 
+/**
+ * Combate en red: destello al recibir un impacto, brillo de la protección al reaparecer
+ * (pulsos por segundo y fuerza 0–1) y cuánto se ve el cuerpo tras la baja antes de desaparecer.
+ */
+export const COMBAT_FEEL = {
+  hitFlashS: 0.12,
+  protectedPulseHz: 2.5,
+  protectedGlow: { min: 0.15, max: 0.45 },
+  /** Cámara al morir: sube y se aleja un poco del cuerpo, mirando al que te eliminó (m, 1/s). */
+  deathCam: { riseM: 2.2, backM: 2.5, ease: 2.5 },
+} as const;
+
 /** Nombres sobre los demás jugadores: hasta qué distancia se ven (m) y altura sobre la cabeza. */
 export const NAME_TAG_STYLE = {
   maxDistanceM: 45,
@@ -427,6 +439,8 @@ export const EFFECTS_STYLE = {
   impactFlash: { sizeM: 0.35, lifeS: 0.12, color: '#FFF2D8' },
   /** Impacto en un muñeco: chispas de su color. */
   bodySparks: { count: 5, color: '#FF8A4A' },
+  /** Baja: estallido de triángulos del color de los neones del jugador. */
+  deathBurst: { count: 46, speed: 4.5, lifeS: 0.9, sizeM: 0.09, gravity: 6, heightM: 1.0 },
 } as const;
 
 /** Colores del HUD (docs/arte.md → Interfaz). El CSS los toma como variables. */
@@ -435,6 +449,8 @@ export const HUD_STYLE = {
   dim: '#8A93B8',
   accent: '#19F5E1',
   plate: 'rgba(8, 10, 24, 0.62)',
+  /** Fondo de paneles grandes sobre el juego (marcador): casi opaco para leer bien. */
+  plateSolid: 'rgba(6, 8, 20, 0.9)',
   health: '#2BFFB0',
   healthLow: '#FF3B5C',
   ammoLow: '#FFB43B',
@@ -449,6 +465,25 @@ export const HUD_STYLE = {
   kill: '#FF3B5C',
   /** Encandilamiento: blanco con un toque verde. */
   glare: '#F4FFF6',
+  /** Daño recibido: indicador de dirección y borde rojo de la pantalla. */
+  hurt: '#FF2E4D',
+  /** Protección al reaparecer. */
+  shield: '#7FE9FF',
+} as const;
+
+/**
+ * Sonidos generados con Web Audio (docs/hud-movil-ajustes.md → Sonido). Volúmenes 0–1.
+ * Pasos: uno cada `strideM` recorridos; se oyen de lejos hasta FOOTSTEP_HEAR_RADIUS_M
+ * (shared/constants.ts) y a máximo volumen dentro de `fullVolumeM`.
+ */
+export const AUDIO_STYLE = {
+  master: 0.8,
+  footstep: { strideM: 2, volume: 0.55, ownVolume: 0.22, fullVolumeM: 2, lengthS: 0.09, lowpassHz: 900, thumpHz: 75 },
+  waterStep: { volume: 0.5, bandpassHz: 1600, lengthS: 0.16 },
+  /** Aterrizaje: suena desde una caída de `minFallM` y `boost` veces más fuerte que un paso. */
+  landing: { minFallM: 0.6, boost: 1.4 },
+  hitmarker: { volume: 0.35, bodyHz: 1900, headHz: 2600, killHz: 1300, lengthS: 0.07 },
+  hurt: { volume: 0.4, hz: 120, lengthS: 0.12 },
 } as const;
 
 // ── Bajo el agua ───────────────────────────────────────────────────

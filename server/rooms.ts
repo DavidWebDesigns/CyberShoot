@@ -66,7 +66,7 @@ export class RoomRegistry {
     let code = randomRoomCode(this.random);
     while (this.rooms.has(code)) code = randomRoomCode(this.random);
     const map = loadMap(DEFAULT_MAP_ID, this.log);
-    const room = new Room({ code, map: map.def, world: map.grid, now: this.now, newToken: this.newToken, allowTeleport: true, log: this.log });
+    const room = new Room({ code, map: map.def, world: map.grid, now: this.now, newToken: this.newToken, practiceTools: true, log: this.log });
     this.rooms.set(code, room);
     recent.push(now);
     this.createdByIp.set(ip, recent);
