@@ -11,6 +11,8 @@ import { ambientLightColor } from './worldMaterial';
 // Con visión nocturna, los personajes quedan casi blancos (resaltados).
 
 const VERTEX = /* glsl */ `
+#include <common>
+#include <skinning_pars_vertex>
 uniform float uOutlinePerM;
 uniform float uOutlineMinM;
 #ifdef OUTLINE
@@ -21,17 +23,28 @@ varying vec3 vNormal;
 varying float vViewDist;
 
 void main() {
-  vec4 world = modelMatrix * vec4(position, 1.0);
+  // Personajes animados (SkinnedMesh): los huesos mueven cada vértice; sin esqueleto, nada cambia.
+  #include <beginnormal_vertex>
+  #include <skinbase_vertex>
+  #include <skinnormal_vertex>
+  #include <begin_vertex>
+#if defined(OUTLINE) || defined(OUTLINE_NORMAL)
+  // Casco invertido, con un ancho que crece con la distancia (así el contorno mide más o menos
+  // lo mismo en píxeles a cualquier distancia). OUTLINE: cada pieza se agranda desde su centro
+  // (aCenter, ver lowPoly.ts) lo mismo por cada cara. OUTLINE_NORMAL (modelos de Blender): cada
+  // vértice sale a lo largo de su normal.
+  float dist = length((viewMatrix * modelMatrix * vec4(position, 1.0)).xyz);
+  float width = max(uOutlineMinM, dist * uOutlinePerM);
 #ifdef OUTLINE
-  // Casco invertido: cada caja se agranda desde su centro (aCenter, ver lowPoly.ts) lo mismo
-  // por cada cara, con un ancho que crece con la distancia (así el contorno mide más o menos
-  // lo mismo en píxeles a cualquier distancia).
-  float dist = length((viewMatrix * world).xyz);
-  vec3 grow = sign(position - aCenter) * max(uOutlineMinM, dist * uOutlinePerM);
-  world = modelMatrix * vec4(position + grow, 1.0);
+  transformed += sign(position - aCenter) * width;
+#else
+  transformed += normalize(normal) * width;
 #endif
+#endif
+  #include <skinning_vertex>
+  vec4 world = modelMatrix * vec4(transformed, 1.0);
   vWorldPos = world.xyz;
-  vNormal = normalize(mat3(modelMatrix) * normal);
+  vNormal = normalize(mat3(modelMatrix) * objectNormal);
   vec4 mv = viewMatrix * world;
   vViewDist = length(mv.xyz);
   gl_Position = projectionMatrix * mv;
@@ -94,8 +107,11 @@ export interface ActorMaterialOptions {
   color: string;
   /** > 0 = neón: brilla solo, no le afecta la luz. */
   emissive?: number;
-  /** Contorno de casco invertido (se dibuja por detrás). */
-  outline?: boolean;
+  /**
+   * Contorno de casco invertido (se dibuja por detrás): 'center' infla cada pieza desde su
+   * centro (piezas de lowPoly.ts, o true); 'normal' infla por la normal (modelos de Blender).
+   */
+  outline?: boolean | 'center' | 'normal';
   /** Para el arma en primera persona: sin niebla ni fogonazos del mundo. */
   viewmodel?: boolean;
 }
@@ -119,7 +135,8 @@ export class ActorMaterials {
 
   create(options: ActorMaterialOptions): ShaderMaterial {
     const defines: Record<string, string> = {};
-    if (options.outline) defines['OUTLINE'] = '';
+    if (options.outline === 'normal') defines['OUTLINE_NORMAL'] = '';
+    else if (options.outline) defines['OUTLINE'] = '';
     if (options.viewmodel) defines['VIEWMODEL'] = '';
     const material = new ShaderMaterial({
       vertexShader: VERTEX,

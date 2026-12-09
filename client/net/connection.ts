@@ -1,4 +1,4 @@
-import { WS_PATH, encodeMessage, parseServerMessage, type ClientMessage } from '@cybershoot/shared/protocol';
+import { WS_PATH, encodeMessage, parseServerMessage, type ClientMessage, type ServerMessage } from '@cybershoot/shared/protocol';
 
 // Infraestructura de red del cliente (no son números de gameplay).
 const PING_INTERVAL_MS = 2000;
@@ -9,58 +9,79 @@ export type ConnectionStatus =
   | { state: 'open'; pingMs: number | null }
   | { state: 'closed' };
 
+export interface ConnectionHandlers {
+  onStatus(status: ConnectionStatus): void;
+  /** Se abrió (o se volvió a abrir) la conexión. */
+  onOpen(): void;
+  onMessage(message: ServerMessage): void;
+}
+
 /**
- * Abre el WebSocket del juego en el mismo host y puerto que sirvió la página,
- * mide el ping y reconecta solo si se corta. Devuelve una función para cerrar.
+ * WebSocket del juego en el mismo host y puerto que sirvió la página: mide el ping y reconecta
+ * solo si se corta (la sesión vuelve a entrar a su sala con el token).
  */
-export function connectToServer(onStatus: (status: ConnectionStatus) => void): () => void {
-  const url = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${WS_PATH}`;
-  let socket: WebSocket | null = null;
-  let pingTimer: number | undefined;
-  let reconnectTimer: number | undefined;
-  let stopped = false;
+export class ServerConnection {
+  private socket: WebSocket | null = null;
+  private pingTimer: number | undefined;
+  private reconnectTimer: number | undefined;
+  private stopped = false;
+  private readonly url = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${WS_PATH}`;
+  /** Último ping medido (ms), o null. */
+  pingMs: number | null = null;
 
-  const send = (message: ClientMessage): void => {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(encodeMessage(message));
-  };
-  const ping = (): void => send({ t: 'ping', sentAt: performance.now() });
+  constructor(private readonly handlers: ConnectionHandlers) {
+    this.open();
+  }
 
-  function open(): void {
-    onStatus({ state: 'connecting' });
-    const ws = new WebSocket(url);
-    socket = ws;
+  get isOpen(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN;
+  }
+
+  send(message: ClientMessage): void {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(encodeMessage(message));
+  }
+
+  close(): void {
+    this.stopped = true;
+    window.clearTimeout(this.reconnectTimer);
+    window.clearInterval(this.pingTimer);
+    this.socket?.close();
+  }
+
+  private ping = (): void => this.send({ t: 'ping', sentAt: performance.now() });
+
+  private open(): void {
+    this.handlers.onStatus({ state: 'connecting' });
+    const ws = new WebSocket(this.url);
+    this.socket = ws;
 
     ws.addEventListener('open', () => {
-      console.info(`[net] conectado a ${url}`);
-      onStatus({ state: 'open', pingMs: null });
-      ping();
-      pingTimer = window.setInterval(ping, PING_INTERVAL_MS);
+      console.info(`[net] conectado a ${this.url}`);
+      this.handlers.onStatus({ state: 'open', pingMs: this.pingMs });
+      this.ping();
+      this.pingTimer = window.setInterval(this.ping, PING_INTERVAL_MS);
+      this.handlers.onOpen();
     });
 
     ws.addEventListener('message', (event) => {
       if (typeof event.data !== 'string') return;
       const message = parseServerMessage(event.data);
-      if (message?.t === 'pong') {
-        onStatus({ state: 'open', pingMs: performance.now() - message.sentAt });
+      if (!message) return;
+      if (message.t === 'pong') {
+        this.pingMs = performance.now() - message.sentAt;
+        this.handlers.onStatus({ state: 'open', pingMs: this.pingMs });
+        return;
       }
+      this.handlers.onMessage(message);
     });
 
     // Un error siempre llega seguido de 'close', así que todo se maneja aquí.
     ws.addEventListener('close', () => {
-      window.clearInterval(pingTimer);
-      if (socket === ws) socket = null;
-      if (stopped) return;
-      onStatus({ state: 'closed' });
-      reconnectTimer = window.setTimeout(open, RECONNECT_DELAY_MS);
+      window.clearInterval(this.pingTimer);
+      if (this.socket === ws) this.socket = null;
+      if (this.stopped) return;
+      this.handlers.onStatus({ state: 'closed' });
+      this.reconnectTimer = window.setTimeout(() => this.open(), RECONNECT_DELAY_MS);
     });
   }
-
-  open();
-
-  return () => {
-    stopped = true;
-    window.clearTimeout(reconnectTimer);
-    window.clearInterval(pingTimer);
-    socket?.close();
-  };
 }

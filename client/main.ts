@@ -1,27 +1,33 @@
-import { MathUtils, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
-import { PLAYER_HP, VIEW_DISTANCE_M, VOXEL_SIZE_M, WEAPON_SWITCH_S } from '@cybershoot/shared/constants';
+import { Color, MathUtils, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
+import { PLAYER_EYE_HEIGHT_M, PLAYER_HP, VIEW_DISTANCE_M, VOXEL_SIZE_M, WEAPON_SWITCH_S } from '@cybershoot/shared/constants';
 import type { HitPart } from '@cybershoot/shared/hitscan';
 import { activeGun, activeWeapon, currentSpreadDeg, givePrimary } from '@cybershoot/shared/loadout';
 import { DEFAULT_MAP_ID, getMap } from '@cybershoot/shared/maps/index';
 import type { PointOfInterest } from '@cybershoot/shared/maps/mapDef';
 import type { MoveInput } from '@cybershoot/shared/physics';
+import type { LobbyMessage } from '@cybershoot/shared/protocol';
+import { roomCodeFromHash } from '@cybershoot/shared/roomCode';
 import { VoxelGrid } from '@cybershoot/shared/voxelGrid';
 import type { WeaponId } from '@cybershoot/shared/weapons';
 import { FreeCamera } from './camera/freeCamera';
 import { Hud } from './hud/hud';
 import { KeyboardMouseInput, type MouseLookMode } from './input/keyboardMouse';
-import { connectToServer, type ConnectionStatus } from './net/connection';
+import { Menu } from './menu/menu';
+import type { ConnectionStatus } from './net/connection';
+import { GameSession } from './net/session';
+import { RemotePlayers } from './players/remotePlayers';
 import { Goggles } from './player/goggles';
 import { LocalPlayer } from './player/localPlayer';
 import { PlayerWeapons, type ShotReport, type WeaponsOverride } from './player/weapons';
 import { ActorMaterials } from './render/actorMaterial';
 import { createBeacons } from './render/beacon';
+import { CharacterFactory } from './render/characters';
 import { Effects } from './render/effects';
 import { NightVisionPass } from './render/nightVision';
 import { SceneLighting } from './render/sceneUniforms';
 import { createSky } from './render/sky';
 import { createSkyline } from './render/skyline';
-import { ACTOR_LIGHT, NIGHT_THEME, NIGHT_VISION_THEME, PLAYER_DEFAULT_NEON, UNDERWATER_STYLE } from './render/style';
+import { ACTOR_LIGHT, NIGHT_THEME, NIGHT_VISION_THEME, PLAYER_DEFAULT_NEON, PREVIEW_STYLE, UNDERWATER_STYLE } from './render/style';
 import { Viewmodel } from './render/viewmodel';
 import { createWorldMaterials } from './render/worldMaterial';
 import { TrainingDummies } from './training/dummies';
@@ -43,6 +49,8 @@ const playerEl = getElement('player');
 const loadingEl = getElement('loading');
 const underwaterEl = getElement('underwater');
 const helpEl = getElement('help');
+const netStatsEl = getElement('net-stats');
+const nameTagsEl = getElement('name-tags');
 underwaterEl.style.background = UNDERWATER_STYLE.color;
 underwaterEl.style.opacity = String(UNDERWATER_STYLE.opacity);
 
@@ -136,8 +144,9 @@ function goTo(poi: PointOfInterest): void {
   if (mode === 'fly') {
     freeCamera.setPose(voxelsToMeters(poi.pos), voxelsToMeters(poi.lookAt));
   } else {
-    player.teleport(voxelsToMeters(poi.pos));
-    player.lookAt(voxelsToMeters(poi.lookAt));
+    const pos = voxelsToMeters(poi.pos);
+    player.lookAt(voxelsToMeters(poi.lookAt), pos.clone().setY(pos.y + PLAYER_EYE_HEIGHT_M));
+    player.teleport(pos);
   }
   placeEl.textContent = `Lugar: ${poi.label}`;
 }
@@ -169,7 +178,7 @@ function handleShot(report: ShotReport): void {
   const perTarget = new Map<number, { damage: number; part: HitPart; point: Vector3 }>();
   for (const bullet of report.bullets) {
     bulletEnd.set(bullet.dx, bullet.dy, bullet.dz).multiplyScalar(bullet.distanceM).add(report.eye);
-    effects.tracer(muzzle, bulletEnd, PLAYER_DEFAULT_NEON);
+    effects.tracer(muzzle, bulletEnd, localColor);
     if (bullet.wall) {
       effects.wallImpact(bulletEnd, bulletNormal.set(bullet.wall.nx, bullet.wall.ny, bullet.wall.nz));
     } else if (bullet.target) {
@@ -191,6 +200,181 @@ function handleShot(report: ShotReport): void {
   }
 }
 
+// ── Multijugador: personajes, sala, menú y vista previa ─────────────
+const characters = await CharacterFactory.load(actorMaterials);
+const remotePlayers = new RemotePlayers(characters, map, grid, nameTagsEl);
+scene.add(remotePlayers.root);
+/** Color propio (el que confirmó el servidor): trazadoras. */
+let localColor = PLAYER_DEFAULT_NEON;
+/** Recién entrado a la sala: se espera el primer snapshot para saber dónde apareció. */
+let awaitingSpawn = false;
+let spawnYaw = 0;
+let resumed = false;
+let localId = -1;
+let lobby: LobbyMessage | null = null;
+let lastSentNv = false;
+/** ?at=lugar: al aparecer, ir a ese lugar del mapa (herramienta de prueba). */
+const startAt = new URLSearchParams(location.search).get('at');
+
+// El menú va antes que la sesión: la conexión avisa su estado apenas se crea.
+const menu = new Menu({
+  create: (profile) => {
+    menu.setBusy('Creando la sala…');
+    session.create(profile);
+  },
+  join: (code, profile) => {
+    menu.setBusy(`Entrando a la sala ${code}…`);
+    session.join(code, profile);
+  },
+  leave: () => {
+    session.leave();
+    leaveToMenu();
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    menu.show(null);
+  },
+});
+
+const session = new GameSession({
+  onStatus: (status) => {
+    showStatus(status);
+    menu.setConnection(status.state === 'open' ? '' : status.state === 'connecting' ? 'Conectando con el servidor…' : 'Sin conexión, reintentando…');
+  },
+  onWelcome: (welcome) => {
+    localId = welcome.playerId;
+    localColor = welcome.color;
+    resumed = welcome.resumed;
+    spawnYaw = welcome.yaw;
+    awaitingSpawn = true;
+    player.resetNetwork();
+    remotePlayers.reset(welcome.playerId);
+    menu.showRoom(welcome.roomCode);
+    history.replaceState(null, '', `${location.pathname}${location.search}#${welcome.roomCode}`);
+    lastSentNv = false;
+    if (goggles.state.on) session.sendNightVision(true);
+    if (welcome.colorAdjusted) hud.showHint('TU COLOR SE AJUSTÓ: OTRO JUGADOR TENÍA UNO PARECIDO', 4);
+  },
+  onLobby: (message) => {
+    lobby = message;
+    remotePlayers.onLobby(message);
+    menu.setPlayers(message.players, message.hostId, localId);
+  },
+  onSnapshot: (snapshot, arrivedAtMs) => {
+    if (awaitingSpawn) {
+      // Al volver tras un corte se conserva hacia dónde se miraba.
+      player.setBody(snapshot.you, resumed ? player.yaw : spawnYaw, resumed ? player.pitch : 0);
+      awaitingSpawn = false;
+      if (!resumed && startAt) cybershootGoTo(startAt);
+    } else {
+      lastCorrectionM = player.reconcile(snapshot.you, snapshot.ack);
+    }
+    remotePlayers.onSnapshot(snapshot, arrivedAtMs);
+  },
+  onError: (error) => {
+    leaveToMenu();
+    if (error.code === 'roomNotFound' || error.code === 'roomFull') history.replaceState(null, '', `${location.pathname}${location.search}`);
+    menu.show(roomCodeFromHash(location.hash));
+    menu.showError(error.message);
+  },
+});
+
+function leaveToMenu(): void {
+  awaitingSpawn = false;
+  localId = -1;
+  lobby = null;
+  remotePlayers.clear();
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+/** Abre la sala del #hash: entra directo si ya hay un nombre guardado; si no, pide nombre y color. */
+function openFromHash(): void {
+  const code = roomCodeFromHash(location.hash);
+  const current = session.current;
+  if (current.kind === 'playing' && current.code === code) return;
+  const saved = menu.savedProfile();
+  if (code && saved) {
+    if (current.kind === 'playing') leaveToMenu();
+    menu.show(code);
+    menu.setBusy(`Entrando a la sala ${code}…`);
+    session.join(code, saved);
+  } else if (current.kind !== 'playing') {
+    menu.show(code);
+  }
+}
+window.addEventListener('hashchange', openFromHash);
+openFromHash();
+
+/** Está jugando: entró a una sala y ya sabe dónde apareció. */
+function inGame(): boolean {
+  return session.current.kind === 'playing' && !awaitingSpawn;
+}
+
+// Vista previa del personaje en la pantalla de nombre: se dibuja con el mismo renderer, en el
+// rectángulo del menú reservado para ella.
+const previewScene = new Scene();
+const previewCamera = new PerspectiveCamera(28, 1, 0.1, 30);
+previewCamera.position.set(0, 1.05, -4.4);
+previewCamera.lookAt(0, 0.92, 0);
+const previewCharacter = characters.create(menu.color);
+previewScene.add(previewCharacter.root);
+let previewColor = menu.color;
+const savedClearColor = new Color();
+
+function renderPreview(dt: number): void {
+  const rect = menu.previewRect();
+  if (!rect) return;
+  if (menu.color !== previewColor) {
+    previewColor = menu.color;
+    previewCharacter.setColor(previewColor);
+  }
+  previewCharacter.update(dt, {
+    yaw: elapsed * PREVIEW_STYLE.spinRadS,
+    pitch: 0,
+    speed: 0,
+    vy: 0,
+    onGround: true,
+    crouching: false,
+    swimming: false,
+    onLadder: false,
+    nightVision: false,
+    light: PREVIEW_STYLE.light,
+  });
+  previewCamera.aspect = rect.width / rect.height;
+  previewCamera.updateProjectionMatrix();
+  const height = renderer.domElement.clientHeight;
+  renderer.getClearColor(savedClearColor);
+  const savedAlpha = renderer.getClearAlpha();
+  renderer.setRenderTarget(null);
+  renderer.setScissorTest(true);
+  renderer.setScissor(rect.left, height - rect.bottom, rect.width, rect.height);
+  renderer.setViewport(rect.left, height - rect.bottom, rect.width, rect.height);
+  renderer.setClearColor(PREVIEW_STYLE.background, 1);
+  renderer.clear(true, true, false);
+  renderer.render(previewScene, previewCamera);
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, renderer.domElement.clientWidth, height);
+  renderer.setClearColor(savedClearColor, savedAlpha);
+}
+
+/** Fondo del menú: la cámara gira despacio dentro de la bodega. */
+const MENU_ORBIT = { center: new Vector3(500, 7, 500), radiusX: 30, radiusZ: 20, height: 6, radS: 0.05 } as const;
+function updateMenuCamera(): void {
+  const t = elapsed * MENU_ORBIT.radS;
+  camera.position.set(
+    MENU_ORBIT.center.x + Math.cos(t) * MENU_ORBIT.radiusX,
+    MENU_ORBIT.center.y + MENU_ORBIT.height,
+    MENU_ORBIT.center.z + Math.sin(t) * MENU_ORBIT.radiusZ,
+  );
+  camera.lookAt(MENU_ORBIT.center);
+}
+
+let lastCorrectionM = 0;
+
+function cybershootGoTo(id: string): string {
+  const poi = places.find((p) => p.id === id);
+  if (poi) goTo(poi);
+  return poi?.label ?? `no existe "${id}"; hay: ${places.map((p) => p.id).join(', ')}`;
+}
+
 // En desarrollo: cámara libre con F, y un acceso desde la consola (y para pruebas automáticas).
 let scriptedMove: Partial<MoveInput> | undefined;
 const scriptedWeapons: WeaponsOverride = {};
@@ -200,11 +384,7 @@ if (import.meta.env.DEV) {
   for (const el of helpEl.querySelectorAll<HTMLElement>('[data-dev]')) el.hidden = false;
   Object.assign(window, {
     cybershoot: {
-      goTo: (id: string) => {
-        const poi = places.find((p) => p.id === id);
-        if (poi) goTo(poi);
-        return poi?.label ?? `no existe "${id}"; hay: ${places.map((p) => p.id).join(', ')}`;
-      },
+      goTo: cybershootGoTo,
       /** Pone la cámara libre en (x, y, z) mirando a (tx, ty, tz), en metros. */
       setPose: (x: number, y: number, z: number, tx: number, ty: number, tz: number) => {
         setMode('fly');
@@ -262,6 +442,17 @@ if (import.meta.env.DEV) {
         projection: camera.projectionMatrix.elements.slice(),
       }),
       stats: () => ({ fps: lastFps, ...world.streamStats(), calls: renderer.info.render.calls }),
+      /** Estado de la red: sala, jugador propio, predicción y jugadores remotos. */
+      net: () => ({
+        session: session.current,
+        ping: session.pingMs,
+        awaitingSpawn,
+        unconfirmed: player.unconfirmed,
+        lastCorrectionM,
+        lobby,
+        remote: remotePlayers.debugState(),
+        characters: characters.source,
+      }),
     },
   });
 }
@@ -290,11 +481,12 @@ renderer.setAnimationLoop((now) => {
   elapsed += dt;
   renderer.info.reset();
 
-  if (input.wasPressed('nextPlace')) {
+  const playing = inGame();
+  if (playing && input.wasPressed('nextPlace')) {
     placeIndex = (placeIndex + 1) % places.length;
     goTo(places[placeIndex]!);
   }
-  if (import.meta.env.DEV && input.wasPressed('toggleFly')) setMode(mode === 'fly' ? 'player' : 'fly');
+  if (playing && import.meta.env.DEV && input.wasPressed('toggleFly')) setMode(mode === 'fly' ? 'player' : 'fly');
   const mouseLook = input.mouseLook;
   if (mouseLook === 'follow' && lastMouseLook !== 'follow') hud.showHint('LA CÁMARA SIGUE AL MOUSE · ESC LA SUELTA', 2.5);
   lastMouseLook = mouseLook;
@@ -310,12 +502,21 @@ renderer.setAnimationLoop((now) => {
   const loadout = weapons.loadout;
   const weapon = activeWeapon(loadout);
   let shotsThisFrame = 0;
-  if (mode === 'player') {
+  if (!playing) {
+    // Menú (o esperando aparecer): la cámara gira sola por la bodega.
+    updateMenuCamera();
+    if (camera.fov !== CAMERA_FOV) {
+      camera.fov = CAMERA_FOV;
+      camera.updateProjectionMatrix();
+    }
+    input.consumeLook();
+  } else if (mode === 'player') {
     // Apuntar acerca la cámara (zoom) y achica el giro del mouse en la misma proporción.
     const aim = loadout.aim * loadout.aim * (3 - 2 * loadout.aim);
     const fov = MathUtils.lerp(CAMERA_FOV, weapon.aimFovDeg, aim);
     const lookScale = Math.tan(MathUtils.degToRad(fov / 2)) / Math.tan(MathUtils.degToRad(CAMERA_FOV / 2));
     player.update(dt, input, { speedMult: weapon.moveSpeedMult, lookScale, override: scriptedMove });
+    session.sendInput(player.takeCommands());
     player.applyToCamera(camera, weapons.kick);
     const events = weapons.update(dt, input, player, () => dummies.targets(), handleShot, {
       ...scriptedWeapons,
@@ -337,15 +538,20 @@ renderer.setAnimationLoop((now) => {
   }
   camera.getWorldDirection(cameraDir);
 
-  // Gafas de visión nocturna y encandilamiento.
-  const nv = goggles.update(dt, input.wasPressed('nightVision') || scriptedNvToggle, camera.position, cameraDir);
+  // Gafas de visión nocturna y encandilamiento (los demás ven el visor verde).
+  const nv = goggles.update(dt, playing && (input.wasPressed('nightVision') || scriptedNvToggle), camera.position, cameraDir);
   scriptedNvToggle = false;
+  if (playing && goggles.state.on !== lastSentNv) {
+    lastSentNv = goggles.state.on;
+    session.sendNightVision(lastSentNv);
+  }
   if (nv.denied) hud.showHint('GAFAS SIN BATERÍA');
   if (nv.depleted) hud.showHint('BATERÍA AGOTADA');
   input.endFrame();
-  underwaterEl.hidden = !(mode === 'player' && player.body.headUnderwater);
+  underwaterEl.hidden = !(playing && mode === 'player' && player.body.headUnderwater);
 
   dummies.update(dt, elapsed);
+  remotePlayers.update(dt, now, camera);
   lighting.update(dt, goggles.level);
   effects.update(dt);
 
@@ -405,11 +611,12 @@ renderer.setAnimationLoop((now) => {
   renderer.setRenderTarget(nvActive ? nightVisionPass.renderTarget : null);
   renderer.clear();
   renderer.render(scene, camera);
-  if (mode === 'player') {
+  if (playing && mode === 'player') {
     renderer.clearDepth();
     renderer.render(viewmodel.scene, viewmodel.camera);
   }
   if (nvActive) nightVisionPass.composite(goggles.level, elapsed);
+  renderPreview(dt);
 
   // FPS en el HUD y cada 5 s en la consola.
   fpsFrames++;
@@ -455,6 +662,12 @@ function playerStatus(): string {
 
 function updateWorldHud(): void {
   playerEl.textContent = playerStatus();
+  const current = session.current;
+  netStatsEl.textContent =
+    current.kind === 'playing'
+      ? `Sala ${current.code} · ${remotePlayers.count + 1} jugador${remotePlayers.count ? 'es' : ''} · ` +
+        `sin confirmar ${player.unconfirmed} · corrección ${(lastCorrectionM * 100).toFixed(1)} cm`
+      : '';
   if (!world.ready) return;
   loadingEl.hidden = true;
   const s = world.streamStats();
@@ -482,4 +695,3 @@ function showStatus(status: ConnectionStatus): void {
   }
 }
 
-connectToServer(showStatus);

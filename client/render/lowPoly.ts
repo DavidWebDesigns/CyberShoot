@@ -20,12 +20,13 @@ export interface BoxPart {
 export interface PrismPart {
   /**
    * Perfil (m), relativo a `at`: puntos (z, y) si se extruye a lo ancho (`axis` x, un perfil de
-   * costado), o (x, y) si se extruye a lo largo (`axis` z, un corte: cañones y tubos).
+   * costado), (x, y) si se extruye a lo largo (`axis` z, un corte: cañones y tubos), o (x, z)
+   * si se extruye hacia arriba (`axis` y, un corte horizontal: piernas y brazos del maniquí).
    */
   profile: readonly (readonly [number, number])[];
   /** Grosor de la extrusión (m), centrado en `at`. */
   depth: number;
-  axis: 'x' | 'z';
+  axis: 'x' | 'y' | 'z';
   at: [number, number, number];
   rotDeg?: [number, number, number];
 }
@@ -36,11 +37,14 @@ const DEG = Math.PI / 180;
 
 function prismGeometry(part: PrismPart): BufferGeometry {
   // De costado: el perfil (z, y) se dibuja como (-z, y) y al girar 90° en y queda en su lugar.
-  const flip = part.axis === 'x' ? -1 : 1;
-  const shape = new Shape(part.profile.map(([u, v]) => new Vector2(u * flip, v)));
+  // Hacia arriba: el perfil (x, z) se dibuja como (x, -z) y al girar -90° en x queda en su lugar.
+  const shape = new Shape(
+    part.profile.map(([u, v]) => (part.axis === 'x' ? new Vector2(-u, v) : part.axis === 'y' ? new Vector2(u, -v) : new Vector2(u, v))),
+  );
   const geometry = new ExtrudeGeometry(shape, { depth: part.depth, bevelEnabled: false, steps: 1, curveSegments: 1 });
   geometry.translate(0, 0, -part.depth / 2);
   if (part.axis === 'x') geometry.rotateY(Math.PI / 2);
+  if (part.axis === 'y') geometry.rotateX(-Math.PI / 2);
   return geometry;
 }
 
@@ -66,6 +70,30 @@ function partGeometry(part: Part): BufferGeometry {
 /** Une varias piezas en una sola geometría (un solo draw call por material). */
 export function buildParts(parts: readonly Part[]): BufferGeometry {
   const merged = mergeGeometries(parts.map(partGeometry));
+  if (!merged) throw new Error('no se pudieron unir las piezas');
+  return merged;
+}
+
+/**
+ * Como buildParts, pero cada pieza va pegada a un hueso (índice en el esqueleto) con peso 1:
+ * la geometría sirve para un SkinnedMesh, que se anima moviendo los huesos.
+ */
+export function buildSkinnedParts(parts: readonly (Part & { bone: number })[]): BufferGeometry {
+  const merged = mergeGeometries(
+    parts.map((part) => {
+      const geometry = partGeometry(part);
+      const count = geometry.getAttribute('position').count;
+      const index = new Uint16Array(count * 4);
+      const weight = new Float32Array(count * 4);
+      for (let i = 0; i < count; i++) {
+        index[i * 4] = part.bone;
+        weight[i * 4] = 1;
+      }
+      geometry.setAttribute('skinIndex', new BufferAttribute(index, 4));
+      geometry.setAttribute('skinWeight', new BufferAttribute(weight, 4));
+      return geometry;
+    }),
+  );
   if (!merged) throw new Error('no se pudieron unir las piezas');
   return merged;
 }

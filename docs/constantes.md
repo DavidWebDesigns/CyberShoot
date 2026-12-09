@@ -5,16 +5,31 @@ Todos estos valores viven en `shared/constants.ts` (y las armas en `shared/weapo
 ## Red y salas
 | Constante | Valor |
 |---|---|
-| `TICK_RATE` | 30 por segundo |
+| `TICK_RATE` / `TICK_MS` | 30 por segundo / 33.3 ms (2 pasos de física por tick) |
 | `INTERP_DELAY_MS` | 100 |
 | `LAG_COMP_MAX_MS` / historial guardado | 200 ms / 1 s |
 | `INTEREST_RADIUS_M` (jugadores que se envían a cada cliente) | 250 |
-| `ROOM_CODE_LENGTH` | 6 (sin O/0, I/1) |
+| `ROOM_CODE_LENGTH` / `ROOM_CODE_ALPHABET` | 6 / `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (sin O/0, I/1) |
+| `ROOM_MAX_PLAYERS` | 24 |
 | `ROOM_EMPTY_TTL_S` | 120 |
 | `RECONNECT_WINDOW_S` | 60 |
 | `QUICKPLAY_BOT_FILL_S` | 30 |
 | `QUICKPLAY_MIN_PLAYERS` | 2 (Deathmatch, 1v1) / 4 (resto) |
 | `NAME_MAX_LENGTH` | 16 |
+| `INPUT_RATE_TOLERANCE` (pasos aceptados por segundo, anti-trampa de velocidad) | 1.05 × 60 |
+| `INPUT_BURST_STEPS` (crédito de pasos guardado) | 30 (0.5 s) |
+| `INPUT_JITTER_STEPS` / `INPUT_DRAIN_TICKS` (cola larga → 1 paso extra) | más de 4 pasos durante 15 ticks seguidos |
+| `INPUT_QUEUE_MAX_STEPS` (cola máxima de comandos por jugador) | 30 (0.5 s) |
+
+Límites del servidor (no son de gameplay; viven en `server/config.ts`): 500 salas abiertas, 10 salas creadas por IP por minuto, 120 mensajes por segundo por conexión (ráfaga de 240), mensajes de 16 KB como máximo.
+
+## Color del jugador
+| Constante | Valor |
+|---|---|
+| `PLAYER_COLOR_MIN_LIGHTNESS` / `PLAYER_COLOR_MAX_LIGHTNESS` (HSL) | 0.35 / 0.75 |
+| `PLAYER_COLOR_MIN_DISTANCE` (distancia RGB 0–1 para "casi iguales") | 0.2 |
+| `PLAYER_COLOR_HUE_STEP_DEG` (giro de tono al separar colores) | 15° |
+| Paleta (`PLAYER_PALETTE`, `client/render/style.ts`) | 16 colores, distancia mínima entre ellos 0.245 |
 
 ## Mapa y render
 | Constante | Valor |
@@ -204,7 +219,9 @@ Además: agachado (quieto) la dispersión del arma baja (rifle × 0.75, pistola 
 ## Personajes (Blender)
 | Constante | Valor |
 |---|---|
-| Triángulos por personaje | 1500–3000 |
+| Triángulos por personaje | 1500–3000 (maniquí procedural: ~940) |
+| Huesos del maniquí procedural | 12 (mismos nombres que el esqueleto de Blender) |
+| Nombre sobre la cabeza (`NAME_TAG_STYLE`) | hasta 45 m, 0.35 m sobre la cabeza |
 | `player.glb` / `viewmodel.glb` / `weapons.glb` | < 400 / 150 / 150 KB |
 | Colores en la paleta del jugador | 16 + personalizado |
 | Colores de equipo | azul `#1F5CFF` / naranja `#FF5A1F` |

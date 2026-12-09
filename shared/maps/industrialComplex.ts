@@ -4,7 +4,7 @@ import type { VoxelGrid } from '../voxelGrid';
 import { G, SEED, SIZE, TOWER } from './industrial/layout';
 import { buildOutdoors, buildRoads, buildTerrain, outdoorDarkZones, outdoorLights, outdoorWater } from './industrial/outdoors';
 import { WAREHOUSE_DARK_ZONES, buildWarehouse, warehouseLights } from './industrial/warehouse';
-import type { MapDef, PointOfInterest } from './mapDef';
+import type { MapDef, PointOfInterest, SpawnPoint } from './mapDef';
 
 // Mapa 1: complejo industrial cyberpunk de 1 km² (docs/mapa.md). Coordenadas en voxeles
 // (1 voxel = 0.5 m); el mapa mide 2000 × 64 × 2000. Norte = +z, este = +x.
@@ -36,6 +36,16 @@ const POINTS_OF_INTEREST: PointOfInterest[] = [
   { id: 'exterior', label: 'Bodega desde afuera', pos: { x: 840, y: G + 40, z: 870 }, lookAt: { x: 1000, y: G + 8, z: 1000 } },
 ];
 
+/**
+ * Puntos de aparición: adentro de los portones oeste y este de la bodega, cuatro en cada uno,
+ * mirando hacia el centro. Los modos (fase 8) suman spawns por equipo y repartidos.
+ */
+const SPAWN_ZS = [993, 997, 1003, 1007];
+const SPAWNS: SpawnPoint[] = [
+  ...SPAWN_ZS.map((z) => ({ pos: { x: 907, y: G + 2, z }, yaw: -Math.PI / 2 })),
+  ...SPAWN_ZS.map((z) => ({ pos: { x: 1093, y: G + 2, z }, yaw: Math.PI / 2 })),
+];
+
 export const industrialComplex: MapDef = {
   id: 'industrial-complex',
   name: 'Complejo industrial',
@@ -48,4 +58,5 @@ export const industrialComplex: MapDef = {
   pointsOfInterest: POINTS_OF_INTEREST,
   // Letrero gigante sobre la torre de agua: sirve para orientarse desde cualquier punto.
   beaconSigns: [{ text: 'ZETA-9', pos: { x: TOWER.x + 0.5, y: MAP_HEIGHT_VOXELS + 3, z: TOWER.z + 0.5 }, tint: 'magenta' }],
+  spawns: SPAWNS,
 };

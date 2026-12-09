@@ -77,6 +77,9 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   weapons.ts       → tabla de armas
   physics.ts       → colisión contra la grilla voxel
   protocol.ts      → mensajes cliente↔servidor
+  playerCommand.ts → comando de entrada por paso de física (lo aplican cliente y servidor)
+  identity.ts      → nombre y color del jugador (validación y separación de colores)
+  roomCode.ts      → códigos de sala
   /maps
     industrialComplex.ts → mapa 1
 /tools/blender   → build_mannequin.py, export.py y los .blend
@@ -94,7 +97,7 @@ Una fase = una sesión de Claude Code = un commit.
 | 1 | ✅ | Mapa y estética: primero la bodega, luego los exteriores; grid, luz por voxel, zonas oscuras, agua, chunks | arte, mapa | Recorrer el mapa con cámara libre |
 | 2 | ✅ | Moverse: primera persona, física compartida, agua | jugador-y-armas | Caminar, saltar, nadar, subir a la pasarela |
 | 3 | ✅ | Armas en local + visión nocturna | jugador-y-armas, arte | Disparar a muñecos, también en la oscuridad |
-| 4 | ⬜ | Multijugador: salas con link y código, nombre y color, predicción, interpolación, maniquí procedural | red-y-salas, personajes | Dos pestañas se ven moverse fluido |
+| 4 | ✅ | Multijugador: salas con link y código, nombre y color, predicción, interpolación, maniquí procedural | red-y-salas, personajes | Dos pestañas se ven moverse fluido |
 | 5 | ⬜ | Combate en red: daño, headshots, compensación de lag, muerte, reaparición, caídas, pasos 3D, kill feed | red-y-salas, jugador-y-armas, modos (Marcador) | Dos pestañas se pueden matar |
 | 6 | ⬜ | Pistola inicial + armas y munición con drops aleatorios + soltar todo al morir | jugador-y-armas | Recoger armas del piso y matarse con ellas |
 | 7 | ⬜ | Granadas (8 tipos, primero las 4 básicas) + estados alterados + botiquines | jugador-y-armas | Lanzar cada granada, sufrir y curar cada estado |

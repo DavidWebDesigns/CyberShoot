@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import { WS_PATH, encodeMessage, parseServerMessage } from '@cybershoot/shared/protocol';
+import { WS_PATH, encodeMessage, parseServerMessage, type ClientMessage, type ServerMessage } from '@cybershoot/shared/protocol';
 import { createApp, type App } from './app';
 import { DEFAULT_PORT, readPort } from './config';
 
@@ -27,6 +27,42 @@ function openSocket(url: string): Promise<WebSocket> {
 
 function nextMessage(ws: WebSocket): Promise<string> {
   return new Promise((resolve) => ws.once('message', (data) => resolve(data.toString())));
+}
+
+/** Cliente de prueba: guarda todo lo que llega y espera mensajes que cumplan una condición. */
+class TestClient {
+  readonly received: ServerMessage[] = [];
+  private waiters: { test: (m: ServerMessage) => boolean; resolve: (m: ServerMessage) => void }[] = [];
+
+  constructor(readonly ws: WebSocket) {
+    ws.on('message', (data) => {
+      const message = parseServerMessage(data.toString());
+      if (!message) return;
+      this.received.push(message);
+      this.waiters = this.waiters.filter((w) => {
+        if (!w.test(message)) return true;
+        w.resolve(message);
+        return false;
+      });
+    });
+  }
+
+  send(message: ClientMessage): void {
+    this.ws.send(encodeMessage(message));
+  }
+
+  waitFor<T extends ServerMessage['t']>(t: T, test: (m: Extract<ServerMessage, { t: T }>) => boolean = () => true): Promise<Extract<ServerMessage, { t: T }>> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no llegó ${t}`)), 8000);
+      this.waiters.push({
+        test: (m) => m.t === t && test(m as Extract<ServerMessage, { t: T }>),
+        resolve: (m) => {
+          clearTimeout(timer);
+          resolve(m as Extract<ServerMessage, { t: T }>);
+        },
+      });
+    });
+  }
 }
 
 describe('servidor', () => {
@@ -58,6 +94,62 @@ describe('servidor', () => {
   it('rechaza WebSocket en otras rutas', async () => {
     const port = await startApp();
     await expect(openSocket(`ws://127.0.0.1:${port}/otra-ruta`)).rejects.toThrow();
+  });
+});
+
+describe('salas', () => {
+  it('dos clientes entran a la misma sala por código y uno ve moverse al otro', async () => {
+    const port = await startApp();
+    const url = `ws://127.0.0.1:${port}${WS_PATH}`;
+    const a = new TestClient(await openSocket(url));
+    const b = new TestClient(await openSocket(url));
+
+    a.send({ t: 'createRoom' });
+    const { code } = await a.waitFor('roomCreated');
+    a.send({ t: 'joinRoom', code, name: 'Ana', color: '#00E5FF', token: null });
+    const welcomeA = await a.waitFor('welcome');
+    b.send({ t: 'joinRoom', code, name: 'Beto', color: '#FF2BD6', token: null });
+    const welcomeB = await b.waitFor('welcome');
+    expect(welcomeA.roomCode).toBe(code);
+    expect(welcomeB.playerId).not.toBe(welcomeA.playerId);
+
+    // B ve a A en sus snapshots; A camina hacia donde mira y B lo ve avanzar.
+    const before = (await b.waitFor('snapshot', (s) => s.players.some((p) => p.id === welcomeA.playerId))).players.find((p) => p.id === welcomeA.playerId)!;
+    // Como un cliente real: 2 pasos de física cada 1/30 s.
+    for (let seq = 1; seq <= 40; seq += 2) {
+      a.send({
+        t: 'input',
+        commands: [seq, seq + 1].map((s) => ({ seq: s, forward: 1, strafe: 0, yaw: welcomeA.yaw, pitch: 0, buttons: 0, speedMult: 1 })),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 1000 / 30));
+    }
+    const acked = await a.waitFor('snapshot', (s) => s.ack === 40);
+    const after = (await b.waitFor('snapshot', (s) => s.tick >= acked.tick)).players.find((p) => p.id === welcomeA.playerId)!;
+    expect(Math.hypot(after.x - before.x, after.z - before.z)).toBeGreaterThan(2);
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it('avisa si la sala no existe', async () => {
+    const port = await startApp();
+    const c = new TestClient(await openSocket(`ws://127.0.0.1:${port}${WS_PATH}`));
+    c.send({ t: 'joinRoom', code: 'ZZZZZZ', name: 'Ana', color: '#00E5FF', token: null });
+    expect(await c.waitFor('error')).toMatchObject({ code: 'roomNotFound' });
+    c.ws.close();
+  });
+
+  it('limita las salas creadas por IP por minuto', async () => {
+    app = createApp({ log: () => {}, rooms: { roomsPerIpPerMinute: 2 } });
+    const port = await app.listen(0);
+    const c = new TestClient(await openSocket(`ws://127.0.0.1:${port}${WS_PATH}`));
+    for (let i = 0; i < 2; i++) {
+      c.send({ t: 'createRoom' });
+      await c.waitFor('roomCreated');
+    }
+    c.send({ t: 'createRoom' });
+    expect(await c.waitFor('error')).toMatchObject({ code: 'rateLimited' });
+    expect(app.rooms.size).toBe(2);
+    c.ws.close();
   });
 });
 

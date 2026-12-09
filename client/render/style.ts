@@ -297,8 +297,81 @@ export const GLARE_SAMPLING = {
 
 // ── Jugador, armas y efectos ──────────────────────────────────────
 
-/** Color de neón del jugador local hasta que se elija en el menú (fase 4). */
+/** Color de neón con que empieza un jugador nuevo (el primero de la paleta). */
 export const PLAYER_DEFAULT_NEON = '#00E5FF';
+
+/**
+ * Paleta de 16 colores de la pantalla de nombre (docs/personajes.md). Todos dentro del rango de
+ * luminosidad permitido y bien distintos entre sí (más que PLAYER_COLOR_MIN_DISTANCE), así dos
+ * jugadores que eligen colores distintos de la paleta nunca necesitan ajuste.
+ */
+export const PLAYER_PALETTE = [
+  '#00E5FF',
+  '#5CC8FF',
+  '#2B7BFF',
+  '#7A5CFF',
+  '#C04DFF',
+  '#FF2BD6',
+  '#FF7DBA',
+  '#FF3B8B',
+  '#FF3B3B',
+  '#FF7A1F',
+  '#FFB300',
+  '#E6FF3B',
+  '#8DFF2B',
+  '#2BFF6E',
+  '#19F5C8',
+  '#12B5A6',
+] as const;
+
+/** Maniquí de los jugadores (client/render/soldier.ts) y modelo de Blender (materiales Body, Accent, Visor). */
+export const SOLDIER_STYLE = {
+  /** Armadura gris metálico medio (borrador-2.jpg) y piezas oscuras (cuello, cinturón, manos, suelas). */
+  armor: '#6C7486',
+  armorDark: '#2E3442',
+  /** Visor con las gafas de visión nocturna puestas: verde y más brillante (delata al que las usa). */
+  visorNightVision: '#39FF6A',
+  visorNightVisionEmissive: 1.8,
+  /** Brillo del contorno (del color del jugador). */
+  outlineEmissive: 0.8,
+  /** Animación procedural: metros por ciclo de paso, giro de piernas y brazos (rad) al correr. */
+  strideM: 1.7,
+  legSwing: 0.62,
+  kneeBend: 0.95,
+  armSwing: 0.45,
+  /** Codos un poco doblados en reposo (rad) e inclinación hacia adelante al correr. */
+  elbowRest: 0.25,
+  runLean: 0.12,
+  /** Cuánto del ángulo de la cámara (pitch) se ve en el pecho y en la cabeza. */
+  pitchChest: 0.35,
+  pitchHead: 0.55,
+  /** Suavizado de la velocidad, de agacharse y del giro de piernas (1/s). */
+  smoothing: 10,
+} as const;
+
+/** Nombres sobre los demás jugadores: hasta qué distancia se ven (m) y altura sobre la cabeza. */
+export const NAME_TAG_STYLE = {
+  maxDistanceM: 45,
+  aboveHeadM: 0.35,
+} as const;
+
+/** Vista previa del personaje en la pantalla de nombre. */
+export const PREVIEW_STYLE = {
+  /** Vueltas por segundo (rad/s). */
+  spinRadS: 0.7,
+  /** Fondo detrás del maniquí y luz ambiental. */
+  background: '#0B0D1F',
+  light: 1.8,
+} as const;
+
+/**
+ * Corrección de la predicción: si el servidor corrige la posición propia, la diferencia se
+ * absorbe de a poco (1/s) en vez de saltar; más de `snapM` se toma como teletransporte.
+ */
+export const NET_SMOOTHING = {
+  correctionDecay: 12,
+  snapM: 2,
+} as const;
 
 /** Franja de neón de cada arma: identifica el tipo de arma, no al jugador (docs/arte.md → Armas). */
 export const WEAPON_STYLE = {

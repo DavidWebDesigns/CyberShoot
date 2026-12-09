@@ -62,7 +62,8 @@ Las zonas oscuras son rutas opcionales con ventaja (atajos o buenos ángulos), a
 - Diseño definitivo según la imagen de referencia aprobada en `tools/blender/reference/` (detalles en docs/personajes.md).
 - Armadura facetada **gris metálico medio** (referencia `borrador-2.jpg`): en el mundo nocturno separa la silueta del fondo oscuro y deja que los neones resalten. Columna vertebral de neón en la espalda.
 - **Todas las luces de neón del personaje** (líneas de la armadura, visor y detalles) **cambian al color que elige el jugador**; en modos por equipos, todos llevan el color del equipo.
-- Primera versión: maniquí simple procedural en código (marcador de posición). Versión final: modelo y animaciones hechos en **Blender**.
+- Primera versión (fase 4): maniquí procedural en código con la forma de la referencia (prismas facetados, hombreras, rodilleras, casco con visor en franja), contorno del color del jugador y animación procedural de caminar, correr, saltar y agacharse (`client/render/soldier.ts`, `SOLDIER_STYLE` en `client/render/style.ts`; detalle en docs/personajes.md). Versión final: modelo y animaciones hechos en **Blender**.
+- El nombre de cada jugador flota sobre su cabeza con su color (hasta 45 m, oculto detrás de paredes), en la fuente del HUD.
 - Hitboxes: una caja invisible por pieza del cuerpo, apenas más grande que el modelo (`SOLDIER_BODY` en `shared/constants.ts`). El maniquí procedural se arma con esas mismas cajas; el modelo de Blender tiene que respetar sus proporciones.
 
 ## Armas

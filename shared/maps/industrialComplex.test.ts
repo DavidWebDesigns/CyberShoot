@@ -172,4 +172,17 @@ describe('mapa 1: complejo industrial', () => {
     });
     expect(differentLayers).toBe(0);
   });
+
+  it('los puntos de aparición quedan en el piso de la bodega, con lugar para pararse y caminar', () => {
+    expect(map.spawns.length).toBeGreaterThanOrEqual(8);
+    for (const spawn of map.spawns) {
+      const body = spawnAt(grid, spawn.pos.x + 0.5, spawn.pos.y, spawn.pos.z + 0.5);
+      expect(body.y).toBeCloseTo(G * V, 5);
+      expect(body.onGround).toBe(true);
+      // Camina 1 s hacia donde mira sin chocar con nada.
+      const start = { x: body.x, z: body.z };
+      walk(grid, body, 1, { forward: 1, yaw: spawn.yaw });
+      expect(Math.hypot(body.x - start.x, body.z - start.z)).toBeGreaterThan(5);
+    }
+  });
 });

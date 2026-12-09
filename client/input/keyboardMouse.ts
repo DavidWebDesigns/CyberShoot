@@ -64,6 +64,12 @@ export function edgeTurnRad(cursorX: number, dt: number): number {
   return 0;
 }
 
+/** true si el evento viene de un campo de texto (el nombre o el código del menú): no es para el juego. */
+export function isTypingTarget(target: EventTarget | null): boolean {
+  if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
+}
+
 /** Cómo se mira con el mouse: capturado, siguiéndolo sin captura, o todavía sin entrar al juego. */
 export type MouseLookMode = 'locked' | 'follow' | 'idle';
 
@@ -80,6 +86,8 @@ export class KeyboardMouseInput implements InputSource {
   constructor(private readonly target: HTMLElement) {
     window.addEventListener('keydown', (event) => {
       if (event.code === 'Escape' && this.following) this.setFollowing(false);
+      // Escribiendo en el menú, las teclas son del campo de texto.
+      if (isTypingTarget(event.target)) return;
       const action = KEY_BINDINGS[event.code];
       if (!action) return;
       event.preventDefault();

@@ -2,8 +2,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import { WS_PATH } from '@cybershoot/shared/protocol';
-import { WS_MAX_PAYLOAD_BYTES } from './config';
+import { WS_MAX_PAYLOAD_BYTES, readTrustProxy } from './config';
 import { handleConnection } from './connection';
+import { RoomRegistry, type RegistryOptions } from './rooms';
 
 export type RequestHandler = (req: IncomingMessage, res: ServerResponse, next: () => void) => void;
 
@@ -14,10 +15,15 @@ export interface AppOptions {
    */
   shareUpgrades?: boolean;
   log?: (message: string) => void;
+  /** Usar la IP de X-Forwarded-For (detrás de un proxy). Por defecto, la variable TRUST_PROXY. */
+  trustProxy?: boolean;
+  /** Opciones del registro de salas (para las pruebas). */
+  rooms?: RegistryOptions;
 }
 
 export interface App {
   readonly httpServer: Server;
+  readonly rooms: RoomRegistry;
   /** Quién responde las peticiones HTTP (la página). Sin handler, todo da 404. */
   setRequestHandler(handler: RequestHandler): void;
   /** Empieza a escuchar. Con puerto 0 elige uno libre; devuelve el puerto real. */
@@ -28,6 +34,8 @@ export interface App {
 /** Un solo servidor HTTP: sirve la página y abre el WebSocket del juego en WS_PATH. */
 export function createApp(options: AppOptions = {}): App {
   const log = options.log ?? ((message: string) => console.log(message));
+  const trustProxy = options.trustProxy ?? readTrustProxy();
+  const rooms = new RoomRegistry({ log, ...options.rooms });
   let requestHandler: RequestHandler | null = null;
 
   const httpServer = createServer((req, res) => {
@@ -41,10 +49,10 @@ export function createApp(options: AppOptions = {}): App {
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req: IncomingMessage) => {
     log(`[ws] cliente conectado (${wss.clients.size} en línea)`);
     ws.on('close', () => log(`[ws] cliente desconectado (${wss.clients.size} en línea)`));
-    handleConnection(ws, log);
+    handleConnection(ws, { registry: rooms, ip: clientIp(req, trustProxy), log });
   });
 
   httpServer.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -57,6 +65,7 @@ export function createApp(options: AppOptions = {}): App {
 
   return {
     httpServer,
+    rooms,
 
     setRequestHandler(handler) {
       requestHandler = handler;
@@ -67,6 +76,7 @@ export function createApp(options: AppOptions = {}): App {
         httpServer.once('error', reject);
         httpServer.listen(port, () => {
           httpServer.off('error', reject);
+          rooms.start();
           const address = httpServer.address();
           resolve(typeof address === 'object' && address !== null ? address.port : port);
         });
@@ -74,6 +84,7 @@ export function createApp(options: AppOptions = {}): App {
     },
 
     async close() {
+      rooms.stop();
       for (const client of wss.clients) client.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       if (!httpServer.listening) return;
@@ -83,6 +94,14 @@ export function createApp(options: AppOptions = {}): App {
       });
     },
   };
+}
+
+function clientIp(req: IncomingMessage, trustProxy: boolean): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (trustProxy && typeof forwarded === 'string' && forwarded.trim() !== '') {
+    return forwarded.split(',').at(-1)!.trim();
+  }
+  return req.socket.remoteAddress ?? 'desconocida';
 }
 
 function pathnameOf(req: IncomingMessage): string {

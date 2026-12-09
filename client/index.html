@@ -382,6 +382,298 @@
       #loading[hidden] {
         display: none;
       }
+      /* ── Menú, tarjeta de sala y nombres (fase 4) ── */
+      body.in-menu #vitals,
+      body.in-menu #weapon,
+      body.in-menu #crosshair,
+      body.in-menu #help,
+      body.in-menu #hint,
+      body.in-menu #world-layer,
+      body.in-menu #name-tags,
+      body.in-menu #hud > :not(.title):not(#server-status) {
+        display: none;
+      }
+      #menu {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 16px;
+        overflow: auto;
+        background: radial-gradient(ellipse at center, rgba(7, 4, 15, 0.25), rgba(7, 4, 15, 0.8));
+        font: 13px/1.4 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+        color: var(--hud-text);
+      }
+      #menu[hidden] {
+        display: none;
+      }
+      .menu-panel {
+        width: min(760px, 100%);
+        padding: 22px 26px 20px;
+        background: rgba(8, 10, 24, 0.82);
+        border-left: 2px solid var(--hud-accent);
+        clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px);
+        box-shadow: 0 0 40px rgba(25, 245, 225, 0.08);
+      }
+      .menu-title {
+        font-size: 30px;
+        font-weight: 700;
+        letter-spacing: 0.3em;
+        color: var(--hud-accent);
+        text-shadow: 0 0 14px var(--hud-accent);
+      }
+      .menu-sub {
+        margin: 2px 0 18px;
+        letter-spacing: 0.15em;
+        color: var(--hud-dim);
+      }
+      .menu-body {
+        display: grid;
+        grid-template-columns: 1fr 230px;
+        gap: 22px;
+      }
+      @media (max-width: 640px) {
+        .menu-body {
+          grid-template-columns: 1fr;
+        }
+        #preview {
+          height: 200px;
+        }
+      }
+      .menu-label,
+      .menu-form label {
+        display: block;
+        margin: 0 0 6px;
+        letter-spacing: 0.18em;
+        font-size: 11px;
+        color: var(--hud-dim);
+      }
+      #menu input[type='text'],
+      #name-input,
+      #join-code {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 9px 12px;
+        font: 16px ui-monospace, 'Cascadia Mono', Consolas, monospace;
+        color: var(--hud-text);
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(216, 228, 255, 0.25);
+        border-radius: 0;
+        outline: none;
+      }
+      #name-input {
+        margin-bottom: 18px;
+      }
+      #name-input:focus,
+      #join-code:focus {
+        border-color: var(--hud-accent);
+        box-shadow: 0 0 8px rgba(25, 245, 225, 0.35);
+      }
+      #palette {
+        display: grid;
+        grid-template-columns: repeat(8, 1fr);
+        gap: 8px;
+      }
+      .swatch {
+        aspect-ratio: 1;
+        min-width: 26px;
+        padding: 0;
+        border: 2px solid transparent;
+        background: var(--c);
+        box-shadow: 0 0 8px var(--c);
+        clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+        cursor: pointer;
+      }
+      .swatch[aria-checked='true'] {
+        border-color: #fff;
+        outline: 2px solid var(--c);
+        outline-offset: -6px;
+      }
+      .custom-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 12px;
+      }
+      .custom-btn {
+        display: inline-flex !important;
+        align-items: center;
+        gap: 8px;
+        margin: 0 !important;
+        padding: 5px 10px;
+        letter-spacing: 0.12em;
+        color: var(--hud-text) !important;
+        border: 1px solid rgba(216, 228, 255, 0.25);
+        cursor: pointer;
+      }
+      #custom-color {
+        width: 26px;
+        height: 22px;
+        padding: 0;
+        border: none;
+        background: none;
+        cursor: pointer;
+      }
+      .note {
+        font-size: 11px;
+        color: var(--hud-dim);
+      }
+      #preview {
+        height: 300px;
+        border: 1px solid rgba(216, 228, 255, 0.18);
+      }
+      #menu-actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-top: 20px;
+      }
+      #menu-actions > .btn {
+        grid-column: 1 / -1;
+      }
+      .join-row {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 10px;
+      }
+      #join-code {
+        text-transform: uppercase;
+        letter-spacing: 0.3em;
+      }
+      .btn {
+        padding: 10px 18px;
+        font: 700 13px ui-monospace, 'Cascadia Mono', Consolas, monospace;
+        letter-spacing: 0.18em;
+        color: var(--hud-text);
+        background: rgba(255, 255, 255, 0.07);
+        border: 1px solid rgba(216, 228, 255, 0.3);
+        clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+        cursor: pointer;
+      }
+      .btn:hover:not(:disabled) {
+        border-color: var(--hud-accent);
+        color: #fff;
+      }
+      .btn.primary {
+        color: #061016;
+        background: var(--hud-accent);
+        border-color: var(--hud-accent);
+        box-shadow: 0 0 14px rgba(25, 245, 225, 0.45);
+      }
+      .btn.primary:hover:not(:disabled) {
+        color: #000;
+        background: #7ffff2;
+      }
+      .btn:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      .btn.small {
+        padding: 5px 10px;
+        font-size: 11px;
+      }
+      .btn[hidden] {
+        display: none;
+      }
+      #menu-error {
+        margin-top: 14px;
+        padding: 8px 12px;
+        color: #fff;
+        background: rgba(255, 59, 92, 0.18);
+        border-left: 2px solid var(--hud-health-low);
+      }
+      #menu-error[hidden] {
+        display: none;
+      }
+      #menu-status {
+        min-height: 1.4em;
+        margin-top: 10px;
+      }
+      #room-card {
+        margin-top: 10px;
+        padding: 10px 12px 12px;
+        width: 300px;
+        pointer-events: auto;
+        user-select: text;
+        text-shadow: none;
+      }
+      #room-card[hidden] {
+        display: none;
+      }
+      .room-row {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        letter-spacing: 0.15em;
+        color: var(--hud-dim);
+      }
+      #room-code {
+        font-size: 20px;
+        letter-spacing: 0.25em;
+        color: var(--hud-accent);
+        text-shadow: 0 0 8px var(--hud-accent);
+      }
+      .room-link {
+        display: flex;
+        gap: 6px;
+        margin: 6px 0 8px;
+      }
+      #room-link {
+        flex: 1;
+        min-width: 0;
+        padding: 4px 6px;
+        font: 11px ui-monospace, 'Cascadia Mono', Consolas, monospace;
+        color: var(--hud-text);
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(216, 228, 255, 0.2);
+      }
+      #room-players {
+        margin: 0 0 8px;
+        padding: 0;
+        list-style: none;
+      }
+      #room-players li {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--hud-text);
+      }
+      #room-players li::before {
+        content: '';
+        width: 9px;
+        height: 9px;
+        background: var(--c);
+        box-shadow: 0 0 6px var(--c);
+      }
+      #room-players li.me::after {
+        content: '(tú)';
+        color: var(--hud-dim);
+      }
+      #room-players li[title]::after {
+        content: '★';
+        color: var(--hud-ammo-low);
+      }
+      #room-players li.me[title]::after {
+        content: '(tú) ★';
+      }
+      .room-hint {
+        font-size: 11px;
+        color: var(--hud-dim);
+      }
+      .name-tag {
+        position: absolute;
+        left: 0;
+        top: 0;
+        padding: 1px 6px;
+        font: 700 13px ui-monospace, 'Cascadia Mono', Consolas, monospace;
+        white-space: nowrap;
+        background: rgba(8, 10, 24, 0.55);
+        text-shadow: 0 0 6px currentColor;
+      }
+      .name-tag[hidden] {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -394,8 +686,21 @@
       <div id="world-stats" class="dim"></div>
       <div id="place"></div>
       <div id="player"></div>
+      <div id="net-stats" class="dim"></div>
+      <div id="room-card" class="plate" hidden>
+        <div class="room-row"><span>SALA</span><b id="room-code"></b></div>
+        <div class="room-link">
+          <input id="room-link" readonly aria-label="Link de la sala" />
+          <button id="copy-link" class="btn small" type="button">COPIAR LINK</button>
+          <button id="share-link" class="btn small" type="button" hidden>COMPARTIR</button>
+        </div>
+        <ul id="room-players"></ul>
+        <div class="room-hint">Esc suelta el mouse para usar estos botones · clic en el juego para volver</div>
+        <button id="leave-room" class="btn small" type="button">SALIR AL MENÚ</button>
+      </div>
     </div>
     <div id="world-layer" class="hud-layer"></div>
+    <div id="name-tags" class="hud-layer"></div>
     <div id="scope" hidden></div>
     <div id="crosshair" data-tone="normal"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="dot"></i></div>
     <div id="hitmarker" data-kind="body"><i></i><i></i><i></i><i></i></div>
@@ -426,6 +731,35 @@
       ><span data-dev hidden><kbd>F</kbd> cámara libre / jugador</span>
     </div>
     <div id="loading">GENERANDO MAPA…</div>
+    <div id="menu" hidden>
+      <div class="menu-panel">
+        <div class="menu-title">CYBERSHOOT</div>
+        <div class="menu-sub">SHOOTER CYBERPUNK · MULTIJUGADOR</div>
+        <div class="menu-body">
+          <div class="menu-form">
+            <label for="name-input">TU NOMBRE</label>
+            <input id="name-input" type="text" autocomplete="nickname" spellcheck="false" placeholder="Escribe tu nombre" />
+            <div class="menu-label">COLOR DE TUS NEONES</div>
+            <div id="palette" role="radiogroup" aria-label="Color de tus neones"></div>
+            <div class="custom-row">
+              <label class="custom-btn"><input id="custom-color" type="color" aria-label="Color personalizado" />PERSONALIZADO</label>
+              <span id="color-note" class="note"></span>
+            </div>
+          </div>
+          <div id="preview" aria-hidden="true"></div>
+        </div>
+        <div id="menu-actions">
+          <button id="enter-room" class="btn primary" type="button" hidden></button>
+          <button id="create-room" class="btn primary" type="button">CREAR PARTIDA</button>
+          <div class="join-row">
+            <input id="join-code" type="text" maxlength="6" placeholder="CÓDIGO" autocomplete="off" spellcheck="false" aria-label="Código de sala" />
+            <button id="join-room" class="btn" type="button">UNIRSE</button>
+          </div>
+        </div>
+        <div id="menu-error" role="alert" hidden></div>
+        <div id="menu-status" class="note"></div>
+      </div>
+    </div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

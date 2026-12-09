@@ -1,6 +1,53 @@
 // Todos los números de gameplay y de mapa. La referencia es docs/constantes.md:
 // si un valor cambia, se cambia allí y aquí en el mismo commit, nunca dentro de la lógica.
 
+// ── Red y salas (docs/red-y-salas.md) ──────────────────────────────
+
+/** Ticks del servidor por segundo: simula y envía un snapshot por tick. */
+export const TICK_RATE = 30;
+export const TICK_MS = 1000 / TICK_RATE;
+/** Retraso con el que se dibuja a los demás jugadores (interpolación entre snapshots). */
+export const INTERP_DELAY_MS = 100;
+/** Solo se envían a cada cliente los jugadores a menos de esta distancia. */
+export const INTEREST_RADIUS_M = 250;
+/** Código de sala: 6 caracteres fáciles de dictar (sin O/0 ni I/1). */
+export const ROOM_CODE_LENGTH = 6;
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+/** Jugadores por sala (el máximo de cualquier modo: Último en pie). */
+export const ROOM_MAX_PLAYERS = 24;
+/** La sala se borra este tiempo después de quedar vacía (s). */
+export const ROOM_EMPTY_TTL_S = 120;
+/** Si se cae la conexión, el jugador conserva su lugar en la sala este tiempo (s). */
+export const RECONNECT_WINDOW_S = 60;
+/** Largo máximo del nombre. */
+export const NAME_MAX_LENGTH = 16;
+/**
+ * Anti-trampa de velocidad: el servidor acepta pasos de física a lo sumo a este ritmo (1.05 =
+ * un 5 % más rápido que el reloj real, por diferencias de reloj) y guarda hasta
+ * INPUT_BURST_STEPS pasos de crédito (0.5 s) para cuando llegan juntos tras un corte breve.
+ */
+export const INPUT_RATE_TOLERANCE = 1.05;
+export const INPUT_BURST_STEPS = 30;
+/**
+ * Cola del servidor: si al empezar el tick hay más pasos que esto esperando durante
+ * INPUT_DRAIN_TICKS ticks seguidos, gasta uno extra en ese tick para ponerse al día (y vuelve a
+ * contar). Un atraso pasajero no acelera a nadie: así los demás lo ven moverse parejo...
+ */
+export const INPUT_JITTER_STEPS = 4;
+export const INPUT_DRAIN_TICKS = 15;
+/** ...y nunca guarda más de estos, 0.5 s (los más viejos se descartan: el cliente se corrige solo). */
+export const INPUT_QUEUE_MAX_STEPS = 30;
+
+// ── Color del jugador (docs/personajes.md) ─────────────────────────
+
+/** Luminosidad (L de HSL, 0–1) permitida del color elegido: ni casi negro ni casi blanco. */
+export const PLAYER_COLOR_MIN_LIGHTNESS = 0.35;
+export const PLAYER_COLOR_MAX_LIGHTNESS = 0.75;
+/** Dos colores a menos de esta distancia (RGB de 0 a 1) se consideran casi iguales en una sala. */
+export const PLAYER_COLOR_MIN_DISTANCE = 0.2;
+/** Giro de tono con que se separa un color casi igual al de otro jugador (grados por intento). */
+export const PLAYER_COLOR_HUE_STEP_DEG = 15;
+
 // ── Mapa y render ───────────────────────────────────────────────────
 
 /** Lado del mapa en metros (1 km²). */

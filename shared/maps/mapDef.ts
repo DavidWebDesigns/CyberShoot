@@ -38,6 +38,14 @@ export interface PointOfInterest {
   lookAt: Vec3;
 }
 
+/** Punto de aparición de un jugador. */
+export interface SpawnPoint {
+  /** Dónde aparece (voxeles); queda apoyado en lo primero que haya debajo. */
+  pos: Vec3;
+  /** Hacia dónde mira (rad): 0 = hacia -z, π/2 = hacia -x (como la cámara). */
+  yaw: number;
+}
+
 /** Letrero de neón que se ve desde todo el mapa, aunque esté más allá de la distancia de visión. */
 export interface BeaconSign {
   text: string;
@@ -63,4 +71,6 @@ export interface MapDef {
   water: readonly Box3[];
   pointsOfInterest: readonly PointOfInterest[];
   beaconSigns: readonly BeaconSign[];
+  /** Puntos de aparición generales (los modos de la fase 8 suman los suyos). */
+  spawns: readonly SpawnPoint[];
 }

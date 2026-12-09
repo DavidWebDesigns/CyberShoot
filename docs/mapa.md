@@ -18,11 +18,12 @@ interface MapDef {
   water: Box3[];                    // cajas con agua (pozo y canal)
   pointsOfInterest: PointOfInterest[]; // { id, label, pos, lookAt } lugares con nombre (cámara libre; luego minimapa)
   beaconSigns: BeaconSign[];        // { text, pos, tint } letreros de neón que se ven desde todo el mapa
+  spawns: SpawnPoint[];             // { pos (voxeles, a la altura de los pies), yaw (rad) } puntos de aparición
 }
 ```
 
 - Los bloques son ids de `shared/blocks.ts` (qué es opaco, recortado tipo reja, o líquido). **Los colores no están en el mapa**: cada id de bloque tiene su color, patrón y brillo en `client/render/style.ts`, y los tintes de luz (`magenta`, `turquoise`, `acid`, `violet`, `cold`) también.
-- Se agregan en su fase, cada uno en su documento: `spawns` y `ffaSpawns`, `weaponSpawnPoints` (40+), `medkitPoints` (25+), `botWaypoints`, `zoneCenterCandidates`, `hillZones` y `playAreas` por modo.
+- Se agregan en su fase, cada uno en su documento: `ffaSpawns`, `weaponSpawnPoints` (40+), `medkitPoints` (25+), `botWaypoints`, `zoneCenterCandidates`, `hillZones` y `playAreas` por modo.
 
 Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
 
@@ -71,6 +72,7 @@ Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
 - **Afuera del complejo:** terreno con lomas suaves, parches de grava y cobertura dispersa (rocas, ruinas, vehículos), con caminos que llegan a los bordes. En el horizonte, la silueta de una ciudad con ventanas y neones (solo decorado).
 
 **Puntos de armas y spawns:**
+- **Spawns (fase 4):** 8 puntos dentro de la bodega, 4 junto al portón oeste (x 907, mirando al este) y 4 junto al portón este (x 1093, mirando al oeste), en z 993, 997, 1003 y 1007, sobre el piso. El servidor elige el más lejos de los demás jugadores. Una prueba revisa que cada uno quede sobre el piso y que desde ahí se pueda caminar.
 - Los puntos candidatos de armas se reparten por todas las zonas, con más densidad en lugares de riesgo (torre, fondo del pozo, puente). Qué arma sale y dónde lo decide el sistema aleatorio (docs/jugador-y-armas.md).
 - Paleta y estilo: ver docs/arte.md (cyberpunk low poly de noche). El agua del canal y del pozo es oscura y refleja los neones.
 
