@@ -2,11 +2,11 @@ import { Block, BLOCK_TABLE_SIZE, type BlockId } from '@cybershoot/shared/blocks
 import { ENV_EMISSIVE_MAX } from '@cybershoot/shared/constants';
 import type { LightTint } from '@cybershoot/shared/maps/mapDef';
 
-// Todo el estilo visual del juego: colores, neones, luz, niebla, cielo, agua (docs/arte.md).
-// Se ajusta aquí sin tocar la lógica. Este archivo es solo datos (sin Three.js) porque
-// también lo usa el Web Worker que calcula la luz.
+// Todo el estilo visual del juego: colores, neones, luz, niebla, cielo, agua, armas, efectos
+// y HUD (docs/arte.md). Se ajusta aquí sin tocar la lógica. Este archivo es solo datos (sin
+// Three.js) porque también lo usa el Web Worker que calcula la luz.
 //
-// El tema `nightVision` (verde sobre negro) llega en la fase 3, junto con la tecla V.
+// Dos temas: NIGHT_THEME (cyberpunk nocturno) y NIGHT_VISION_THEME (verde sobre negro, tecla V).
 
 // ── Paleta del mundo (docs/arte.md → "Paleta del mundo") ───────────
 
@@ -218,6 +218,164 @@ export const SKYLINE_STYLE = {
   /** Fracción de edificios con una franja de neón cerca de la azotea. */
   accentChance: 0.3,
   accentBrightness: 0.5,
+} as const;
+
+// ── Cámara en primera persona ──────────────────────────────────────
+
+/** Sensación de la cámara del jugador (solo visual: no cambia la física ni la puntería real). */
+export const CAMERA_FEEL = {
+  /** Qué tan rápido la cámara alcanza la altura de los ojos al agacharse o subir un escalón (1/s). */
+  eyeSmoothing: 14,
+  /** Golpe al aterrizar: velocidad inicial del hundimiento por m/s de impacto, su tope y la rigidez del resorte. */
+  landingKick: 0.27,
+  landingMaxSpeed: 5.4,
+  landingSpring: 120,
+  /** Balanceo al correr: altura (m) y metros recorridos por cada ciclo de dos pasos. */
+  bobAmplitudeM: 0.03,
+  bobStrideM: 4,
+  /** Qué tan rápido aparece y se apaga el balanceo (1/s). */
+  bobFade: 10,
+} as const;
+
+// ── Visión nocturna (tema nightVision) ────────────────────────────
+
+export interface NightVisionTheme {
+  /** Rampa del fósforo según el brillo: negro → verde `#39FF6A` → casi blanco. */
+  ramp: { dark: string; mid: string; bright: string };
+  /** Brillo a partir del cual se llega a `mid` y a `bright` (0–1). */
+  rampMid: number;
+  exposure: number;
+  vignette: number;
+  grain: number;
+  scanlines: number;
+  /** Parpadeo del fósforo mientras se encienden (0–1). */
+  powerOnFlicker: number;
+  /** En el mundo: iluminador infrarrojo de las gafas (fuerza y alcance en m). */
+  irStrength: number;
+  irRangeM: number;
+  /** Cuánto amplifican la luz que ya había (lo iluminado se lava a blanco) y los neones. */
+  gain: number;
+  emissiveGain: number;
+  /** Grid brillante en los bordes de los voxeles; se apaga con la distancia. */
+  grid: { strength: number; fadeM: number };
+  /** Jugadores y muñecos: resaltados casi blancos. */
+  actorBoost: number;
+}
+
+export const NIGHT_VISION_THEME: NightVisionTheme = {
+  ramp: { dark: '#000000', mid: '#39FF6A', bright: '#E6FFEC' },
+  rampMid: 0.5,
+  exposure: 1.1,
+  vignette: 0.75,
+  grain: 0.09,
+  scanlines: 0.14,
+  powerOnFlicker: 0.35,
+  irStrength: 0.42,
+  irRangeM: 32,
+  gain: 2.6,
+  emissiveGain: 3,
+  grid: { strength: 0.55, fadeM: 26 },
+  actorBoost: 2.4,
+};
+
+/**
+ * Cómo de brillante "ven" las gafas lo que se mira, para el encandilamiento (los tiempos y el
+ * umbral están en shared/constants.ts). Se lanzan rayos en un cono alrededor de la mira.
+ */
+export const GLARE_SAMPLING = {
+  /** Radio del cono (grados), rayos en el anillo (más uno al centro, que pesa doble) y alcance (m). */
+  coneDeg: 7,
+  ringRays: 8,
+  rangeM: 40,
+  /** Brillo de lo que toca cada rayo: neón o lámpara, superficie iluminada, cielo abierto o lejos. */
+  emissive: 1,
+  litSurface: 0.55,
+  openAir: 0.5,
+  /** Cada cuánto se vuelve a medir (s). */
+  intervalS: 1 / 20,
+} as const;
+
+// ── Jugador, armas y efectos ──────────────────────────────────────
+
+/** Color de neón del jugador local hasta que se elija en el menú (fase 4). */
+export const PLAYER_DEFAULT_NEON = '#00E5FF';
+
+/** Franja de neón de cada arma: identifica el tipo de arma, no al jugador (docs/arte.md → Armas). */
+export const WEAPON_STYLE = {
+  neon: { pistol: '#C8D6FF', smg: '#3BE8FF', rifle: '#B45CFF', shotgun: '#FFC23B', sniper: '#FF3B6B' },
+  /** Metal oscuro facetado del arma, un tono más claro para piezas y uno casi negro (empuñaduras, cargadores). */
+  metal: '#30364A',
+  metalLight: '#4C5570',
+  dark: '#232837',
+  /** Luz de presentación del arma en primera persona (color e intensidad juntos). */
+  keyLight: '#6A7598',
+  /** Brillo extra de los neones del arma en cada disparo (se suma a 1 y se apaga en ~0.1 s). */
+  shotGlow: 1.2,
+  /**
+   * Tope de triángulos de cada arma en primera persona: el triple de los primeros modelos de
+   * cajas (4, 7, 8, 7 y 9 cajas de 12 triángulos), para que sigan siendo baratas en celular.
+   */
+  triangleBudget: { pistol: 144, smg: 252, rifle: 288, shotgun: 252, sniper: 324 },
+  /** Campo de visión de la cámara del arma en primera persona (grados). */
+  viewmodelFov: 58,
+} as const;
+
+/** Muñecos de prueba de la fase 3 (mismo estilo de maniquí que tendrán los jugadores). */
+export const DUMMY_STYLE = {
+  armor: '#5A6273',
+  armorDark: '#363C4C',
+  neon: '#FF5A1F',
+  /** Contorno de 2 px (casco invertido): ancho en m por cada m de distancia, y mínimo. */
+  outlinePerM: 0.0028,
+  outlineMinM: 0.012,
+  /** Destello blanco al recibir un impacto (s). */
+  hitFlashS: 0.12,
+} as const;
+
+/** Iluminación de personajes y arma (que no usan la luz por voxel). */
+export const ACTOR_LIGHT = {
+  /** Brillo con luz ambiental (fuera de zonas oscuras) y dentro de una zona oscura. */
+  lit: 1,
+  dark: 0.05,
+  /** Cómo se suaviza el cambio al entrar o salir de una zona oscura (1/s). */
+  fade: 6,
+} as const;
+
+export const EFFECTS_STYLE = {
+  /** Trazadoras: duran 80 ms y se ven con el color del que dispara. */
+  tracerS: 0.08,
+  tracerWidthM: 0.018,
+  tracerBrightness: 1.6,
+  /** Fogonazo: cuánto dura y la luz que da al lugar (color, fuerza, alcance en m). */
+  muzzleFlashS: 0.05,
+  muzzleLight: { color: '#FFD9A0', intensity: 2.4, rangeM: 9, durationS: 0.07 },
+  /** Chispas de triángulos al pegar en una pared, y destello en la superficie. */
+  sparks: { count: 7, speed: 5, lifeS: 0.35, sizeM: 0.05, color: '#FFE3B0', gravity: 14 },
+  impactFlash: { sizeM: 0.35, lifeS: 0.12, color: '#FFF2D8' },
+  /** Impacto en un muñeco: chispas de su color. */
+  bodySparks: { count: 5, color: '#FF8A4A' },
+} as const;
+
+/** Colores del HUD (docs/arte.md → Interfaz). El CSS los toma como variables. */
+export const HUD_STYLE = {
+  text: '#D8E4FF',
+  dim: '#8A93B8',
+  accent: '#19F5E1',
+  plate: 'rgba(8, 10, 24, 0.62)',
+  health: '#2BFFB0',
+  healthLow: '#FF3B5C',
+  ammoLow: '#FFB43B',
+  battery: '#39FF6A',
+  batteryLow: '#FF3B5C',
+  /** Mira: clara sobre fondo oscuro, oscura sobre un neón, verde con visión nocturna. */
+  crosshair: '#F2FBFF',
+  crosshairOnBright: '#10142A',
+  crosshairNv: '#39FF6A',
+  hit: '#FFFFFF',
+  headshot: '#FFD23B',
+  kill: '#FF3B5C',
+  /** Encandilamiento: blanco con un toque verde. */
+  glare: '#F4FFF6',
 } as const;
 
 // ── Bajo el agua ───────────────────────────────────────────────────

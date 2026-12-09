@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Block } from './blocks';
 import {
+  COYOTE_TIME_S,
+  JUMP_BUFFER_S,
   JUMP_HEIGHT_M,
   PHYSICS_HZ,
   PLAYER_CROUCH_HEIGHT_M,
@@ -108,6 +110,46 @@ describe('física del jugador', () => {
     run(climber, world, 0.8, { forward: 1, jump: true });
     run(climber, world, 1.5);
     expect(climber.y).toBeCloseTo(FLOOR_M + 2 * V, 5);
+  });
+
+  it('salta poco después de dejar un borde, pero no mucho después', () => {
+    for (const [delayS, jumps] of [
+      [COYOTE_TIME_S * 0.5, true],
+      [COYOTE_TIME_S * 3, false],
+    ] as const) {
+      const world = flatWorld();
+      world.fill(0, FLOOR, 0, 64, FLOOR + 12, 20, Block.CRATE); // plataforma de 6 m (z < 10 m)
+      const body = spawnBody(world, 16, (FLOOR + 12) * V, 9);
+      // Camina hacia +z, cae por el borde y aprieta el salto `delayS` después de dejar de estar apoyado.
+      let airborne = 0;
+      let jumped = false;
+      for (let i = 0; i < 2 * PHYSICS_HZ; i++) {
+        if (!body.onGround) airborne += 1 / PHYSICS_HZ;
+        stepBody(body, { ...IDLE, forward: -1, jump: airborne > 0 && airborne >= delayS }, world);
+        if (body.vy > 0) {
+          jumped = true;
+          break;
+        }
+        if (airborne > 0 && body.onGround) break; // aterrizó abajo sin saltar
+      }
+      expect(jumped).toBe(jumps);
+    }
+  });
+
+  it('un salto apretado justo antes de aterrizar sale al tocar el piso', () => {
+    const world = flatWorld();
+    const body = createBody(16, FLOOR_M + 1, 16);
+    // Cae; aprieta y suelta el salto un poco antes de tocar el piso.
+    let pressedAt = -1;
+    for (let i = 0; i < PHYSICS_HZ; i++) {
+      const timeToGround = (body.y - FLOOR_M) / Math.max(0.01, -body.vy);
+      const press = pressedAt < 0 && body.vy < 0 && timeToGround < JUMP_BUFFER_S * 0.6;
+      if (press) pressedAt = i;
+      stepBody(body, { ...IDLE, jump: press }, world);
+      if (pressedAt >= 0 && body.vy > 0) break;
+    }
+    expect(pressedAt).toBeGreaterThanOrEqual(0);
+    expect(body.vy).toBeGreaterThan(0);
   });
 
   it('en el agua no se puede saltar', () => {

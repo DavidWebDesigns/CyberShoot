@@ -55,19 +55,310 @@
       }
       #help {
         position: fixed;
-        left: 12px;
-        bottom: 12px;
+        right: 12px;
+        top: 12px;
+        max-width: 420px;
         padding: 8px 10px;
         font: 12px/1.6 ui-monospace, 'Cascadia Mono', Consolas, monospace;
         color: #c9bfff;
         background: rgba(10, 8, 24, 0.62);
-        border-left: 2px solid #19f5e1;
+        border-right: 2px solid #19f5e1;
+        text-align: right;
         pointer-events: none;
         user-select: none;
+      }
+      #help span {
+        display: block;
+      }
+      #help span[hidden] {
+        display: none;
       }
       #help kbd {
         color: #19f5e1;
         font: inherit;
+      }
+      /* ── HUD de combate (colores en client/render/style.ts → HUD_STYLE) ── */
+      .hud-layer {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        user-select: none;
+        overflow: hidden;
+      }
+      .plate {
+        font: 12px/1.3 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+        color: var(--hud-text);
+        background: var(--hud-plate);
+        clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+        pointer-events: none;
+        user-select: none;
+      }
+      #crosshair {
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        width: 0;
+        height: 0;
+        pointer-events: none;
+        --gap: 6px;
+        --len: 9px;
+        --thick: 2px;
+        --color: var(--hud-crosshair);
+        --edge: rgba(0, 0, 0, 0.7);
+      }
+      #crosshair[hidden] {
+        display: none;
+      }
+      #crosshair[data-tone='bright'] {
+        --color: var(--hud-crosshair-on-bright);
+        --edge: rgba(255, 255, 255, 0.65);
+      }
+      #crosshair[data-tone='nv'] {
+        --color: var(--hud-crosshair-nv);
+        --edge: rgba(0, 0, 0, 0.8);
+      }
+      #crosshair i {
+        position: absolute;
+        background: var(--color);
+        box-shadow: 0 0 0 1px var(--edge);
+      }
+      #crosshair .t,
+      #crosshair .b {
+        width: var(--thick);
+        height: var(--len);
+        left: calc(var(--thick) / -2);
+      }
+      #crosshair .t {
+        bottom: var(--gap);
+      }
+      #crosshair .b {
+        top: var(--gap);
+      }
+      #crosshair .l,
+      #crosshair .r {
+        width: var(--len);
+        height: var(--thick);
+        top: calc(var(--thick) / -2);
+      }
+      #crosshair .l {
+        right: var(--gap);
+      }
+      #crosshair .r {
+        left: var(--gap);
+      }
+      #crosshair .dot {
+        width: 2px;
+        height: 2px;
+        left: -1px;
+        top: -1px;
+      }
+      #hitmarker {
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        width: 0;
+        height: 0;
+        opacity: 0;
+        pointer-events: none;
+        --color: var(--hud-hit);
+      }
+      #hitmarker[data-kind='head'] {
+        --color: var(--hud-headshot);
+      }
+      #hitmarker[data-kind='kill'] {
+        --color: var(--hud-kill);
+      }
+      #hitmarker i {
+        position: absolute;
+        width: 9px;
+        height: 2px;
+        left: -4.5px;
+        top: -1px;
+        background: var(--color);
+        box-shadow: 0 0 4px var(--color);
+      }
+      #hitmarker i:nth-child(1) {
+        transform: rotate(45deg) translateX(-12px);
+      }
+      #hitmarker i:nth-child(2) {
+        transform: rotate(135deg) translateX(-12px);
+      }
+      #hitmarker i:nth-child(3) {
+        transform: rotate(225deg) translateX(-12px);
+      }
+      #hitmarker i:nth-child(4) {
+        transform: rotate(315deg) translateX(-12px);
+      }
+      #scope {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(circle at center, transparent 0 40vmin, rgba(255, 59, 107, 0.5) 40vmin 40.4vmin, #000 40.6vmin);
+      }
+      #scope[hidden] {
+        display: none;
+      }
+      #scope::before,
+      #scope::after {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        background: rgba(0, 0, 0, 0.85);
+      }
+      #scope::before {
+        width: 80vmin;
+        height: 1px;
+        transform: translate(-50%, -50%);
+      }
+      #scope::after {
+        width: 1px;
+        height: 80vmin;
+        transform: translate(-50%, -50%);
+      }
+      #glare {
+        position: fixed;
+        inset: 0;
+        opacity: 0;
+        pointer-events: none;
+        background: var(--hud-glare);
+      }
+      #vitals {
+        position: fixed;
+        left: 16px;
+        bottom: 16px;
+        width: 220px;
+        padding: 10px 14px 12px;
+      }
+      #weapon {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        min-width: 190px;
+        padding: 10px 14px 12px;
+        text-align: right;
+      }
+      .hud-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        margin: 2px 0 4px;
+        letter-spacing: 0.12em;
+        color: var(--hud-dim);
+      }
+      #hp-value {
+        font-size: 22px;
+        font-weight: 700;
+        color: var(--hud-text);
+        text-shadow: 0 0 8px var(--hud-health);
+      }
+      #nv-label[data-on='true'] {
+        color: var(--hud-battery);
+        text-shadow: 0 0 6px var(--hud-battery);
+      }
+      .bar {
+        display: flex;
+        gap: 3px;
+        margin-bottom: 6px;
+        --on: var(--hud-health);
+      }
+      .bar.nv {
+        --on: var(--hud-battery);
+      }
+      .bar[data-low='true'] {
+        --on: var(--hud-health-low);
+      }
+      .bar.nv[data-low='true'] {
+        --on: var(--hud-battery-low);
+      }
+      .bar i {
+        flex: 1;
+        height: 6px;
+        background: rgba(255, 255, 255, 0.1);
+        transform: skewX(-20deg);
+      }
+      .bar.nv i {
+        height: 4px;
+      }
+      .bar i.on {
+        background: var(--on);
+        box-shadow: 0 0 6px var(--on);
+      }
+      #weapon-name {
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: var(--hud-accent);
+      }
+      .ammo {
+        font-size: 14px;
+        color: var(--hud-dim);
+      }
+      #ammo-mag {
+        font-size: 30px;
+        font-weight: 700;
+        color: var(--hud-text);
+        text-shadow: 0 0 8px var(--hud-accent);
+      }
+      #ammo-mag[data-low='true'] {
+        color: var(--hud-ammo-low);
+      }
+      .ammo .sep {
+        margin: 0 4px;
+      }
+      #reload-bar {
+        height: 3px;
+        margin-top: 6px;
+        background: linear-gradient(to right, var(--hud-accent) calc(var(--progress) * 100%), rgba(255, 255, 255, 0.1) 0);
+      }
+      #reload-bar[hidden] {
+        display: none;
+      }
+      #hint {
+        position: fixed;
+        left: 50%;
+        bottom: 22%;
+        transform: translateX(-50%);
+        padding: 6px 14px;
+        letter-spacing: 0.15em;
+        color: var(--hud-battery-low);
+      }
+      #hint[hidden] {
+        display: none;
+      }
+      .damage-number {
+        position: absolute;
+        left: 0;
+        top: 0;
+        font: 700 15px ui-monospace, 'Cascadia Mono', Consolas, monospace;
+        color: var(--hud-hit);
+        text-shadow: 0 0 4px rgba(0, 0, 0, 0.9);
+        white-space: nowrap;
+      }
+      .damage-number[data-kind='head'] {
+        color: var(--hud-headshot);
+        font-size: 18px;
+      }
+      .damage-number[data-kind='kill'] {
+        color: var(--hud-kill);
+        font-size: 20px;
+      }
+      .target-hp {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 48px;
+        height: 5px;
+        background: rgba(0, 0, 0, 0.6);
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+      }
+      .target-hp[hidden] {
+        display: none;
+      }
+      .target-hp i {
+        display: block;
+        height: 100%;
+        width: calc(var(--hp) * 100%);
+        background: var(--hud-health);
       }
       #underwater {
         position: fixed;
@@ -104,13 +395,35 @@
       <div id="place"></div>
       <div id="player"></div>
     </div>
+    <div id="world-layer" class="hud-layer"></div>
+    <div id="scope" hidden></div>
+    <div id="crosshair" data-tone="normal"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="dot"></i></div>
+    <div id="hitmarker" data-kind="body"><i></i><i></i><i></i><i></i></div>
+    <div id="vitals" class="plate">
+      <div class="hud-row"><span>VIDA</span><span id="hp-value">100</span></div>
+      <div id="hp-bar" class="bar"></div>
+      <div class="hud-row"><span id="nv-label">VISIÓN NOCTURNA · V</span></div>
+      <div id="nv-bar" class="bar nv"></div>
+    </div>
+    <div id="weapon" class="plate">
+      <div id="weapon-name">Pistola</div>
+      <div class="ammo"><span id="ammo-mag">12</span><span class="sep">/</span><span id="ammo-reserve">∞</span></div>
+      <div id="reload-bar" hidden></div>
+    </div>
+    <div id="hint" class="plate" hidden></div>
+    <div id="glare"></div>
     <div id="help">
       <span data-mode="player"
-        ><kbd>Clic</kbd> capturar mouse · <kbd>Esc</kbd> soltar · <kbd>WASD</kbd> mover · <kbd>Espacio</kbd> saltar ·
-        <kbd>Ctrl</kbd>/<kbd>C</kbd> agacharse (en el agua, sumergirse) · <kbd>Shift</kbd> caminar · <kbd>1</kbd>–<kbd>9</kbd> lugares</span
+        ><kbd>Clic</kbd> capturar mouse (si no se puede, la cámara sigue al mouse igual) · <kbd>Esc</kbd> soltar · <kbd>WASD</kbd> mover ·
+        <kbd>Espacio</kbd> saltar · <kbd>Ctrl</kbd>/<kbd>C</kbd> agacharse · <kbd>Shift</kbd> caminar</span
+      ><span data-mode="player"
+        ><kbd>Clic izq.</kbd> disparar · <kbd>Clic der.</kbd> apuntar · <kbd>R</kbd> recargar · <kbd>1</kbd>/<kbd>2</kbd>/rueda cambiar arma ·
+        <kbd>V</kbd> visión nocturna</span
+      ><span data-mode="player"
+        >Prueba: <kbd>3</kbd> SMG · <kbd>4</kbd> rifle · <kbd>5</kbd> escopeta · <kbd>6</kbd> francotirador · <kbd>P</kbd> siguiente lugar</span
       ><span data-mode="fly" hidden
-        ><kbd>WASD</kbd> volar · <kbd>Espacio</kbd>/<kbd>Ctrl</kbd> subir/bajar · <kbd>Shift</kbd> rápido · <kbd>1</kbd>–<kbd>9</kbd> lugares</span
-      ><span data-dev hidden> · <kbd>F</kbd> cámara libre / jugador</span>
+        ><kbd>WASD</kbd> volar · <kbd>Espacio</kbd>/<kbd>Ctrl</kbd> subir/bajar · <kbd>Shift</kbd> rápido · <kbd>P</kbd> siguiente lugar</span
+      ><span data-dev hidden><kbd>F</kbd> cámara libre / jugador</span>
     </div>
     <div id="loading">GENERANDO MAPA…</div>
     <script type="module" src="./main.ts"></script>

@@ -46,5 +46,5 @@ Todos los jugadores usan **el mismo personaje**; lo que cambia es **el color que
 - `client/render/characters.ts` carga el `.glb` con `GLTFLoader` una vez y clona el personaje para cada jugador (`SkeletonUtils.clone`), con su `AnimationMixer`.
 - El color (personal o de equipo, según el modo) se aplica cambiando el color de los materiales `Accent` y `Visor` de su copia y del contorno.
 - El contorno (inverted hull) también funciona con el modelo animado.
-- Las hitboxes **siguen en código** (cajas de cabeza y cuerpo), no dependen del modelo; el servidor no carga ningún `.glb`.
+- Las hitboxes **siguen en código**: una caja por pieza del cuerpo (`SOLDIER_BODY` en `shared/constants.ts`, apenas más grande que cada pieza); el servidor no carga ningún `.glb`. El modelo de Blender se arma sobre esas proporciones (botas, piernas, cadera, torso, brazos, cabeza) para que las hitboxes queden apenas sobre la malla; si cambian, se actualiza la tabla.
 - Rendimiento: con 24 personajes animados, los que están a más de 60 m actualizan su animación a menor frecuencia.

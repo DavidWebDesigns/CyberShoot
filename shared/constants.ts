@@ -35,17 +35,21 @@ export const PLAYER_CROUCH_HEIGHT_M = 1.2;
 export const PLAYER_EYE_HEIGHT_M = 1.6;
 export const PLAYER_CROUCH_EYE_HEIGHT_M = 1.05;
 /** Velocidades (m/s): correr normal, caminar silencioso (Shift) y agachado. */
-export const SPEED_RUN = 5;
-export const SPEED_WALK = 2.5;
-export const SPEED_CROUCH = 2;
+export const SPEED_RUN = 6.5;
+export const SPEED_WALK = 3;
+export const SPEED_CROUCH = 2.2;
 /** Aceleración en el suelo (también frena) y control en el aire (m/s²). */
-export const GROUND_ACCEL = 50;
-export const AIR_ACCEL = 12;
+export const GROUND_ACCEL = 65;
+export const AIR_ACCEL = 25;
 /** Gravedad (m/s²) y velocidad máxima de caída (m/s). */
-export const GRAVITY = 20;
+export const GRAVITY = 26;
 export const MAX_FALL_SPEED = 40;
 /** Altura del salto (m): alcanza para subir a cajas de 2 voxeles (1 m). */
 export const JUMP_HEIGHT_M = 1.15;
+/** Salto que perdona: se puede saltar hasta este tiempo después de dejar el borde (s)... */
+export const COYOTE_TIME_S = 0.1;
+/** ...y un salto apretado hasta este tiempo antes de tocar el piso sale al aterrizar (s). */
+export const JUMP_BUFFER_S = 0.12;
 /** Escalón que se sube solo, sin saltar: 1 voxel. */
 export const STEP_HEIGHT_M = 0.5;
 
@@ -64,7 +68,73 @@ export const WATER_DRAG = 6;
 export const WATER_EXIT_STEP_M = 1.5;
 
 /** Escaleras de mano: velocidad al subir o bajar (m/s). */
-export const LADDER_CLIMB_SPEED = 3;
+export const LADDER_CLIMB_SPEED = 4;
+
+// ── Combate (shared/weapons.ts tiene los números de cada arma) ─────
+
+/** Vida del jugador (sin armadura en el MVP). */
+export const PLAYER_HP = 100;
+/** Reaparición tras morir (s). Rey de la Colina usa 5. */
+export const RESPAWN_S = 3;
+/** Multiplicador de daño a la cabeza: el francotirador (90) mata de un tiro a la cabeza. */
+export const HEADSHOT_MULT = 2.5;
+/** Cuánto sobresale cada hitbox de su pieza del modelo, por lado (m): apenas sobre la malla. */
+export const HITBOX_MARGIN_M = 0.02;
+
+/** Una pieza del cuerpo del soldado: una caja del modelo y, a la vez, una hitbox. */
+export interface SoldierPart {
+  name: string;
+  /** Qué parte cuenta para el daño. */
+  part: 'head' | 'body';
+  /** Tamaño (m). */
+  size: [number, number, number];
+  /** Centro, de pie, con los pies en 0 y el frente hacia -z (m). */
+  at: [number, number, number];
+  /** Giro en grados (x, y, z; orden XYZ). */
+  rotDeg?: [number, number, number];
+}
+
+/**
+ * Cuerpo del soldado (1.8 m de pie): el modelo se arma con estas cajas y las hitboxes son las
+ * mismas cajas más HITBOX_MARGIN_M, así que pegar en el modelo es pegar en la hitbox. Agachado,
+ * todo se achica en altura a PLAYER_CROUCH_HEIGHT_M. El servidor usa la misma tabla.
+ */
+export const SOLDIER_BODY: readonly SoldierPart[] = [
+  { name: 'leftBoot', part: 'body', size: [0.2, 0.08, 0.24], at: [-0.12, 0.04, -0.02] },
+  { name: 'rightBoot', part: 'body', size: [0.2, 0.08, 0.24], at: [0.12, 0.04, -0.02] },
+  { name: 'leftLeg', part: 'body', size: [0.17, 0.82, 0.2], at: [-0.12, 0.41, 0] },
+  { name: 'rightLeg', part: 'body', size: [0.17, 0.82, 0.2], at: [0.12, 0.41, 0] },
+  { name: 'hips', part: 'body', size: [0.42, 0.18, 0.24], at: [0, 0.9, 0] },
+  { name: 'torso', part: 'body', size: [0.5, 0.52, 0.28], at: [0, 1.24, 0] },
+  { name: 'leftArm', part: 'body', size: [0.12, 0.6, 0.14], at: [-0.33, 1.2, 0], rotDeg: [0, 0, -6] },
+  { name: 'rightArm', part: 'body', size: [0.12, 0.6, 0.14], at: [0.33, 1.2, 0], rotDeg: [0, 0, 6] },
+  { name: 'head', part: 'head', size: [0.24, 0.26, 0.26], at: [0, 1.65, 0] },
+];
+/** Sacar un arma al cambiar: no se puede disparar mientras tanto (s). */
+export const WEAPON_SWITCH_S = 0.35;
+/** Tiempo para llevar el arma a la cara al apuntar (clic derecho), y para bajarla (s). */
+export const AIM_TIME_S = 0.15;
+/** Un clic de arma semiautomática apretado un poco antes de poder disparar sale igual (s). */
+export const TRIGGER_BUFFER_S = 0.1;
+/** Sin disparar este tiempo (además del intervalo del arma), el patrón de retroceso vuelve a empezar (s). */
+export const RECOIL_RESET_S = 0.25;
+
+// ── Visión nocturna (shared/nightVision.ts) ────────────────────────
+
+/** Batería de las gafas (s de uso) y lo que tarda en recargarse entera con las gafas apagadas (s). */
+export const NV_BATTERY_S = 20;
+export const NV_RECHARGE_S = 30;
+/** Batería mínima para volver a encenderlas (s): evita prender y apagar con la batería vacía. */
+export const NV_MIN_BATTERY_S = 2;
+/** Transición al encender o apagar (s). */
+export const NV_TOGGLE_S = 0.4;
+/** Encandilamiento: brillo (0–1) de lo que se mira desde el que empieza a encandilar... */
+export const NV_GLARE_THRESHOLD = 0.3;
+/** ...tiempo mirando algo a pleno brillo hasta que encandila (s)... */
+export const NV_GLARE_BUILDUP_S = 0.35;
+/** ...y duración de la pantalla blanca: más larga cuanto más brillante (s). */
+export const NV_GLARE_MIN_S = 0.5;
+export const NV_GLARE_MAX_S = 1;
 
 // ── Estilo (cyberpunk) ──────────────────────────────────────────────
 

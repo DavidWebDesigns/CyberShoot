@@ -11,11 +11,15 @@ import { BLOCK_TABLE_SIZE } from '@cybershoot/shared/blocks';
 import { VOXEL_SIZE_M } from '@cybershoot/shared/constants';
 import { BLOCK_STYLES, MISSING_BLOCK_COLOR, type WorldTheme } from './style';
 import { hexToRgb } from './color';
+import { SCENE_UNIFORMS_GLSL, type SceneUniforms } from './sceneUniforms';
 
 // Un solo shader para todo el mundo voxel (docs/arte.md → "Reglas técnicas del estilo").
 // Recibe por vértice el bloque, la cara, la luz de neones (RGB), la luz ambiental (A) y la AO;
 // los colores y patrones de cada bloque los lee de una textura de paleta armada desde style.ts.
 // Tres variantes: sólido, recortado (rejas, barandas: descarta píxeles) y agua (translúcida).
+// Con la visión nocturna (uNv) convierte la luz a brillo, la amplifica, suma el iluminador
+// infrarrojo de las gafas y dibuja el grid en los bordes de los voxeles; el verde lo pone el
+// pase de pantalla (nightVision.ts). Los fogonazos suman luz al instante (sceneUniforms.ts).
 
 const VERTEX = /* glsl */ `
 attribute vec4 aLight;
@@ -84,6 +88,7 @@ varying float vAo;
 varying float vViewDist;
 flat varying int vBlock;
 flat varying int vFace;
+${SCENE_UNIFORMS_GLSL}
 
 // Patrones (mismos números que BlockPattern en style.ts).
 #define P_PANELS 1
@@ -142,7 +147,8 @@ vec3 voxelLight() {
 }
 vec3 applyFog(vec3 color, float resist) {
   float f = smoothstep(uFogStart, uFogEnd, vViewDist) * (1.0 - resist);
-  return mix(color, uFogColor, f);
+  // Con visión nocturna, la niebla es negra: lo lejano se pierde.
+  return mix(color, uFogColor * (1.0 - 0.85 * uNv), f);
 }
 
 #ifdef WATER
@@ -152,13 +158,17 @@ void main() {
   float t = uTime * uWaterRipple;
   float ripple = 0.5 * (noise2(p * 0.55 + vec2(t * 0.35, t * 0.22)) + noise2(p * 1.4 - vec2(t * 0.28, -t * 0.41)));
   float fres = pow(1.0 - clamp(abs(viewDir.y), 0.0, 1.0), 4.0);
-  vec3 light = voxelLight();
+  vec3 light = voxelLight() + flashLight(vWorldPos, vec3(0.0, 1.0, 0.0));
   float ambient = vLight.a;
   vec3 base = mix(uWaterDeep, uWaterShallow, 0.25 + 0.5 * ripple) * (uAmbientColor * ambient + light * 0.6);
   // Reflejo falso: el cielo cerca del horizonte y la luz de los neones, cortados por las ondas.
   float streak = smoothstep(0.42, 0.85, ripple);
   vec3 reflection = uSkyHorizon * fres * 0.9 * ambient + light * (0.25 + 0.75 * streak) * uWaterReflect * 0.45;
   vec3 color = base + reflection;
+  if (uNv > 0.0) {
+    float nv = luma(color) * uNvGain + nvIlluminator(vViewDist) * (0.25 + 0.35 * ripple);
+    color = mix(color, vec3(nv), uNv);
+  }
   float alpha = mix(uWaterAlpha, 0.98, fres);
   gl_FragColor = vec4(applyFog(color, 0.0), alpha);
 }
@@ -211,6 +221,7 @@ void main() {
       c = mix(c, vec3(0.1, 0.95, 0.9), glitch * 0.6) * scan;
     }
     vec3 color = c * emissive * uEmissiveMax * flick;
+    if (uNv > 0.0) color = mix(color, vec3(luma(color) * uNvEmissiveGain), uNv);
     gl_FragColor = vec4(applyFog(color, uFogEmissiveResist), 1.0);
     return;
   }
@@ -229,7 +240,7 @@ void main() {
     albedo *= 1.0 - lineMask(ringUV, panel, 0.08) * uSeamDarken * 1.5;
   }
 
-  vec3 light = voxelLight();
+  vec3 light = voxelLight() + flashLight(vWorldPos, n);
   float shade = uFaceShade[vFace];
   float ao = mix(1.0 - uAoStrength, 1.0, vAo);
   vec3 color = albedo * (uAmbientColor * vLight.a * shade + light * mix(0.7, 1.0, shade)) * ao;
@@ -249,6 +260,14 @@ void main() {
   if (pattern == P_GRID) {
     float pulse = 0.7 + 0.3 * sin(uTime * 1.3 - (vVoxelPos.x + vVoxelPos.z) * 0.08);
     color += uGridColor * lineMask(uv, 1.0, 0.03) * uGridStrength * pulse * vLight.a;
+  }
+
+  // Visión nocturna: brillo amplificado + iluminador infrarrojo + grid en los bordes de los voxeles.
+  if (uNv > 0.0) {
+    float ir = nvIlluminator(vViewDist) * shade * ao;
+    float nv = (0.3 + luma(albedo) * 3.0) * ir + luma(color) * uNvGain;
+    float edges = lineMask(uv, 1.0, 0.035) * uNvGrid * (1.0 - smoothstep(uNvGridFade * 0.4, uNvGridFade, vViewDist));
+    color = mix(color, vec3(nv + edges * (0.35 + ir * 1.5)), uNv);
   }
 
   gl_FragColor = vec4(applyFog(color, 0.0), 1.0);
@@ -285,14 +304,18 @@ function rgb(hex: string): Vector3 {
   return new Vector3(...hexToRgb(hex));
 }
 
-export function createWorldMaterials(theme: WorldTheme, viewDistanceM: number): WorldMaterials {
-  // Luz ambiental: el color del tema mezclado con blanco, para que los colores de la paleta se
-  // vean como son con luz ambiental y queden teñidos de azul violáceo.
+/**
+ * Luz ambiental: el color del tema mezclado con blanco, para que los colores de la paleta se
+ * vean como son con luz ambiental y queden teñidos de azul violáceo.
+ */
+export function ambientLightColor(theme: WorldTheme): Vector3 {
   const [ar, ag, ab] = hexToRgb(theme.ambient.color);
   const amax = Math.max(ar, ag, ab);
-  const ambient = new Vector3(ar / amax, ag / amax, ab / amax)
-    .lerp(new Vector3(1, 1, 1), 1 - theme.ambient.tint)
-    .multiplyScalar(theme.ambient.strength);
+  return new Vector3(ar / amax, ag / amax, ab / amax).lerp(new Vector3(1, 1, 1), 1 - theme.ambient.tint).multiplyScalar(theme.ambient.strength);
+}
+
+export function createWorldMaterials(theme: WorldTheme, viewDistanceM: number, scene: SceneUniforms): WorldMaterials {
+  const ambient = ambientLightColor(theme);
 
   const common: Record<string, IUniform> = {
     uPalette: { value: createPaletteTexture() },
@@ -321,6 +344,7 @@ export function createWorldMaterials(theme: WorldTheme, viewDistanceM: number): 
     uWaterAlpha: { value: theme.water.alpha },
     uWaterReflect: { value: theme.water.reflect },
     uWaterRipple: { value: theme.water.ripple },
+    ...scene,
   };
 
   const make = (defines: Record<string, string>, extra: Partial<ShaderMaterial> = {}): ShaderMaterial =>

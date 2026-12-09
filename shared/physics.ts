@@ -1,8 +1,10 @@
 import { BLOCK_LIQUID, BLOCK_SOLID, Block } from './blocks';
 import {
   AIR_ACCEL,
+  COYOTE_TIME_S,
   GRAVITY,
   GROUND_ACCEL,
+  JUMP_BUFFER_S,
   JUMP_HEIGHT_M,
   LADDER_CLIMB_SPEED,
   MAX_FALL_SPEED,
@@ -52,6 +54,8 @@ export interface MoveInput {
   crouch: boolean;
   /** Caminar silencioso (más lento). */
   walk: boolean;
+  /** Multiplicador de velocidad por el arma en la mano (francotirador 0.9). Por defecto 1. */
+  speedMult?: number;
 }
 
 export interface PlayerBody {
@@ -76,6 +80,12 @@ export interface PlayerBody {
   waterDepthM: number;
   /** Punto más alto desde que dejó de estar apoyado (para el daño por caída). */
   fallStartY: number;
+  /** Tiempo que queda para saltar después de dejar el borde (s). */
+  coyoteS: number;
+  /** Tiempo que queda de un salto apretado en el aire, que sale al aterrizar (s). */
+  jumpBufferS: number;
+  /** El salto estaba apretado en el paso anterior (para detectar cuándo se aprieta). */
+  jumpHeld: boolean;
 }
 
 /** Lo que pasó en un paso (la fase 5 usa la caída para el daño; el cliente, el escalón para la cámara). */
@@ -116,6 +126,9 @@ export function createBody(x: number, y: number, z: number): PlayerBody {
     onLadder: false,
     waterDepthM: 0,
     fallStartY: y,
+    coyoteS: 0,
+    jumpBufferS: 0,
+    jumpHeld: false,
   };
 }
 
@@ -304,12 +317,18 @@ export function stepBody(body: PlayerBody, input: MoveInput, world: VoxelSource,
   }
   const sin = Math.sin(input.yaw);
   const cos = Math.cos(input.yaw);
-  let speed = body.crouching ? SPEED_CROUCH : input.walk ? SPEED_WALK : SPEED_RUN;
+  let speed = (body.crouching ? SPEED_CROUCH : input.walk ? SPEED_WALK : SPEED_RUN) * (input.speedMult ?? 1);
   if (body.inWater) speed *= WATER_SPEED_FACTOR;
   const targetX = (-sin * forward + cos * strafe) * speed;
   const targetZ = (-cos * forward - sin * strafe) * speed;
   if (body.onGround || body.onLadder) approach(body, targetX, targetZ, GROUND_ACCEL * dt);
   else if (body.swimming || amount > 0) approach(body, targetX, targetZ, AIR_ACCEL * dt);
+
+  // Salto que perdona: unos instantes después de dejar un borde, o apretado justo antes de caer.
+  const jumpPressed = input.jump && !body.jumpHeld;
+  body.jumpHeld = input.jump;
+  body.jumpBufferS = jumpPressed ? JUMP_BUFFER_S : Math.max(0, body.jumpBufferS - dt);
+  body.coyoteS = body.onGround ? COYOTE_TIME_S : Math.max(0, body.coyoteS - dt);
 
   // Velocidad vertical (y cuánto se mueve en este paso).
   let jumped = false;
@@ -326,8 +345,10 @@ export function stepBody(body: PlayerBody, input: MoveInput, world: VoxelSource,
     body.vy += (target - body.vy) * (1 - Math.exp(-WATER_DRAG * dt));
     rise = body.vy * dt;
   } else {
-    if (body.onGround && input.jump && !body.inWater) {
+    if ((body.onGround || body.coyoteS > 0) && (input.jump || body.jumpBufferS > 0) && !body.inWater) {
       body.vy = JUMP_SPEED;
+      body.coyoteS = 0;
+      body.jumpBufferS = 0;
       jumped = true;
     }
     // Promedio de la velocidad al empezar y al terminar el paso: la parábola sale exacta

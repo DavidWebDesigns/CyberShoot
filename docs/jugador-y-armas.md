@@ -15,11 +15,13 @@
 | Visión nocturna | V |
 | Rueda de gestos / gestos favoritos | mantener B / 5, 6, 7, 8 |
 | Marcador / pausa y ajustes | Tab / Esc |
+| *Prueba (fase 3, hasta que haya drops): poner SMG, rifle, escopeta o francotirador / ir al siguiente lugar del mapa* | *3, 4, 5, 6 / P* |
 
   Todas las teclas se pueden cambiar en Ajustes → Controles. Agacharse también va en C porque, fuera de pantalla completa, el navegador se reserva Ctrl+W (cerrar pestaña).
   Toda la entrada pasa por `client/input/` como acciones (`jump`, `crouch`, `walk`…) y ejes analógicos de movimiento, así el control táctil (fase 12) maneja al jugador igual que el teclado.
-- Velocidades: correr normal 5 m/s, caminar silencioso (Shift) 2.5 m/s, agachado 2 m/s. Con arma pesada (francotirador) 10 % más lento.
-- **Física compartida** (`shared/physics.ts`): la misma en el cliente (predicción) y en el servidor, a paso fijo de 60 Hz y determinista. Gravedad, salto de 1.15 m (alcanza para subir a cajas de 1 m), aceleración rápida en el suelo y poco control en el aire.
+  El teclado mueve al jugador siempre que la página tenga el foco. Para mirar, clic captura el mouse (Pointer Lock, Esc lo suelta); ese primer clic no dispara. Si el navegador no deja capturarlo (iframes, paneles embebidos, o un clic justo después de soltarlo con Esc), la cámara sigue al mouse igual, sin apretar nada: el cursor se esconde sobre el juego, cerca del borde izquierdo o derecho la cámara sigue girando (para dar la vuelta entera) y los clics disparan y apuntan. Esc deja de seguirlo y cada clic vuelve a intentar capturarlo.
+- Velocidades: correr normal 6.5 m/s, caminar silencioso (Shift) 3 m/s, agachado 2.2 m/s. Con arma pesada (francotirador) 10 % más lento. Arranque y frenado casi instantáneos (~0.1 s), buen control en el aire.
+- **Física compartida** (`shared/physics.ts`): la misma en el cliente (predicción) y en el servidor, a paso fijo de 60 Hz y determinista. Gravedad firme y salto de 1.15 m (alcanza para subir a cajas de 1 m) con 0.6 s en el aire. El salto perdona: sale hasta 0.1 s después de dejar un borde y si se aprieta hasta 0.12 s antes de tocar el piso. Mantener Espacio salta de nuevo al aterrizar.
 - **Agacharse:** la caja baja a 1.2 m y los ojos a 1.05 m; no se puede volver a parar bajo un techo bajo.
 - Agua: movimiento al 50 %, sin salto, Ctrl para sumergirse (sin disparar).
   - En agua honda se **flota** con los ojos justo sobre la superficie; al soltar Ctrl se vuelve a flote.
@@ -28,9 +30,11 @@
 - **Daño por caída:** desde más de 4 m, daño creciente; desde más de 12 m (la torre) es mortal. Caer al agua no hace daño.
 - **Protección al reaparecer:** 2 s de invulnerabilidad (se cancela si disparas), en modos con reaparición.
 - **Sonido de pasos posicional** (3D, Web Audio con PannerNode): se oyen los pasos de los enemigos cercanos y de qué lado vienen; caminar con Shift o agachado no hace ruido. Es clave en un juego tipo Counter-Strike.
+- Cámara: hundimiento corto al aterrizar (según la caída) y balanceo muy suave al correr; valores en `CAMERA_FEEL` de `client/render/style.ts` (se podrá apagar en Ajustes).
 - Colisión: caja AABB (0.6 × 1.8 × 0.6 m) contra la grilla de voxeles, con escalones de 1 voxel automáticos (la cámara sube suave) y pegada al piso al bajar escaleras. Las rejas, barandas y cercas son sólidas; el agua y las escaleras de mano no.
 - Vida 100, sin armadura en MVP.
 - Modelo: soldado low poly futurista igual para todos, con el color que elige cada jugador (docs/arte.md y docs/personajes.md). Hitbox de cabeza separada (headshot).
+- **Hitboxes** (`soldierHitboxes` en `shared/hitscan.ts`): una caja por pieza del cuerpo (botas, piernas, cadera, torso, brazos y cabeza), las mismas cajas con que se arma el modelo (`SOLDIER_BODY` en `shared/constants.ts`) más 2 cm por lado, así que van apenas sobre la malla: pegar en el modelo es pegar, y entre las piernas o al lado de la cabeza no. Giran con el personaje y, agachado, se achican en altura como el modelo. Solo la cabeza cuenta como headshot.
 - Reaparición: 3 segundos, siempre con la pistola inicial y munición llena.
 
 ## Armas (data-driven, shared/weapons.ts)
@@ -43,7 +47,18 @@
 | Escopeta | principal | 8 × 10 perdigones | 1.2 | 6 | 3.0 s | Drop |
 | Francotirador | principal | 90 | 0.8 | 5 | 3.5 s | Drop, zoom |
 
-Cada arma define además: dispersión base, dispersión al moverse, retroceso (patrón), caída de daño por distancia, multiplicador de headshot (x2.5; francotirador mata de un tiro a la cabeza).
+Cada arma define además: dispersión base, dispersión al moverse, retroceso (patrón), caída de daño por distancia, multiplicador de headshot (x2.5; francotirador mata de un tiro a la cabeza). Los números de cada arma están en `docs/constantes.md`.
+
+**Cómo se dispara (fase 3, `shared/loadout.ts` y `shared/hitscan.ts`):**
+- **Hitscan:** la bala sale de los ojos hacia la mira y pega en lo primero que cruza, pared o hitbox, hasta el alcance del arma. Las paredes y el agua detienen las balas; lo recortado (rejas, barandas, rejillas, escaleras de mano) las deja pasar, igual que la vista. Bajo el agua no se dispara.
+- **Cadencia:** las automáticas (SMG, rifle) disparan mientras se mantiene el clic; las semiautomáticas (pistola, escopeta, francotirador) una vez por clic, y un clic hasta 0.1 s antes de que el arma esté lista sale igual. La cadencia no depende de los FPS.
+- **Dispersión:** la bala sale al azar dentro de un cono. Lo del arma (base + "bloom" de los disparos seguidos) se achica agachado y apuntando; correr y saltar suman aparte. La escopeta además reparte sus 10 perdigones en un cono propio. El azar usa una **semilla por disparo**: el servidor (fase 5) repite exactamente las mismas balas.
+- **Retroceso por patrón:** cada disparo sube la mira (los primeros de lleno, después menos) y la mueve de lado a lado con un vaivén fijo, así se aprende a compensarlo bajando el mouse. El primer disparo sale derecho. Al dejar de disparar la mira vuelve sola.
+- **Apuntar (clic derecho):** en 0.15 s el arma va a la cara, la cámara se acerca (y el mouse gira más lento en la misma proporción) y la dispersión del arma baja. El francotirador muestra el visor y solo es exacto con el visor y quieto; desde la cadera es muy impreciso.
+- **Recarga:** con R, o sola al vaciar el cargador. Cambiar de arma (1, 2 o la rueda) tarda 0.35 s y corta la recarga.
+- **Caída de daño:** daño completo hasta una distancia, baja en línea recta hasta un mínimo. El daño se redondea a entero.
+
+**Muñecos de prueba (fase 3, `client/training/dummies.ts`):** blancos con la vida y las hitboxes de un jugador, en una línea de tiro por el pasillo transversal de la bodega desde el portón oeste (5, 10, 15 en movimiento, 18 agachado, 20, 35, 50 y 75 m), tres en el pasillo oscuro bajo la pasarela y dos en el sótano. Muestran el daño que reciben, se curan a los 3 s sin recibir daño y reaparecen 3 s después de morir. No existen en las partidas.
 
 **Inicio y reaparición:** todos empiezan **solo con la pistola**. SMG, rifle, escopeta y francotirador **solo se consiguen en el mapa**. Llevas máximo 2 armas: la pistola + 1 principal.
 

@@ -11,22 +11,34 @@ export const BUTTON_ACTIONS = [
   'crouch',
   /** Caminar silencioso. */
   'walk',
+  /** Disparar (mantener con armas automáticas). */
+  'fire',
+  /** Apuntar con el arma a la cara (francotirador: visor). */
+  'aim',
+  'reload',
+  /** Sacar el arma principal (1) o la pistola (2). */
+  'weaponPrimary',
+  'weaponSecondary',
+  /** Rueda del mouse: alterna entre las dos armas. */
+  'weaponNext',
+  'weaponPrev',
+  /** Gafas de visión nocturna. */
+  'nightVision',
+  /** Herramienta de prueba: ir al siguiente lugar del mapa. */
+  'nextPlace',
+  /** Herramientas de prueba de la fase 3 (hasta que haya drops): poner un arma principal. */
+  'testWeapon1',
+  'testWeapon2',
+  'testWeapon3',
+  'testWeapon4',
   /** Herramienta de desarrollo: alterna entre el jugador y la cámara libre. */
   'toggleFly',
-  'slot1',
-  'slot2',
-  'slot3',
-  'slot4',
-  'slot5',
-  'slot6',
-  'slot7',
-  'slot8',
-  'slot9',
 ] as const;
 
 export type ButtonAction = (typeof BUTTON_ACTIONS)[number];
 
-export const SLOT_ACTIONS: readonly ButtonAction[] = ['slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'slot6', 'slot7', 'slot8', 'slot9'];
+/** Armero de prueba: cada acción pone una de las armas principales (SMG, rifle, escopeta, francotirador). */
+export const TEST_WEAPON_ACTIONS: readonly ButtonAction[] = ['testWeapon1', 'testWeapon2', 'testWeapon3', 'testWeapon4'];
 
 export interface LookDelta {
   /** Giro horizontal en radianes (positivo = a la derecha). */
@@ -52,8 +64,6 @@ export interface InputSource {
   moveAxes(): MoveAxes;
   /** Giro de cámara acumulado desde el cuadro anterior (lo vacía). */
   consumeLook(): LookDelta;
-  /** true cuando el juego tiene el control (mouse capturado, o pantalla táctil activa). */
-  readonly active: boolean;
   /** Llamar al final de cada cuadro. */
   endFrame(): void;
 }

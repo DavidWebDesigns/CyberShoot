@@ -36,11 +36,12 @@ Todos estos valores viven en `shared/constants.ts` (y las armas en `shared/weapo
 | Caja de colisión (`PLAYER_WIDTH_M` × `PLAYER_HEIGHT_M`) | 0.6 × 1.8 × 0.6 m |
 | `PLAYER_CROUCH_HEIGHT_M` (agachado) | 1.2 m |
 | `PLAYER_EYE_HEIGHT_M` / `PLAYER_CROUCH_EYE_HEIGHT_M` | 1.6 / 1.05 m |
-| `SPEED_RUN` / `SPEED_WALK` / `SPEED_CROUCH` | 5 / 2.5 / 2 m/s |
+| `SPEED_RUN` / `SPEED_WALK` / `SPEED_CROUCH` | 6.5 / 3 / 2.2 m/s |
 | Penalización con francotirador | −10 % |
-| `GROUND_ACCEL` / `AIR_ACCEL` | 50 / 12 m/s² |
-| `GRAVITY` / `MAX_FALL_SPEED` | 20 m/s² / 40 m/s |
-| `JUMP_HEIGHT_M` | 1.15 (sube a cajas de 1 m) |
+| `GROUND_ACCEL` / `AIR_ACCEL` | 65 / 25 m/s² |
+| `GRAVITY` / `MAX_FALL_SPEED` | 26 m/s² / 40 m/s |
+| `JUMP_HEIGHT_M` | 1.15 (sube a cajas de 1 m; 0.6 s en el aire) |
+| `COYOTE_TIME_S` / `JUMP_BUFFER_S` (salto que perdona) | 0.1 / 0.12 s |
 | `STEP_HEIGHT_M` (escalón automático) | 0.5 (1 voxel) |
 | `PHYSICS_HZ` (paso fijo de la física, cliente y servidor) | 60 |
 | `WATER_SPEED_FACTOR` | 0.5 |
@@ -49,19 +50,37 @@ Todos estos valores viven en `shared/constants.ts` (y las armas en `shared/weapo
 | `SWIM_RISE_SPEED` / `SWIM_DIVE_SPEED` | 2 / 1.5 m/s |
 | `WATER_DRAG` | 6 /s |
 | `WATER_EXIT_STEP_M` (orilla a la que se trepa desde el agua) | 1.5 |
-| `LADDER_CLIMB_SPEED` (escaleras de mano) | 3 m/s |
+| `LADDER_CLIMB_SPEED` (escaleras de mano) | 4 m/s |
 | `FALL_DAMAGE_MIN_M` / `FALL_DEATH_M` | 4 / 12 |
 | `RESPAWN_S` | 3 (Rey de la Colina: 5) |
 | `SPAWN_PROTECTION_S` | 2 |
 | Armas que se cargan | 2 (pistola + 1 principal) |
+| `HITBOX_MARGIN_M` (cuánto sobresale cada hitbox de su pieza, por lado) | 0.02 |
+
+**Cuerpo del soldado (`SOLDIER_BODY`)**: el maniquí se arma con estas cajas y cada una es también una hitbox (más el margen). De pie, pies en 0, frente hacia -z; agachado, todo se achica en altura a 1.2 m. Las cajas giran con el personaje.
+
+| Pieza | Cuenta como | Tamaño (ancho × alto × fondo, m) | Centro (x, y, z) |
+|---|---|---|---|
+| Botas (2) | cuerpo | 0.2 × 0.08 × 0.24 | (±0.12, 0.04, -0.02) |
+| Piernas (2) | cuerpo | 0.17 × 0.82 × 0.2 | (±0.12, 0.41, 0) |
+| Cadera | cuerpo | 0.42 × 0.18 × 0.24 | (0, 0.9, 0) |
+| Torso | cuerpo | 0.5 × 0.52 × 0.28 | (0, 1.24, 0) |
+| Brazos (2), abiertos 6° | cuerpo | 0.12 × 0.6 × 0.14 | (±0.33, 1.2, 0) |
+| Cabeza | cabeza | 0.24 × 0.26 × 0.26 | (0, 1.65, 0) |
 
 ## Visión nocturna
 | Constante | Valor |
 |---|---|
 | Tecla | V |
 | `NV_BATTERY_S` | 20 (se recarga sola apagada) |
+| `NV_RECHARGE_S` (de vacía a llena, apagadas) | 30 |
+| `NV_MIN_BATTERY_S` (para volver a encenderlas) | 2 |
 | `NV_TOGGLE_S` | 0.4 |
-| `NV_GLARE_S` | 0.5–1 |
+| `NV_GLARE_MIN_S` / `NV_GLARE_MAX_S` (pantalla blanca) | 0.5 / 1 (más larga cuanto más brillante) |
+| `NV_GLARE_THRESHOLD` (brillo 0–1 desde el que encandila) | 0.3 |
+| `NV_GLARE_BUILDUP_S` (mirando algo a pleno brillo) | 0.35 |
+
+El brillo que "ven" las gafas (neón 1, superficie iluminada 0.55, aire libre 0.5, zona oscura 0, en un cono de 7° y 40 m) está en `GLARE_SAMPLING` de `client/render/style.ts`, porque depende de cómo se dibuja la escena.
 
 ## Armas y drops
 | Arma | Daño | Disparos/s | Cargador | Recarga | Rareza en drops |
@@ -72,6 +91,25 @@ Todos estos valores viven en `shared/constants.ts` (y las armas en `shared/weapo
 | Escopeta | 8 × 10 | 1.2 | 6 | 3.0 s | 20 % |
 | Francotirador | 90 | 0.8 | 5 | 3.5 s | 10 % |
 | Caja de munición | — | — | — | — | 5 % |
+
+Detalle de cada arma (`WEAPONS` en `shared/weapons.ts`; ángulos = radio del cono, en grados):
+
+| Arma | Modo | Alcance | Caída de daño (desde → hasta, mínimo) | Dispersión quieto / +corriendo / +en el aire | Apuntando: dispersión × / campo de visión | Retroceso por disparo (sube / vaivén) |
+|---|---|---|---|---|---|---|
+| Pistola | semiautomática | 150 m | 20 → 50 m, 60 % | 0.5 / +1.6 / +4 | × 0.5 / 60° | 1.3° / ±0.35° |
+| SMG | automática | 150 m | 12 → 35 m, 55 % | 1.1 / +0.6 / +3 | × 0.6 / 62° | 0.45° (desde el 9.º, × 0.35) / ±0.55° |
+| Rifle | automática | 250 m | 30 → 80 m, 70 % | 0.35 / +3 / +5 | × 0.4 / 55° | 0.7° (desde el 10.º, × 0.3) / ±0.85° |
+| Escopeta | semiautomática | 40 m | 6 → 25 m, 25 % | 0.3 / +1 / +2 + cono de perdigones 5.5 | × 0.85 / 65° | 4° / ±0.6° |
+| Francotirador | semiautomática | 400 m | 150 → 300 m, 85 % | 6 / +6 / +10 | × 0.01 (visor) / 20° | 5° / ±0.5° |
+
+Además: agachado (quieto) la dispersión del arma baja (rifle × 0.75, pistola × 0.8, SMG × 0.85); cada disparo seguido suma "bloom" (pistola 0.7°, SMG 0.22°, rifle 0.28°, con tope de 3–4°) que se recupera a 6–8°/s; la mira vuelve sola a su lugar a 6–12°/s al dejar de disparar. El francotirador baja la velocidad al 90 % (`moveSpeedMult`).
+
+| Constante | Valor |
+|---|---|
+| `WEAPON_SWITCH_S` (sacar el arma al cambiar) | 0.35 |
+| `AIM_TIME_S` (llevar el arma a la cara, clic derecho) | 0.15 |
+| `TRIGGER_BUFFER_S` (clic apenas antes de tiempo en semiautomáticas) | 0.1 |
+| `RECOIL_RESET_S` (sin disparar, el patrón de retroceso vuelve a empezar) | 0.25 |
 
 | Constante | Valor |
 |---|---|

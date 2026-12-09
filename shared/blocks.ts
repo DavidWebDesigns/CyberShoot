@@ -77,6 +77,11 @@ export const BLOCK_OPAQUE = new Uint8Array(BLOCK_TABLE_SIZE);
 export const BLOCK_LIQUID = new Uint8Array(BLOCK_TABLE_SIZE);
 /** 1 si el jugador choca con el bloque (todo menos aire, agua y escaleras de mano). */
 export const BLOCK_SOLID = new Uint8Array(BLOCK_TABLE_SIZE);
+/**
+ * 1 si detiene las balas: los cubos opacos y el agua. Lo recortado (rejas, barandas, rejillas,
+ * escaleras de mano) deja pasar las balas igual que la vista: si lo ves, le puedes dar.
+ */
+export const BLOCK_STOPS_BULLETS = new Uint8Array(BLOCK_TABLE_SIZE);
 
 for (const id of Object.values(Block)) {
   if (id === Block.AIR) continue;
@@ -84,10 +89,12 @@ for (const id of Object.values(Block)) {
   if (id === Block.WATER) {
     BLOCK_RENDER_KIND[id] = RenderKind.LIQUID;
     BLOCK_LIQUID[id] = 1;
+    BLOCK_STOPS_BULLETS[id] = 1;
   } else if (CUTOUT_BLOCKS.includes(id)) {
     BLOCK_RENDER_KIND[id] = RenderKind.CUTOUT;
   } else {
     BLOCK_RENDER_KIND[id] = RenderKind.OPAQUE;
     BLOCK_OPAQUE[id] = 1;
+    BLOCK_STOPS_BULLETS[id] = 1;
   }
 }
