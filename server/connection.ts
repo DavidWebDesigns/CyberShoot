@@ -67,7 +67,7 @@ export function handleConnection(ws: WebSocket, context: ConnectionContext): voi
       case 'fire':
       case 'reload':
       case 'switchWeapon':
-      case 'testWeapon':
+      case 'pickup':
         current?.room.receiveCombat(current.playerId, message);
         break;
     }

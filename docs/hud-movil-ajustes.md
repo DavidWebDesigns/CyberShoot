@@ -15,6 +15,7 @@
 - Hitmarker + sonido al acertar (llegan con la confirmación del servidor), indicador de dirección de daño (arcos rojos alrededor de la mira que apuntan a quien disparó y se desvanecen en 1.4 s) y borde rojo según el daño
 - Al morir: pantalla con quién te eliminó, el arma, si fue headshot y la cuenta para reaparecer; sin mira ni arma en la mano. Al reaparecer, "PROTEGIDO" con los segundos que quedan.
 - Al eliminar a alguien: "ELIMINASTE A …" abajo al centro
+- **Recoger (fase 6):** con algo al alcance que se cambia con E, un aviso abajo al centro "E · CAMBIAR RIFLE POR ESCOPETA", con un borde del color del arma del piso; sobre una caja de munición sin arma principal, "MUNICIÓN · PRIMERO RECOGE UN ARMA PRINCIPAL". Al recoger, un aviso corto: "RECOGISTE RIFLE", "ESCOPETA · DEJASTE RIFLE" o "+60 BALAS DE RIFLE". El color del aviso es `HUD_STYLE.pickup`.
 - Fogonazo, trazadoras, partículas de impacto en voxeles, retroceso de cámara
 - Sonidos generados con Web Audio (sin assets externos al principio). El audio se activa con el primer toque, clic o tecla (los navegadores, sobre todo en celular, lo exigen). Hoy (fase 5): pasos en 3D, hitmarker y golpe al recibir daño (`client/audio/`, volúmenes en `AUDIO_STYLE` de `client/render/style.ts`).
 - **Minimapa** (PC: arriba a la izquierda; Móvil: icono que se abre al tocarlo). Muestra tu posición, la zona y los aliados; nunca los enemigos.

@@ -19,11 +19,13 @@ interface MapDef {
   pointsOfInterest: PointOfInterest[]; // { id, label, pos, lookAt } lugares con nombre (cámara libre; luego minimapa)
   beaconSigns: BeaconSign[];        // { text, pos, tint } letreros de neón que se ven desde todo el mapa
   spawns: SpawnPoint[];             // { pos (voxeles, a la altura de los pies), yaw (rad) } puntos de aparición
+  weaponSpawnPoints: Vec3[];        // fase 6: puntos candidatos de drops (voxeles, a la altura del piso)
 }
 ```
 
 - Los bloques son ids de `shared/blocks.ts` (qué es opaco, recortado tipo reja, o líquido). **Los colores no están en el mapa**: cada id de bloque tiene su color, patrón y brillo en `client/render/style.ts`, y los tintes de luz (`magenta`, `turquoise`, `acid`, `violet`, `cold`) también.
-- Se agregan en su fase, cada uno en su documento: `ffaSpawns`, `weaponSpawnPoints` (40+), `medkitPoints` (25+), `botWaypoints`, `zoneCenterCandidates`, `hillZones` y `playAreas` por modo.
+- **`weaponSpawnPoints` (fase 6):** 49 puntos en el mapa 1 (`WEAPON_SPAWN_POINTS` en `industrialComplex.ts`), cada uno justo sobre el piso (el `y` es la primera capa de aire) y a 15 m o más de todo spawn: 19 en la bodega (pasarela, pasillo oscuro, pasillos entre estanterías, centro, oficina y sótano), la torre de agua (plataforma y base), el pozo y el túnel, el puente del canal, el puente de tuberías, el patio de contenedores, la zona de carga, las bodegas chicas (adentro y en el techo), el depósito, los caminos y 4 fuera del complejo. Una prueba revisa que cada punto tenga piso, aire encima y quede al alcance de un jugador parado ahí. El servidor elige cuáles se activan (docs/jugador-y-armas.md → Drops aleatorios); los modos con área de juego reducida (fase 8) usarán solo los de su área.
+- Se agregan en su fase, cada uno en su documento: `ffaSpawns`, `medkitPoints` (25+), `botWaypoints`, `zoneCenterCandidates`, `hillZones` y `playAreas` por modo.
 
 Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
 

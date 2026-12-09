@@ -108,10 +108,41 @@ export function activeWeapon(l: Loadout): WeaponDef {
   return WEAPONS[activeGun(l).weapon];
 }
 
-/** Pone un arma principal nueva (como al recogerla del piso) y la saca. */
+/** Pone un arma principal nueva, con cargador lleno y su reserva, y la saca. */
 export function givePrimary(l: Loadout, weapon: WeaponId): void {
-  l.primary = newGun(weapon);
+  equipPrimary(l, newGun(weapon));
+}
+
+/**
+ * Recoge un arma del piso (con la munición que tenga) como principal y la saca, aunque ya
+ * tuviera la principal en la mano: corta la recarga y tarda WEAPON_SWITCH_S. Devuelve la
+ * principal que tenía (queda en el piso), o null.
+ */
+export function equipPrimary(l: Loadout, gun: Gun): Gun | null {
+  const previous = l.primary;
+  l.primary = { ...gun };
+  l.active = 'secondary';
   switchTo(l, 'primary');
+  return previous;
+}
+
+/**
+ * El servidor corrige las armas (rechazó una recogida que el cliente ya había hecho): toma su
+ * arma principal y saca de nuevo el arma que dice, con el tiempo de sacarla (ir más lento que el
+ * servidor nunca hace rechazar un disparo).
+ */
+export function correctLoadout(l: Loadout, primary: Gun | null, active: WeaponSlot): void {
+  l.primary = primary ? { ...primary } : null;
+  const slot: WeaponSlot = active === 'primary' && l.primary ? 'primary' : 'secondary';
+  l.active = slot === 'primary' ? 'secondary' : 'primary';
+  switchTo(l, slot);
+}
+
+/** Caja de munición: suma balas a la reserva del arma principal. false si no hay principal. */
+export function addReserve(l: Loadout, rounds: number): boolean {
+  if (!l.primary) return false;
+  l.primary.reserve += rounds;
+  return true;
 }
 
 function switchTo(l: Loadout, slot: WeaponSlot): boolean {

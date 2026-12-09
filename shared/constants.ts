@@ -191,6 +191,31 @@ export const TRIGGER_BUFFER_S = 0.1;
 /** Sin disparar este tiempo (además del intervalo del arma), el patrón de retroceso vuelve a empezar (s). */
 export const RECOIL_RESET_S = 0.25;
 
+// ── Drops y recogida (server/loot.ts, shared/pickup.ts) ────────────
+// Qué sale y con qué probabilidad está en LOOT_TABLE (shared/weapons.ts).
+
+/** Drops activos a la vez en el mapa (armas y cajas de munición). Último en pie usará ~20. */
+export const DROPS_ACTIVE = 12;
+/** Al recoger un drop, otro aparece en otro punto entre estos tiempos (s, al azar). */
+export const DROP_RESPAWN_MIN_S = 20;
+export const DROP_RESPAWN_MAX_S = 40;
+/** Un drop nunca sale a menos de esto de un punto de aparición de jugadores (m)... */
+export const DROP_MIN_DIST_SPAWN_M = 15;
+/** ...ni de un jugador vivo (m), ni a su vista directa. */
+export const DROP_MIN_DIST_PLAYER_M = 15;
+/** Altura sobre el piso a la que se mira un drop para saber si alguien lo ve (m). */
+export const DROP_SIGHT_HEIGHT_M = 0.6;
+/** Francotiradores en el mapa a la vez como mucho (en el piso y en manos de jugadores). */
+export const MAX_SNIPERS_ON_MAP = 2;
+/** Si al tocar la reaparición no hay ningún punto que sirva, se vuelve a intentar a este ritmo (s). */
+export const DROP_RETRY_S = 2;
+/** Lo que suelta un jugador (al morir o al cambiar de arma) desaparece a este tiempo (s). */
+export const DROPPED_WEAPON_TTL_S = 30;
+/** Alcance para recoger: distancia horizontal desde el centro de los pies (m). */
+export const PICKUP_RADIUS_M = 1.5;
+/** Margen del servidor sobre ese alcance, por diferencias de predicción (m). */
+export const PICKUP_SLACK_M = 0.5;
+
 // ── Visión nocturna (shared/nightVision.ts) ────────────────────────
 
 /** Batería de las gafas (s de uso) y lo que tarda en recargarse entera con las gafas apagadas (s). */

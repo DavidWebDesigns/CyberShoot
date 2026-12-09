@@ -1,10 +1,10 @@
 import { MAP_HEIGHT_VOXELS } from '../constants';
 import { Random } from '../random';
 import type { VoxelGrid } from '../voxelGrid';
-import { G, SEED, SIZE, TOWER } from './industrial/layout';
+import { G, SEED, SIZE, SMALL_WAREHOUSE_HEIGHT, TOWER, WATER_TOP, WELL } from './industrial/layout';
 import { buildOutdoors, buildRoads, buildTerrain, outdoorDarkZones, outdoorLights, outdoorWater } from './industrial/outdoors';
 import { WAREHOUSE_DARK_ZONES, buildWarehouse, warehouseLights } from './industrial/warehouse';
-import type { MapDef, PointOfInterest, SpawnPoint } from './mapDef';
+import type { MapDef, PointOfInterest, SpawnPoint, Vec3 } from './mapDef';
 
 // Mapa 1: complejo industrial cyberpunk de 1 km² (docs/mapa.md). Coordenadas en voxeles
 // (1 voxel = 0.5 m); el mapa mide 2000 × 64 × 2000. Norte = +z, este = +x.
@@ -46,6 +46,73 @@ const SPAWNS: SpawnPoint[] = [
   ...SPAWN_ZS.map((z) => ({ pos: { x: 1093, y: G + 2, z }, yaw: Math.PI / 2 })),
 ];
 
+/**
+ * Puntos candidatos de drops (docs/mapa.md): por todas las zonas, con más densidad en los lugares
+ * de riesgo (torre, fondo del pozo y túnel, puente). `y` = el piso donde se apoya. Ninguno a menos
+ * de DROP_MIN_DIST_SPAWN_M de un spawn (lo revisa la prueba del mapa).
+ */
+const WEAPON_SPAWN_POINTS: Vec3[] = [
+  // Bodega (el núcleo de los modos rápidos): pasarela, pasillo oscuro bajo ella, pasillos de
+  // estanterías, el centro, el lado norte, la oficina y el sótano oscuro.
+  { x: 965, y: G + 10, z: 936 },
+  { x: 1035, y: G + 10, z: 936 },
+  { x: 945, y: G, z: 935 },
+  { x: 1050, y: G, z: 935 },
+  { x: 960, y: G, z: 960 },
+  { x: 1045, y: G, z: 960 },
+  { x: 950, y: G, z: 974 },
+  { x: 1055, y: G, z: 974 },
+  { x: 1005, y: G, z: 975 },
+  { x: 1000, y: G, z: 1000 },
+  { x: 965, y: G, z: 1026 },
+  { x: 1040, y: G, z: 1026 },
+  { x: 970, y: G, z: 1040 },
+  { x: 1030, y: G, z: 1040 },
+  { x: 980, y: G, z: 1060 },
+  { x: 1090, y: G, z: 1056 },
+  { x: 980, y: 4, z: 1055 },
+  { x: 1040, y: 4, z: 1055 },
+  { x: 1090, y: 4, z: 1062 },
+  // Torre de agua: dos en la pasarela de arriba y uno entre las patas.
+  { x: TOWER.x - 11, y: TOWER.legTop + 1, z: TOWER.z },
+  { x: TOWER.x, y: TOWER.legTop + 1, z: TOWER.z + 10 },
+  { x: TOWER.x + 3, y: G, z: TOWER.z + 3 },
+  // Fondo del pozo (boca del túnel) y túnel de drenaje oscuro.
+  { x: WELL.x + WELL.r, y: WATER_TOP, z: WELL.z },
+  { x: 1170, y: WATER_TOP, z: 1025 },
+  // Puente, pasarela de tubería y repisas bajo el puente.
+  { x: 1200, y: G + 2, z: 1000 },
+  { x: 1200, y: G + 3, z: 1118 },
+  { x: 1182, y: WATER_TOP, z: 1000 },
+  { x: 1218, y: WATER_TOP, z: 1005 },
+  // Patio de contenedores (pasillos entre las pilas).
+  { x: 900, y: G, z: 1127 },
+  { x: 1050, y: G, z: 1155 },
+  { x: 930, y: G, z: 1186 },
+  { x: 1060, y: G, z: 1217 },
+  { x: 900, y: G, z: 1244 },
+  // Zona de carga: entre los camiones y sobre el andén.
+  { x: 860, y: G, z: 955 },
+  { x: 860, y: G, z: 1033 },
+  { x: 892, y: G + 2, z: 955 },
+  // Bodegas pequeñas: adentro de dos y en el techo de la del medio.
+  { x: 900, y: G, z: 862 },
+  { x: 1060, y: G, z: 862 },
+  { x: 975, y: G + SMALL_WAREHOUSE_HEIGHT + 1, z: 845 },
+  // Subestación y caminos del complejo.
+  { x: 1308, y: G, z: 1055 },
+  { x: 750, y: G, z: 1000 },
+  { x: 1300, y: G, z: 1000 },
+  { x: 783, y: G, z: 1200 },
+  { x: 1267, y: G, z: 800 },
+  { x: 1000, y: G, z: 911 },
+  // Afuera del complejo, sobre los caminos que van a los bordes.
+  { x: 600, y: G, z: 1000 },
+  { x: 1400, y: G, z: 1000 },
+  { x: 783, y: G, z: 1400 },
+  { x: 1267, y: G, z: 600 },
+];
+
 export const industrialComplex: MapDef = {
   id: 'industrial-complex',
   name: 'Complejo industrial',
@@ -59,4 +126,5 @@ export const industrialComplex: MapDef = {
   // Letrero gigante sobre la torre de agua: sirve para orientarse desde cualquier punto.
   beaconSigns: [{ text: 'ZETA-9', pos: { x: TOWER.x + 0.5, y: MAP_HEIGHT_VOXELS + 3, z: TOWER.z + 0.5 }, tint: 'magenta' }],
   spawns: SPAWNS,
+  weaponSpawnPoints: WEAPON_SPAWN_POINTS,
 };

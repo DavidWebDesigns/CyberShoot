@@ -37,12 +37,40 @@ export class Arsenal {
     return this.reloadEndsAt !== null;
   }
 
-  /** Pone un arma principal nueva y la saca (como givePrimary del cliente). */
+  /** Pone un arma principal nueva, con cargador lleno y su reserva, y la saca. */
   give(weapon: WeaponId, t: number): void {
-    if (WEAPONS[weapon].slot !== 'primary') return;
+    if (WEAPONS[weapon].slot === 'primary') this.equip(newGun(weapon), t);
+  }
+
+  /**
+   * Recoge un arma del piso (con su munición) como principal y la saca, aunque ya tuviera la
+   * principal en la mano: corta la recarga y tarda WEAPON_SWITCH_S (como equipPrimary del
+   * cliente). Devuelve la principal que tenía (queda en el piso), o null.
+   */
+  equip(gun: Gun, t: number): Gun | null {
     this.settle(t);
-    this.primary = newGun(weapon);
-    this.switchTo('primary', t);
+    const previous = this.primary;
+    this.primary = { ...gun };
+    this.active = 'primary';
+    this.readyAt = t + WEAPON_SWITCH_S;
+    this.reloadEndsAt = null;
+    return previous;
+  }
+
+  /** Caja de munición: suma balas a la reserva de la principal. false si no hay principal. */
+  addReserve(rounds: number): boolean {
+    if (!this.primary) return false;
+    this.primary.reserve += rounds;
+    return true;
+  }
+
+  /** Suelta la principal (al morir o salir): la devuelve y queda con la pistola. */
+  dropPrimary(): Gun | null {
+    const gun = this.primary;
+    this.primary = null;
+    this.active = 'secondary';
+    this.reloadEndsAt = null;
+    return gun;
   }
 
   /** Saca la otra arma: corta la recarga y tarda WEAPON_SWITCH_S. */

@@ -1,10 +1,12 @@
 import type { InputCommand } from '@cybershoot/shared/playerCommand';
 import type {
   CombatMessage,
+  DropsMessage,
   ErrorMessage,
   HitMessage,
   HurtMessage,
   KillMessage,
+  LoadoutMessage,
   LobbyMessage,
   RespawnMessage,
   ScoreMessage,
@@ -44,6 +46,10 @@ export interface CombatEvents {
   /** Otro jugador disparó (trazadoras). */
   onShot(shot: ShotMessage): void;
   onScore(score: ScoreMessage): void;
+  /** Lo que hay en el piso (la lista entera, cada vez que cambia). */
+  onDrops(drops: DropsMessage): void;
+  /** El servidor rechazó una recogida: las armas como él las tiene. */
+  onLoadout(loadout: LoadoutMessage): void;
 }
 
 export interface SessionEvents extends CombatEvents {
@@ -156,6 +162,12 @@ export class GameSession {
         break;
       case 'score':
         if (s.kind === 'playing') this.events.onScore(message);
+        break;
+      case 'drops':
+        if (s.kind === 'playing') this.events.onDrops(message);
+        break;
+      case 'loadout':
+        if (s.kind === 'playing') this.events.onLoadout(message);
         break;
       case 'error':
         if (s.kind === 'idle') break;

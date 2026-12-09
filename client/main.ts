@@ -2,15 +2,16 @@ import { Color, MathUtils, PerspectiveCamera, Scene, Vector3, WebGLRenderer } fr
 import { BLOCK_OPAQUE } from '@cybershoot/shared/blocks';
 import { PHYSICS_HZ, PLAYER_EYE_HEIGHT_M, PLAYER_HP, VIEW_DISTANCE_M, VOXEL_SIZE_M, WEAPON_SWITCH_S } from '@cybershoot/shared/constants';
 import type { HitPart } from '@cybershoot/shared/hitscan';
-import { activeGun, activeWeapon, currentSpreadDeg } from '@cybershoot/shared/loadout';
+import { activeGun, activeWeapon, currentSpreadDeg, type LoadoutEvents } from '@cybershoot/shared/loadout';
 import { DEFAULT_MAP_ID, getMap } from '@cybershoot/shared/maps/index';
 import type { PointOfInterest } from '@cybershoot/shared/maps/mapDef';
 import type { MoveInput } from '@cybershoot/shared/physics';
+import { ammoBoxRounds } from '@cybershoot/shared/pickup';
 import { FACE_NORMALS, type CombatMessage, type LobbyMessage, type ScoreEntry, type SelfState } from '@cybershoot/shared/protocol';
 import { raycastVoxels } from '@cybershoot/shared/raycast';
 import { roomCodeFromHash } from '@cybershoot/shared/roomCode';
 import { VoxelGrid } from '@cybershoot/shared/voxelGrid';
-import type { WeaponId } from '@cybershoot/shared/weapons';
+import { WEAPONS, type WeaponId } from '@cybershoot/shared/weapons';
 import { GameAudio } from './audio/audio';
 import { FootstepTracker } from './audio/footsteps';
 import { FreeCamera } from './camera/freeCamera';
@@ -18,16 +19,18 @@ import { Hud } from './hud/hud';
 import { KillFeed, type FeedPlayer } from './hud/killFeed';
 import { Scoreboard, type ScoreRow } from './hud/scoreboard';
 import { KeyboardMouseInput, type MouseLookMode } from './input/keyboardMouse';
+import { FloorDrops } from './loot/floorDrops';
 import { Menu } from './menu/menu';
 import type { ConnectionStatus } from './net/connection';
 import { GameSession } from './net/session';
 import { RemotePlayers } from './players/remotePlayers';
 import { Goggles } from './player/goggles';
 import { LocalPlayer } from './player/localPlayer';
-import { PlayerWeapons, type ShotReport, type WeaponsOverride, type WeaponsUpdate } from './player/weapons';
+import { PlayerWeapons, type ShotReport, type WeaponsOverride } from './player/weapons';
 import { ActorMaterials } from './render/actorMaterial';
 import { createBeacons } from './render/beacon';
 import { CharacterFactory } from './render/characters';
+import { DropModels } from './render/dropModels';
 import { Effects } from './render/effects';
 import { NightVisionPass } from './render/nightVision';
 import { SceneLighting } from './render/sceneUniforms';
@@ -142,6 +145,9 @@ const weapons = new PlayerWeapons(grid);
 const goggles = new Goggles(map, grid);
 const dummies = new TrainingDummies(map, grid, actorMaterials);
 scene.add(dummies.root);
+/** Armas y munición en el piso: las decide el servidor (mensaje `drops`). */
+const floorDrops = new FloorDrops(new DropModels(actorMaterials), map);
+scene.add(floorDrops.root);
 
 function voxelsToMeters(v: { x: number; y: number; z: number }): Vector3 {
   return new Vector3(v.x * VOXEL_SIZE_M, v.y * VOXEL_SIZE_M, v.z * VOXEL_SIZE_M);
@@ -309,15 +315,39 @@ function updateDeathCam(dt: number): void {
   camera.lookAt(look);
 }
 
+/**
+ * Recoge lo que haya al alcance en este cuadro (después de moverse, antes de las armas): un arma
+ * si no hay principal y la munición, al pasar; cambiar la principal, con E. Se predice: el arma
+ * pasa a la mano ya y el servidor decide al recibir el `pickup` (si no, manda `loadout`).
+ * Devuelve el id pedido, o null.
+ */
+function pickUp(pressed: boolean, nowMs: number): number | null {
+  const loadout = weapons.loadout;
+  const choice = floorDrops.choose(player.body, loadout.primary !== null, pressed);
+  if (!choice) return null;
+  const { item, action } = choice;
+  const previous = weapons.pickup(item, action);
+  floorDrops.markTaken(item.id, nowMs);
+  if (action === 'ammo') {
+    const primary = weapons.loadout.primary;
+    if (primary) hud.showHint(`+${ammoBoxRounds(primary.weapon)} BALAS DE ${WEAPONS[primary.weapon].name.toUpperCase()}`, 1.5);
+  } else {
+    const name = WEAPONS[item.kind as WeaponId].name.toUpperCase();
+    hud.showHint(previous ? `${name} · DEJASTE ${WEAPONS[previous.weapon].name.toUpperCase()}` : `RECOGISTE ${name}`, 1.5);
+  }
+  return item.id;
+}
+
 /** Manda lo que hicieron las armas en este cuadro, en el orden en que pasó, con el `seq` del comando. */
-function sendCombat(events: WeaponsUpdate, seqBefore: number, nowMs: number): void {
+function sendCombat(events: LoadoutEvents, pickupId: number | null, seqBefore: number, nowMs: number): void {
   const last = player.lastSeq;
-  const floor = Math.max(lastCombatSeq, Math.min(seqBefore + 1, last));
   const send = (message: CombatMessage): void => {
     lastCombatSeq = Math.max(lastCombatSeq, message.seq);
     session.sendCombat(message);
   };
-  if (events.given) send({ t: 'testWeapon', seq: floor, weapon: events.given });
+  // La recogida pasó en la posición del último comando del cuadro, antes que lo de las armas.
+  if (pickupId !== null) send({ t: 'pickup', seq: Math.max(last, lastCombatSeq), id: pickupId });
+  const floor = Math.max(lastCombatSeq, Math.min(seqBefore + 1, last));
   if (events.switched) send({ t: 'switchWeapon', seq: floor, slot: weapons.loadout.active });
   const tick = Math.max(0, remotePlayers.viewTick(nowMs) ?? 0);
   frameShots.forEach((report, i) => {
@@ -453,6 +483,14 @@ const session = new GameSession({
     score = message.players;
     refreshScoreboard();
   },
+  onDrops: (message) => {
+    floorDrops.set(message.items, performance.now());
+  },
+  onLoadout: (message) => {
+    // Una recogida que el servidor no aceptó (otro llegó antes, o ya no estaba al alcance).
+    weapons.correct(message.primary, message.active);
+    floorDrops.clearPending();
+  },
   onError: (error) => {
     leaveToMenu();
     if (error.code === 'roomNotFound' || error.code === 'roomFull') history.replaceState(null, '', `${location.pathname}${location.search}`);
@@ -481,6 +519,7 @@ function leaveToMenu(): void {
   lobby = null;
   resetCombat();
   remotePlayers.clear();
+  floorDrops.clear();
   if (document.pointerLockElement) document.exitPointerLock();
 }
 
@@ -577,6 +616,7 @@ function cybershootGoTo(id: string): string {
 // En desarrollo: cámara libre con F, y un acceso desde la consola (y para pruebas automáticas).
 let scriptedMove: Partial<MoveInput> | undefined;
 const scriptedWeapons: WeaponsOverride = {};
+let scriptedPickup = false;
 let scriptedClicks = 0;
 let scriptedNvToggle = false;
 if (import.meta.env.DEV) {
@@ -612,9 +652,19 @@ if (import.meta.env.DEV) {
       click: (n = 1) => {
         scriptedClicks += n;
       },
-      /** Pone un arma principal de prueba, como las teclas 3–6 (también en el servidor). */
-      give: (weapon: WeaponId) => {
-        scriptedWeapons.give = weapon;
+      /** Lo que hay en el piso, de lo más cercano a lo más lejano (m). */
+      drops: () => floorDrops.debugList(player.body),
+      /** Aprieta E una vez (recoger o cambiar lo que haya al alcance). */
+      pickup: () => {
+        scriptedPickup = true;
+      },
+      /** Lleva al jugador al lado del drop `id` (sin id, al más cercano), mirándolo. */
+      goToDrop: (id?: number) => {
+        const item = id === undefined ? floorDrops.debugList(player.body)[0] : floorDrops.get(id);
+        if (!item) return 'no hay drops';
+        setMode('player');
+        player.teleport(new Vector3(item.x + 2.5, item.y + 0.05, item.z), Math.PI / 2, -0.3);
+        return `${item.kind} #${item.id} en ${item.x.toFixed(1)}, ${item.y.toFixed(1)}, ${item.z.toFixed(1)}`;
       },
       nightVision: () => {
         scriptedNvToggle = true;
@@ -633,7 +683,8 @@ if (import.meta.env.DEV) {
         lastCombatSeq,
         weapon: activeWeapon(weapons.loadout).id,
         gun: { ...activeGun(weapons.loadout) },
-        loadout: { ...weapons.loadout },
+        loadout: { ...weapons.loadout, primary: weapons.loadout.primary && { ...weapons.loadout.primary } },
+        drops: floorDrops.count,
         nightVision: { ...goggles.state, brightness: goggles.lastBrightness, glare: goggles.glareAmount },
         dummies: dummies.debugState(),
       }),
@@ -734,11 +785,13 @@ renderer.setAnimationLoop((now) => {
     session.sendInput(player.takeCommands());
     player.applyToCamera(camera, weapons.kick);
     frameShots.length = 0;
+    const pickupId = pickUp(input.wasPressed('pickup') || scriptedPickup, now);
+    scriptedPickup = false;
     const events = weapons.update(dt, input, player, () => [...dummies.targets(), ...remotePlayers.targets()], handleShot, {
       ...scriptedWeapons,
       trigger: clickTrigger ?? scriptedWeapons.trigger,
     });
-    if (session.current.kind === 'playing') sendCombat(events, seqBefore, now);
+    if (session.current.kind === 'playing') sendCombat(events, pickupId, seqBefore, now);
     shotsThisFrame = events.shots.length;
     // Pasos propios (sin posición, más bajos que los de los demás).
     const b = player.body;
@@ -752,7 +805,6 @@ renderer.setAnimationLoop((now) => {
     });
     if (step) audio.footstep(step, null);
     scriptedWeapons.select = undefined;
-    scriptedWeapons.give = undefined;
     player.applyToCamera(camera, weapons.kick);
     if (camera.fov !== fov) {
       camera.fov = fov;
@@ -783,6 +835,7 @@ renderer.setAnimationLoop((now) => {
 
   dummies.update(dt, elapsed);
   remotePlayers.update(dt, now, camera);
+  floorDrops.update(now, elapsed, camera.position);
   killFeed.update(dt);
   lighting.update(dt, goggles.level);
   effects.update(dt);
@@ -830,6 +883,7 @@ renderer.setAnimationLoop((now) => {
       brightBehindCrosshair: goggles.lookingAtLight(camera.position, cameraDir, CROSSHAIR_PROBE_M),
       respawnS: playing && !alive() ? self.respawnS : null,
       protectedS: playing ? self.protectedS : 0,
+      pickup: living && mode === 'player' ? floorDrops.prompt(player.body, weapons.loadout.primary?.weapon ?? null) : null,
     },
     camera,
     dummies.labels(),

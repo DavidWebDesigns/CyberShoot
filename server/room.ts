@@ -1,6 +1,7 @@
-import { BLOCK_STOPS_BULLETS } from '@cybershoot/shared/blocks';
+import { BLOCK_OPAQUE, BLOCK_STOPS_BULLETS } from '@cybershoot/shared/blocks';
 import { aimDirection, fallDamage, type DamageCause } from '@cybershoot/shared/combat';
 import {
+  DROPS_ACTIVE,
   FIRE_ORIGIN_TOLERANCE_M,
   INPUT_BURST_STEPS,
   INPUT_DRAIN_TICKS,
@@ -11,6 +12,7 @@ import {
   LAG_COMP_HISTORY_S,
   LAG_COMP_MAX_MS,
   PHYSICS_HZ,
+  PICKUP_SLACK_M,
   PLAYER_HP,
   RECONNECT_WINDOW_S,
   RESPAWN_S,
@@ -26,13 +28,16 @@ import { fireShot, soldierHitboxes, type BulletResult, type HitTarget } from '@c
 import { normalizePlayerColor, sanitizeName, separatePlayerColor } from '@cybershoot/shared/identity';
 import type { MapDef, SpawnPoint } from '@cybershoot/shared/maps/mapDef';
 import { eyeHeightM, spawnBody, type PlayerBody, type VoxelSource } from '@cybershoot/shared/physics';
+import { ammoBoxRounds, floorBelow, inPickupRange, pickupAction } from '@cybershoot/shared/pickup';
 import { applyCommand, CommandButton, type InputCommand } from '@cybershoot/shared/playerCommand';
 import {
   faceIndex,
   PlayerFlag,
   type CombatMessage,
+  type DropsMessage,
   type ErrorCode,
   type FireMessage,
+  type LoadoutMessage,
   type LobbyMessage,
   type RemotePlayerState,
   type ScoreMessage,
@@ -41,17 +46,19 @@ import {
   type WelcomeMessage,
 } from '@cybershoot/shared/protocol';
 import { raycastVoxels } from '@cybershoot/shared/raycast';
-import { spreadDeg, WEAPONS, type WeaponId } from '@cybershoot/shared/weapons';
+import { spreadDeg, WEAPONS, type LootKind, type WeaponId, type WeaponSlot } from '@cybershoot/shared/weapons';
 import { Arsenal, type FireRejection } from './arsenal';
 import { PoseHistory, type Pose } from './lagCompensation';
+import { Loot, type LootContext, type LootItem, type LootPoint } from './loot';
 import { createStats, recordKill, type PlayerStats } from './stats';
 
 // Una sala: sus jugadores y su propio bucle de TICK_RATE ticks por segundo (docs/red-y-salas.md).
 // El servidor manda: cada tick aplica los comandos de movimiento que mandó cada jugador (con la
 // misma física que el cliente), valida sus disparos (cadencia, munición, compensación de lag),
 // aplica el daño, las muertes y las reapariciones, y le envía a cada uno un snapshot con su
-// cuerpo, su vida y los jugadores cercanos. Sin modos todavía (fase 8): es una sala de práctica
-// libre, todos contra todos y con reaparición.
+// cuerpo, su vida y los jugadores cercanos. Lo que hay en el piso (drops, server/loot.ts) también
+// lo decide aquí: quién recoge qué, la munición y lo que se suelta al morir. Sin modos todavía
+// (fase 8): es una sala de práctica libre, todos contra todos y con reaparición.
 
 /** Pasos de física por tick (60 / 30 = 2). */
 const STEPS_PER_TICK = PHYSICS_HZ / TICK_RATE;
@@ -92,8 +99,10 @@ export interface RoomOptions {
   now: () => number;
   /** Token de reconexión nuevo. */
   newToken: () => string;
-  /** Herramientas de prueba permitidas (salas de práctica): teletransporte y armas de prueba. */
+  /** Herramientas de prueba permitidas (salas de práctica): teletransporte. */
   practiceTools: boolean;
+  /** Semilla de los drops de la partida (para repetir una partida al depurar); sin ella, al azar. */
+  lootSeed?: number;
   log?: (message: string) => void;
 }
 
@@ -103,6 +112,8 @@ interface StepState {
   /** Pasos aplicados hasta ese comando: el reloj del jugador. */
   steps: number;
   x: number;
+  /** Pies y ojos (m). */
+  y: number;
   eyeY: number;
   z: number;
   speedMS: number;
@@ -168,10 +179,30 @@ export class Room {
   private readonly history = new PoseHistory(HISTORY_TICKS);
   private scoreDirty = false;
   private lastScoreTick = -Infinity;
+  /** Lo que hay en el piso: armas y cajas de munición. */
+  private readonly loot: Loot;
+  /** Cambió lo que hay en el piso: se avisa a todos al final del tick. */
+  private lootDirty = false;
 
   constructor(private readonly options: RoomOptions) {
     this.code = options.code;
     this.emptySince = options.now();
+    // Drops: los puntos del mapa apoyados en el piso (en m). La sala es la partida: empieza ya.
+    const V = VOXEL_SIZE_M;
+    const center = (p: { x: number; y: number; z: number }): LootPoint => {
+      const x = (p.x + 0.5) * V;
+      const z = (p.z + 0.5) * V;
+      return { x, y: floorBelow(options.world, x, (p.y + 0.5) * V, z), z };
+    };
+    const seed = options.lootSeed ?? Math.floor(Math.random() * 2 ** 32);
+    this.loot = new Loot({
+      seed,
+      points: options.map.weaponSpawnPoints.map(center),
+      spawns: options.map.spawns.map((s) => center(s.pos)),
+      active: DROPS_ACTIVE,
+    });
+    this.loot.start(this.lootContext());
+    this.log(`[sala ${options.code}] drops con semilla ${seed}`);
   }
 
   get mapId(): string {
@@ -207,6 +238,7 @@ export class Room {
       this.log(`[sala ${this.code}] ${previous.name} volvió (#${previous.id})`);
       const welcome = this.welcome(previous, false, true);
       link.send(welcome);
+      link.send(this.dropsMessage());
       this.broadcastLobby();
       return { ok: true, playerId: previous.id, welcome };
     }
@@ -258,6 +290,7 @@ export class Room {
     this.log(`[sala ${this.code}] entró ${name} (#${player.id}, ${this.players.size} en la sala)`);
     const welcome = this.welcome(player, adjusted, false);
     link.send(welcome);
+    link.send(this.dropsMessage());
     this.broadcastLobby();
     return { ok: true, playerId: player.id, welcome };
   }
@@ -266,6 +299,7 @@ export class Room {
   leave(playerId: number): void {
     const player = this.players.get(playerId);
     if (!player) return;
+    this.dropPrimary(player);
     this.remove(player);
   }
 
@@ -273,6 +307,8 @@ export class Room {
   disconnect(playerId: number, link: PlayerLink): void {
     const player = this.players.get(playerId);
     if (!player || player.link !== link) return;
+    // Al volver empieza con la pistola: lo que llevaba queda en el piso, donde estaba.
+    this.dropPrimary(player);
     player.link = null;
     player.disconnectedAt = this.options.now();
     this.resetInput(player);
@@ -422,6 +458,8 @@ export class Room {
     for (const player of this.players.values()) if (!player.alive && now >= player.respawnAt) this.respawn(player);
     for (const player of this.players.values()) if (player.link && player.alive) this.simulate(player);
     this.recordHistory();
+    if (this.loot.update(now / 1000, this.lootContext())) this.lootDirty = true;
+    if (this.lootDirty) this.broadcastDrops();
     if (this.scoreDirty && this.tick - this.lastScoreTick >= SCORE_INTERVAL_TICKS) this.broadcastScore();
     for (const player of this.players.values()) if (player.link) player.link.send(this.snapshotFor(player, now));
   }
@@ -456,6 +494,7 @@ export class Room {
         seq: command.seq,
         steps: player.steps,
         x: body.x,
+        y: body.y,
         eyeY: body.y + eyeHeightM(body),
         z: body.z,
         speedMS: Math.hypot(body.vx, body.vz),
@@ -492,6 +531,7 @@ export class Room {
       seq,
       steps: player.steps,
       x: b.x,
+      y: b.y,
       eyeY: b.y + eyeHeightM(b),
       z: b.z,
       speedMS: Math.hypot(b.vx, b.vz),
@@ -513,10 +553,70 @@ export class Room {
       case 'switchWeapon':
         player.arsenal.switchTo(event.slot, t);
         break;
-      case 'testWeapon':
-        if (this.options.practiceTools) player.arsenal.give(event.weapon, t);
+      case 'pickup':
+        this.pickup(player, event.id, state, t);
         break;
     }
+  }
+
+  /**
+   * Recoger del piso con la posición del comando del evento: tomar un arma (sin principal),
+   * cambiarla por la propia (que queda donde estaba la otra) o sumar una caja de munición. Si no
+   * se puede (alguien la tomó antes, o está lejos), el cliente, que ya la había recogido en su
+   * pantalla, recibe sus armas como las tiene el servidor.
+   */
+  private pickup(player: ServerPlayer, id: number, state: StepState, t: number): void {
+    const item = this.loot.get(id);
+    const arsenal = player.arsenal;
+    const action = item && inPickupRange(state, item, PICKUP_SLACK_M) ? pickupAction(item.kind, arsenal.primary !== null) : null;
+    if (!item || !action) {
+      player.link?.send(this.loadoutMessage(player));
+      return;
+    }
+    const now = this.options.now() / 1000;
+    this.loot.take(id, now);
+    if (action === 'ammo') {
+      arsenal.addReserve(ammoBoxRounds(arsenal.primary!.weapon));
+    } else {
+      const previous = arsenal.equip(item.gun!, t);
+      if (previous) this.loot.drop(previous, item.x, item.y, item.z, now);
+    }
+    this.lootDirty = true;
+  }
+
+  /** Suelta su arma principal (con la munición que tenga) donde está parado: al morir o al irse. */
+  private dropPrimary(player: ServerPlayer): void {
+    if (!player.alive || !player.link) return;
+    const gun = player.arsenal.dropPrimary();
+    if (!gun) return;
+    const b = player.body;
+    this.loot.drop(gun, b.x, floorBelow(this.options.world, b.x, b.y, b.z), b.z, this.options.now() / 1000);
+    this.lootDirty = true;
+  }
+
+  /** Lo que el sistema de drops necesita de la partida: quién mira desde dónde y qué llevan. */
+  private lootContext(): LootContext {
+    const eyes: LootPoint[] = [];
+    for (const p of this.players.values()) {
+      if (p.link && p.alive) eyes.push({ x: p.body.x, y: p.body.y + eyeHeightM(p.body), z: p.body.z });
+    }
+    return {
+      eyes,
+      lineOfSight: (from, to) => {
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const dz = to.z - from.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (!(dist > 1e-6)) return true;
+        const ray = { ox: from.x, oy: from.y, oz: from.z, dx: dx / dist, dy: dy / dist, dz: dz / dist };
+        return raycastVoxels(this.options.world, ray, dist, BLOCK_OPAQUE) === null;
+      },
+      held: (kind) => {
+        let count = 0;
+        for (const p of this.players.values()) if (p.link && p.alive && p.arsenal.primary?.weapon === kind) count++;
+        return count;
+      },
+    };
   }
 
   /**
@@ -609,6 +709,8 @@ export class Room {
   }
 
   private kill(victim: ServerPlayer, killer: ServerPlayer | null, cause: DamageCause, headshot: boolean): void {
+    // Suelta su arma principal donde cayó (con la munición que le quedaba).
+    this.dropPrimary(victim);
     victim.alive = false;
     victim.hp = 0;
     victim.respawnAt = this.options.now() + RESPAWN_S * 1000;
@@ -674,6 +776,21 @@ export class Room {
       if (Math.hypot(other.body.x - shooter.body.x, other.body.z - shooter.body.z) > INTEREST_RADIUS_M) continue;
       other.link.send(message);
     }
+  }
+
+  private broadcastDrops(): void {
+    this.lootDirty = false;
+    const message = this.dropsMessage();
+    for (const p of this.players.values()) p.link?.send(message);
+  }
+
+  private dropsMessage(): DropsMessage {
+    return { t: 'drops', items: this.loot.floorItems(this.options.now() / 1000) };
+  }
+
+  private loadoutMessage(player: ServerPlayer): LoadoutMessage {
+    const { primary, active } = player.arsenal;
+    return { t: 'loadout', primary: primary ? { ...primary } : null, active };
   }
 
   private broadcastScore(): void {
@@ -748,6 +865,8 @@ export class Room {
     stats: PlayerStats;
     mag: number;
     weapon: WeaponId;
+    active: WeaponSlot;
+    primary: { weapon: WeaponId; mag: number; reserve: number } | null;
     rejected: Partial<Record<FireRejection, number>>;
   } | null {
     const p = this.players.get(playerId);
@@ -764,8 +883,22 @@ export class Room {
       stats: { ...p.stats },
       mag: p.arsenal.gun.mag,
       weapon: p.arsenal.gun.weapon,
+      active: p.arsenal.active,
+      primary: p.arsenal.primary ? { ...p.arsenal.primary } : null,
       rejected: { ...p.rejected },
     };
+  }
+
+  /** Lo que hay en el piso (pruebas). */
+  debugLoot(): { seed: number; pending: number; items: LootItem[] } {
+    return { seed: this.loot.seed, pending: this.loot.pendingCount, items: [...this.loot.list()].map((i) => ({ ...i, gun: i.gun && { ...i.gun } })) };
+  }
+
+  /** Pone algo en el piso a mano, apoyado bajo (x, y, z) en m (pruebas). Devuelve su id. */
+  debugPlaceDrop(kind: LootKind, x: number, y: number, z: number): number {
+    const item = this.loot.place(kind, x, floorBelow(this.options.world, x, y, z), z);
+    this.lootDirty = true;
+    return item.id;
   }
 
   get host(): number {

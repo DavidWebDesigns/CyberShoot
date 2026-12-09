@@ -73,4 +73,9 @@ export interface MapDef {
   beaconSigns: readonly BeaconSign[];
   /** Puntos de aparición generales (los modos de la fase 8 suman los suyos). */
   spawns: readonly SpawnPoint[];
+  /**
+   * Puntos candidatos de drops (armas y cajas de munición), a la altura del piso: el servidor
+   * elige al azar cuáles se activan (server/loot.ts). Lejos de los spawns.
+   */
+  weaponSpawnPoints: readonly Vec3[];
 }

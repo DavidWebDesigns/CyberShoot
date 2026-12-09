@@ -43,6 +43,7 @@ const testMap: MapDef = {
     { pos: { x: 20, y: 6, z: 32 }, yaw: -Math.PI / 2 },
     { pos: { x: 60, y: 6, z: 32 }, yaw: Math.PI / 2 },
   ],
+  weaponSpawnPoints: [],
 };
 
 class FakeLink implements PlayerLink {

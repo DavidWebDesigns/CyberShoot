@@ -1,4 +1,4 @@
-import { HEADSHOT_MULT, SPEED_RUN } from './constants';
+import { HEADSHOT_MULT, MAX_SNIPERS_ON_MAP, SPEED_RUN } from './constants';
 
 // Tabla de armas (docs/jugador-y-armas.md → "Armas"). Todo número de un arma vive aquí;
 // docs/constantes.md es la referencia. Ángulos en grados, distancias en metros.
@@ -181,6 +181,31 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponDef>> = {
 export const STARTING_WEAPON: WeaponId = 'pistol';
 /** Armas principales (las que se recogen del mapa), en el orden de la tabla. */
 export const PRIMARY_WEAPONS: readonly WeaponId[] = (Object.keys(WEAPONS) as WeaponId[]).filter((id) => WEAPONS[id].slot === 'primary');
+
+// ── Drops (docs/jugador-y-armas.md → Drops aleatorios) ──────────────
+
+/** Lo que puede haber en el piso: un arma principal o una caja de munición. */
+export type LootKind = WeaponId | 'ammo';
+
+export interface LootEntry {
+  kind: LootKind;
+  /** Peso en el sorteo (los pesos de la tabla suman 100: son porcentajes). */
+  weight: number;
+  /** Tope en el mapa a la vez (en el piso y en manos de jugadores); sin tope si falta. */
+  maxOnMap?: number;
+}
+
+/** Rareza de los drops: qué sale en cada punto activo. Fácil de ajustar. */
+export const LOOT_TABLE: readonly LootEntry[] = [
+  { kind: 'smg', weight: 35 },
+  { kind: 'rifle', weight: 30 },
+  { kind: 'shotgun', weight: 20 },
+  { kind: 'sniper', weight: 10, maxOnMap: MAX_SNIPERS_ON_MAP },
+  { kind: 'ammo', weight: 5 },
+];
+
+/** La caja de munición da estos cargadores (del arma principal que se lleve) a la reserva. */
+export const AMMO_BOX_MAGS = 2;
 
 /** Daño de una bala que pega a `distanceM`, con caída por distancia y multiplicador de cabeza. */
 export function damageAt(def: WeaponDef, distanceM: number, headshot: boolean): number {

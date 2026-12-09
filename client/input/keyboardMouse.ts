@@ -33,11 +33,8 @@ const KEY_BINDINGS: Readonly<Record<string, ButtonAction>> = {
   Digit2: 'weaponSecondary',
   KeyV: 'nightVision',
   Tab: 'scoreboard',
+  KeyE: 'pickup',
   KeyP: 'nextPlace',
-  Digit3: 'testWeapon1',
-  Digit4: 'testWeapon2',
-  Digit5: 'testWeapon3',
-  Digit6: 'testWeapon4',
   KeyF: 'toggleFly',
 };
 

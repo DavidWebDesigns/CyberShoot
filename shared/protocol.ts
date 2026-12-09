@@ -1,6 +1,8 @@
 import { isDamageCause, type DamageCause } from './combat';
 import { NAME_MAX_LENGTH, PLAYER_HP, ROOM_CODE_LENGTH } from './constants';
 import { isHexColor } from './identity';
+import type { Gun } from './loadout';
+import { isLootKind, type FloorItem } from './pickup';
 import type { PlayerBody } from './physics';
 import { COMMAND_BUTTONS_MASK, PITCH_LIMIT_RAD, SPEED_MULT_MIN, wrapAngle, type InputCommand } from './playerCommand';
 import { isRoomCode } from './roomCode';
@@ -25,6 +27,8 @@ const MAX_RTT_MS = 9999;
 const MAX_SPREAD_DEG = 45;
 /** Balas por disparo que se aceptan en un `shot` (la escopeta tira 10). */
 const MAX_SHOT_ENDS = 16;
+/** Drops que se aceptan en una lista `drops` (activos + soltados: sobra). */
+const MAX_DROPS = 512;
 
 // ── Cliente → servidor ──────────────────────────────────────────────
 
@@ -101,15 +105,20 @@ export interface SwitchWeaponMessage {
   slot: WeaponSlot;
 }
 
-/** Herramienta de prueba (teclas 3–6, hasta que haya drops): poner un arma principal. Solo en salas de práctica. */
-export interface TestWeaponMessage {
-  t: 'testWeapon';
+/**
+ * Recoger algo del piso (con E, o solo al pasar por encima): tomar un arma, cambiarla por la
+ * principal o sumar una caja de munición (shared/pickup.ts). El servidor revisa el alcance con
+ * la posición del comando `seq`.
+ */
+export interface PickupMessage {
+  t: 'pickup';
   seq: number;
-  weapon: WeaponId;
+  /** Id del drop (de la lista `drops`). */
+  id: number;
 }
 
 /** Lo que hace el jugador con sus armas: van en orden, intercalados con sus comandos. */
-export type CombatMessage = FireMessage | ReloadMessage | SwitchWeaponMessage | TestWeaponMessage;
+export type CombatMessage = FireMessage | ReloadMessage | SwitchWeaponMessage | PickupMessage;
 
 export type ClientMessage = PingMessage | CreateRoomMessage | JoinRoomMessage | LeaveRoomMessage | InputMessage | NightVisionMessage | CombatMessage;
 
@@ -302,6 +311,22 @@ export interface ScoreMessage {
   players: ScoreEntry[];
 }
 
+/** A todos: lo que hay en el piso (armas y cajas de munición), entero, cada vez que cambia y al entrar. */
+export interface DropsMessage {
+  t: 'drops';
+  items: FloorItem[];
+}
+
+/**
+ * Al jugador: sus armas según el servidor, cuando no coinciden con lo que predijo el cliente
+ * (rechazó una recogida: alguien la tomó antes, o estaba lejos).
+ */
+export interface LoadoutMessage {
+  t: 'loadout';
+  primary: Gun | null;
+  active: WeaponSlot;
+}
+
 export type ErrorCode = 'roomNotFound' | 'roomFull' | 'badName' | 'badColor' | 'tooManyRooms' | 'rateLimited' | 'notInRoom';
 
 export interface ErrorMessage {
@@ -322,6 +347,8 @@ export type ServerMessage =
   | RespawnMessage
   | ShotMessage
   | ScoreMessage
+  | DropsMessage
+  | LoadoutMessage
   | ErrorMessage;
 
 // ── Codificar ───────────────────────────────────────────────────────
@@ -367,6 +394,11 @@ export function encodeMessage(message: ClientMessage | ServerMessage): string {
         t: 'score',
         p: message.players.map((p) => [p.id, p.kills, p.deaths, p.assists, p.damage, p.headshots, Math.round(p.pingMs)]),
       });
+    case 'drops':
+      // Cada drop: [id, tipo, x, y, z, cargador, reserva, segundos que le quedan]; centímetros alcanzan.
+      return JSON.stringify({ t: 'drops', d: message.items.map((i) => [i.id, i.kind, round2(i.x), round2(i.y), round2(i.z), i.mag, i.reserve, i.ttlS > 0 ? Math.max(1, Math.round(i.ttlS)) : 0]) });
+    case 'loadout':
+      return JSON.stringify({ t: 'loadout', p: message.primary ? [message.primary.weapon, message.primary.mag, message.primary.reserve] : null, a: message.active });
     default:
       return JSON.stringify(message);
   }
@@ -412,9 +444,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const { seq, slot } = data;
       return isNonNegativeInt(seq) && (slot === 'primary' || slot === 'secondary') ? { t: 'switchWeapon', seq, slot } : null;
     }
-    case 'testWeapon': {
-      const { seq, weapon } = data;
-      return isNonNegativeInt(seq) && isWeaponId(weapon) && WEAPONS[weapon].slot === 'primary' ? { t: 'testWeapon', seq, weapon } : null;
+    case 'pickup': {
+      const { seq, id } = data;
+      return isNonNegativeInt(seq) && isNonNegativeInt(id) ? { t: 'pickup', seq, id } : null;
     }
     case 'createRoom':
       return { t: 'createRoom' };
@@ -572,6 +604,28 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         list.push({ id, kills: kills as number, deaths, assists, damage, headshots, pingMs });
       }
       return { t: 'score', players: list };
+    }
+    case 'drops': {
+      const list = data['d'];
+      if (!Array.isArray(list) || list.length > MAX_DROPS) return null;
+      const items: FloorItem[] = [];
+      for (const d of list) {
+        if (!Array.isArray(d) || d.length !== 8) return null;
+        const [id, kind, x, y, z, mag, reserve, ttlS] = d as unknown[];
+        if (!isNonNegativeInt(id) || !isLootKind(kind) || !isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(z)) return null;
+        if (!isNonNegativeInt(mag) || !isNonNegativeInt(reserve) || !isNonNegativeInt(ttlS)) return null;
+        items.push({ id, kind, x, y, z, mag, reserve, ttlS });
+      }
+      return { t: 'drops', items };
+    }
+    case 'loadout': {
+      const { p, a: active } = data;
+      if (active !== 'primary' && active !== 'secondary') return null;
+      if (p === null) return { t: 'loadout', primary: null, active };
+      if (!Array.isArray(p) || p.length !== 3) return null;
+      const [weapon, mag, reserve] = p as unknown[];
+      if (!isWeaponId(weapon) || WEAPONS[weapon].slot !== 'primary' || !isNonNegativeInt(mag) || !isNonNegativeInt(reserve)) return null;
+      return { t: 'loadout', primary: { weapon, mag, reserve }, active };
     }
     case 'error': {
       const { code, message } = data;

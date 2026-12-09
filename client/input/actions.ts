@@ -26,21 +26,15 @@ export const BUTTON_ACTIONS = [
   'nightVision',
   /** Marcador (mantener). */
   'scoreboard',
+  /** Recoger del piso, o cambiar la principal por la del piso. */
+  'pickup',
   /** Herramienta de prueba: ir al siguiente lugar del mapa. */
   'nextPlace',
-  /** Herramientas de prueba de la fase 3 (hasta que haya drops): poner un arma principal. */
-  'testWeapon1',
-  'testWeapon2',
-  'testWeapon3',
-  'testWeapon4',
   /** Herramienta de desarrollo: alterna entre el jugador y la cámara libre. */
   'toggleFly',
 ] as const;
 
 export type ButtonAction = (typeof BUTTON_ACTIONS)[number];
-
-/** Armero de prueba: cada acción pone una de las armas principales (SMG, rifle, escopeta, francotirador). */
-export const TEST_WEAPON_ACTIONS: readonly ButtonAction[] = ['testWeapon1', 'testWeapon2', 'testWeapon3', 'testWeapon4'];
 
 export interface LookDelta {
   /** Giro horizontal en radianes (positivo = a la derecha). */

@@ -9,13 +9,13 @@
 | Moverse / saltar / agacharse / caminar silencioso | WASD / Espacio / Ctrl o C / Shift |
 | Disparar / apuntar (zoom con francotirador) | Clic izquierdo / clic derecho |
 | Recargar / cambiar arma | R / 1, 2 o rueda del mouse |
-| Recoger | E |
+| Recoger / cambiar tu arma por la del piso | pasar por encima / E |
 | Elegir granada / preparar y lanzar | G / mantener Q y soltar |
 | Usar botiquín | H |
 | Visión nocturna | V |
 | Rueda de gestos / gestos favoritos | mantener B / 5, 6, 7, 8 |
 | Marcador / pausa y ajustes | Tab / Esc |
-| *Prueba (fase 3, hasta que haya drops): poner SMG, rifle, escopeta o francotirador / ir al siguiente lugar del mapa* | *3, 4, 5, 6 / P* |
+| *Prueba: ir al siguiente lugar del mapa* | *P* |
 
   Todas las teclas se pueden cambiar en Ajustes → Controles. Agacharse también va en C porque, fuera de pantalla completa, el navegador se reserva Ctrl+W (cerrar pestaña).
   Toda la entrada pasa por `client/input/` como acciones (`jump`, `crouch`, `walk`…) y ejes analógicos de movimiento, así el control táctil (fase 12) maneja al jugador igual que el teclado.
@@ -67,13 +67,17 @@ Cada arma define además: dispersión base, dispersión al moverse, retroceso (p
 **Munición:** la pistola tiene reserva infinita. Un arma principal recogida trae su cargador lleno + 2 cargadores de reserva. La **caja de munición** (drop) da 2 cargadores más para el arma principal que lleves. Un arma que se suelta conserva la munición que tenía.
 
 **Drops aleatorios (`server/loot.ts`):**
-- El mapa define **puntos candidatos** (`weaponSpawnPoints`, 40+ repartidos por todo el mapa). Al iniciar la partida el sistema **elige al azar** cuáles se activan (~12 a la vez) y **qué arma** sale en cada uno.
-- Probabilidad por rareza (tabla en `shared/weapons.ts`, fácil de ajustar): SMG 35 %, Rifle 30 %, Escopeta 20 %, Francotirador 10 %, caja de munición 5 %. Límite de 2 francotiradores en el mapa a la vez.
-- Cuando alguien recoge un arma, a los 20–40 s (aleatorio) aparece **otra arma en otro punto al azar**, nunca a la vista directa de un jugador ni a menos de 15 m de un spawn.
-- Se usa una **semilla aleatoria por partida** (generador con semilla en el servidor), así una partida se puede repetir para depurar.
-- Al morir, el jugador suelta su arma principal, sus granadas y sus botiquines; todo desaparece a los 30 s si nadie lo recoge.
-- Se recoge con E (o automáticamente si no tienes principal). Si ya tienes principal, E la cambia por la del suelo.
-- Rareza visible: el anillo de la base del arma tiene un color según el arma para reconocerla de lejos.
+- El mapa define **puntos candidatos** (`weaponSpawnPoints`, 49 repartidos por todo el mapa, 19 en la bodega; docs/mapa.md). Valen solo los que están a `DROP_MIN_DIST_SPAWN_M` (15 m) o más de todo spawn. Al iniciar la partida el sistema **elige al azar** cuáles se activan (`DROPS_ACTIVE`, 12 a la vez) y **qué sale** en cada uno.
+- Probabilidad por rareza (`LOOT_TABLE` en `shared/weapons.ts`, fácil de ajustar): SMG 35 %, Rifle 30 %, Escopeta 20 %, Francotirador 10 %, caja de munición 5 %. Límite de `MAX_SNIPERS_ON_MAP` (2) francotiradores **en el piso y en las manos** a la vez: con el límite lleno el sorteo se hace entre los demás con las mismas proporciones.
+- Cuando alguien recoge algo de un punto, a los `DROP_RESPAWN_MIN_S`–`DROP_RESPAWN_MAX_S` (20–40 s, al azar) aparece **otro sorteo en otro punto al azar**: libre, distinto del que se vació, a 15 m o más de todo jugador (`DROP_MIN_DIST_PLAYER_M`) y **fuera de la vista directa** de todo jugador (ningún ojo ve el punto, a `DROP_SIGHT_HEIGHT_M` sobre el piso, a menos de la distancia de visión). Si no hay ninguno así, vuelve a probar cada `DROP_RETRY_S` (2 s).
+- Se usa una **semilla aleatoria por partida** (mulberry32 de `shared/random.ts`; el servidor la escribe al crear la sala: `drops con semilla N`), así una partida se puede repetir para depurar.
+- **Al morir** sueltas tu arma principal con la munición que le quedaba, a tus pies (en el agua se va al fondo). También al salir de la sala o al cortarse la conexión. En la fase 7 se sumarán las granadas y los botiquines. Lo soltado **desaparece a los `DROPPED_WEAPON_TTL_S` (30 s)** si nadie lo recoge (parpadea los últimos 5 s) y no cuenta como punto del mapa: no hace reaparecer nada.
+- **Recoger:** al pasar a menos de `PICKUP_RADIUS_M` (1.5 m) de algo:
+  - un arma se recoge **sola si no tienes principal**, y se saca enseguida (con el tiempo de cambio de arma);
+  - una **caja de munición** se recoge sola si tienes principal (suma `AMMO_BOX_MAGS` = 2 cargadores de esa arma a la reserva); sin principal no se puede y el HUD lo avisa;
+  - si ya tienes principal, el HUD muestra **"E · CAMBIAR RIFLE POR ESCOPETA"** y **E** la cambia: tu arma queda en el piso en ese lugar, con su munición, por 30 s.
+- **El servidor decide** (`room.ts`): el cliente predice la recogida (el arma pasa a la mano y el drop deja de verse sin esperar) y manda `pickup` con el `seq` del comando en que pasó; el servidor la valida en esa posición (con `PICKUP_SLACK_M` de margen) y, si otro llegó antes o ya no estaba al alcance, le manda sus armas como las tiene (`loadout`) y el drop vuelve a verse. Mensajes en docs/red-y-salas.md.
+- Rareza visible: lo que hay en el piso **flota sobre una base hexagonal** con un anillo de neón del color del arma (el mismo del neón del arma; verde lima la munición), sube y baja y gira, para reconocerlo de lejos (docs/arte.md).
 
 ## Granadas
 

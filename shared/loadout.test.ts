@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { AIM_TIME_S, TRIGGER_BUFFER_S, WEAPON_SWITCH_S } from './constants';
-import { activeGun, activeWeapon, createLoadout, givePrimary, stepLoadout, type Loadout, type LoadoutEvents, type LoadoutInput } from './loadout';
+import {
+  activeGun,
+  activeWeapon,
+  addReserve,
+  correctLoadout,
+  createLoadout,
+  equipPrimary,
+  givePrimary,
+  newGun,
+  stepLoadout,
+  type Loadout,
+  type LoadoutEvents,
+  type LoadoutInput,
+} from './loadout';
 import { WEAPONS } from './weapons';
 
 const DT = 1 / 60;
@@ -162,5 +175,40 @@ describe('armas en la mano', () => {
     run(l, WEAPON_SWITCH_S + 0.01);
     const seeds = run(l, 0.5, { trigger: true }).flatMap((e) => e.shots.map((s) => s.seed));
     expect(seeds).toEqual(seeds.map((_, i) => i));
+  });
+
+  it('recoger un arma del piso la saca aunque ya tuviera la principal en la mano, y devuelve la que tenía', () => {
+    const l = createLoadout();
+    expect(equipPrimary(l, { weapon: 'rifle', mag: 10, reserve: 5 })).toBeNull();
+    expect(l).toMatchObject({ active: 'primary', switchS: WEAPON_SWITCH_S });
+    run(l, WEAPON_SWITCH_S + 0.01);
+    tap(l, { reload: true });
+    expect(l.reloadS).toBeGreaterThan(0);
+    // Cambia el rifle por una escopeta: la recarga del rifle no llena la escopeta.
+    const previous = equipPrimary(l, { weapon: 'shotgun', mag: 2, reserve: 0 });
+    expect(previous).toEqual({ weapon: 'rifle', mag: 10, reserve: 5 });
+    expect(l).toMatchObject({ active: 'primary', reloadS: 0, switchS: WEAPON_SWITCH_S });
+    run(l, WEAPON_SWITCH_S + WEAPONS.rifle.reloadS);
+    expect(activeGun(l)).toEqual({ weapon: 'shotgun', mag: 2, reserve: 0 });
+  });
+
+  it('la caja de munición suma a la reserva de la principal; sin principal no', () => {
+    const l = createLoadout();
+    expect(addReserve(l, 60)).toBe(false);
+    givePrimary(l, 'smg');
+    expect(addReserve(l, 60)).toBe(true);
+    expect(l.primary).toEqual({ ...newGun('smg'), reserve: newGun('smg').reserve + 60 });
+  });
+
+  it('la corrección del servidor pone sus armas y vuelve a sacar la que dice', () => {
+    const l = createLoadout();
+    givePrimary(l, 'sniper'); // la recogida que el servidor rechazó
+    correctLoadout(l, null, 'secondary');
+    expect(l).toMatchObject({ primary: null, active: 'secondary', switchS: WEAPON_SWITCH_S });
+    correctLoadout(l, { weapon: 'rifle', mag: 3, reserve: 0 }, 'primary');
+    expect(l).toMatchObject({ primary: { weapon: 'rifle', mag: 3 }, active: 'primary', switchS: WEAPON_SWITCH_S });
+    // Una principal que no hay no se puede sacar.
+    correctLoadout(l, null, 'primary');
+    expect(l.active).toBe('secondary');
   });
 });

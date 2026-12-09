@@ -325,6 +325,20 @@
       #hint[hidden] {
         display: none;
       }
+      #pickup-prompt {
+        position: fixed;
+        left: 50%;
+        bottom: 29%;
+        transform: translateX(-50%);
+        padding: 6px 14px;
+        letter-spacing: 0.15em;
+        color: var(--hud-pickup);
+        border-left: 3px solid var(--drop-color, var(--hud-accent));
+        box-shadow: -4px 0 10px -6px var(--drop-color, var(--hud-accent));
+      }
+      #pickup-prompt[hidden] {
+        display: none;
+      }
       .damage-number {
         position: absolute;
         left: 0;
@@ -562,6 +576,7 @@
       body.in-menu #crosshair,
       body.in-menu #help,
       body.in-menu #hint,
+      body.in-menu #pickup-prompt,
       body.in-menu #world-layer,
       body.in-menu #name-tags,
       body.in-menu #kill-feed,
@@ -896,6 +911,7 @@
       <div id="reload-bar" hidden></div>
     </div>
     <div id="hint" class="plate" hidden></div>
+    <div id="pickup-prompt" class="plate" hidden></div>
     <div id="hurt-flash"></div>
     <div id="damage-dirs"></div>
     <div id="protected" class="plate" hidden></div>
@@ -935,7 +951,8 @@
         ><kbd>Clic izq.</kbd> disparar · <kbd>Clic der.</kbd> apuntar · <kbd>R</kbd> recargar · <kbd>1</kbd>/<kbd>2</kbd>/rueda cambiar arma ·
         <kbd>V</kbd> visión nocturna · <kbd>Tab</kbd> marcador</span
       ><span data-mode="player"
-        >Prueba: <kbd>3</kbd> SMG · <kbd>4</kbd> rifle · <kbd>5</kbd> escopeta · <kbd>6</kbd> francotirador · <kbd>P</kbd> siguiente lugar</span
+        >Pasar por encima recoge un arma (si no tienes principal) y la munición · <kbd>E</kbd> cambiar tu arma por la del piso ·
+        <kbd>P</kbd> siguiente lugar</span
       ><span data-mode="fly" hidden
         ><kbd>WASD</kbd> volar · <kbd>Espacio</kbd>/<kbd>Ctrl</kbd> subir/bajar · <kbd>Shift</kbd> rápido · <kbd>P</kbd> siguiente lugar</span
       ><span data-dev hidden><kbd>F</kbd> cámara libre / jugador</span>

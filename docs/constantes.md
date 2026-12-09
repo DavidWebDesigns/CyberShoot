@@ -134,14 +134,26 @@ Además: agachado (quieto) la dispersión del arma baja (rifle × 0.75, pistola 
 | Constante | Valor |
 |---|---|
 | `HEADSHOT_MULT` | 2.5 |
-| `DROPS_ACTIVE` | ~12 (Último en pie: ~20, sin reaparición) |
-| `DROP_RESPAWN_S` | 20–40 aleatorio |
-| `DROP_MIN_DIST_SPAWN_M` | 15 |
-| `MAX_SNIPERS_ON_MAP` | 2 |
-| `DROPPED_WEAPON_TTL_S` | 30 (también granadas y botiquines soltados) |
-| Reserva al recoger un arma principal | 2 cargadores |
-| Caja de munición | +2 cargadores |
 | `ASSIST_MIN_DAMAGE` | 40 |
+
+Drops (`server/loot.ts`; la rareza es `LOOT_TABLE` en `shared/weapons.ts`, la columna "Rareza en drops" de arriba):
+
+| Constante | Valor |
+|---|---|
+| `DROPS_ACTIVE` (drops del mapa a la vez) | 12 (Último en pie: ~20, sin reaparición) |
+| `DROP_RESPAWN_MIN_S` / `DROP_RESPAWN_MAX_S` (otro sorteo en otro punto tras recoger) | 20 / 40, al azar |
+| `DROP_MIN_DIST_SPAWN_M` (puntos candidatos lejos de los spawns) | 15 |
+| `DROP_MIN_DIST_PLAYER_M` (al reaparecer, lejos de todo jugador) | 15 |
+| `DROP_SIGHT_HEIGHT_M` (altura sobre el piso que no debe ver ningún jugador al reaparecer) | 0.6 |
+| `DROP_RETRY_S` (sin punto válido, vuelve a probar) | 2 |
+| `MAX_SNIPERS_ON_MAP` (en el piso y en las manos) | 2 |
+| `DROPPED_WEAPON_TTL_S` (lo soltado desaparece) | 30 (también granadas y botiquines soltados, fase 7) |
+| `PICKUP_RADIUS_M` (alcance para recoger, en horizontal) | 1.5 |
+| `PICKUP_SLACK_M` (margen del servidor al validar) | 0.5 |
+| Reserva al recoger un arma principal nueva | 2 cargadores |
+| `AMMO_BOX_MAGS` (caja de munición) | +2 cargadores del arma principal |
+
+Cómo se ve lo que hay en el piso (base hexagonal, anillo, flotar, girar, parpadeo, distancia de dibujo) está en `DROP_STYLE` de `client/render/style.ts`.
 
 ## Modos
 | Modo | Jugadores | Para ganar | Tiempo |

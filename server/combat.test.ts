@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { Block } from '@cybershoot/shared/blocks';
 import {
+  DROP_RESPAWN_MAX_S,
+  DROPPED_WEAPON_TTL_S,
+  DROPS_ACTIVE,
   FIRE_ORIGIN_TOLERANCE_M,
   LAG_COMP_MAX_MS,
   PHYSICS_HZ,
@@ -18,7 +21,8 @@ import type { MapDef } from '@cybershoot/shared/maps/mapDef';
 import type { InputCommand } from '@cybershoot/shared/playerCommand';
 import type { ServerMessage } from '@cybershoot/shared/protocol';
 import { VoxelGrid } from '@cybershoot/shared/voxelGrid';
-import { WEAPONS, type WeaponId } from '@cybershoot/shared/weapons';
+import { AMMO_BOX_MAGS, WEAPONS, type LootKind, type WeaponId } from '@cybershoot/shared/weapons';
+import { newGun } from '@cybershoot/shared/loadout';
 import { Room, type PlayerLink } from './room';
 
 // Combate en red (fase 5): disparos validados por el servidor con compensación de lag, daño,
@@ -53,6 +57,8 @@ const testMap: MapDef = {
     { pos: { x: 60, y: FLOOR_Y, z: 32 }, yaw: Math.PI / 2 },
     { pos: { x: 40, y: FLOOR_Y, z: 10 }, yaw: Math.PI },
   ],
+  // Drops: lejos de los spawns (a más de 15 m) y de la pared.
+  weaponSpawnPoints: [110, 120, 130, 140, 160, 180].flatMap((x) => [20, 40, 58].map((z) => ({ x, y: FLOOR_Y, z }))),
 };
 
 class FakeLink implements PlayerLink {
@@ -117,6 +123,19 @@ class TestPlayer {
     return { yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) };
   }
 
+  /** Recoge el drop `id` (E, o solo al pasar). */
+  pickup(id: number): void {
+    this.room.receiveCombat(this.id, { t: 'pickup', seq: this.seq, id });
+  }
+
+  /** Pone `kind` en el piso a sus pies y lo recoge; devuelve el id del drop. */
+  grab(kind: LootKind): number {
+    const b = this.state.body;
+    const id = this.room.debugPlaceDrop(kind, b.x, b.y + 0.1, b.z);
+    this.pickup(id);
+    return id;
+  }
+
   fire(aim: Aim, options: { weapon?: WeaponId; tick?: number; origin?: [number, number, number]; seed?: number } = {}): void {
     this.room.receiveCombat(this.id, {
       t: 'fire',
@@ -142,6 +161,7 @@ function makeRoom(): { room: Room; clock: { t: number }; pump: (ticks: number, p
     now: () => clock.t,
     newToken: () => (++tokens).toString(16).padStart(32, '0'),
     practiceTools: true,
+    lootSeed: 1,
   });
   // Como clientes reales: cada tick llegan 2 comandos de cada uno y pasa TICK_MS. Al final se
   // termina de aplicar lo que quedó en cola (un teletransporte es un comando de más).
@@ -209,7 +229,7 @@ describe('combate en red', () => {
   it('mata, anota la baja y reaparece a los RESPAWN_S con vida llena, pistola y protección', () => {
     const { room, clock, pump, a, b } = duel();
     // El francotirador mata de un tiro a la cabeza.
-    room.receiveCombat(a.id, { t: 'testWeapon', seq: a.seq, weapon: 'sniper' });
+    a.grab('sniper');
     pump(SWITCH_TICKS, [a, b]);
     a.fire(a.aimAt(...head(b)), { weapon: 'sniper' });
     expect(b.state).toMatchObject({ hp: 0, alive: false });
@@ -332,7 +352,7 @@ describe('combate en red', () => {
   });
 
   it('anti-trampa: rechaza armas que no tiene, semillas repetidas y disparos mientras saca el arma', () => {
-    const { room, pump, a, b } = duel();
+    const { pump, a, b } = duel();
     const aim = { yaw: Math.PI, pitch: 0.3 };
     a.fire(aim, { weapon: 'rifle' });
     expect(a.state.rejected.weapon).toBe(1);
@@ -340,7 +360,7 @@ describe('combate en red', () => {
     pump(gap('pistol'), [a, b]);
     a.fire(aim, { seed: 5 });
     expect(a.state.rejected.seed).toBe(1);
-    room.receiveCombat(a.id, { t: 'testWeapon', seq: a.seq, weapon: 'rifle' });
+    a.grab('rifle');
     a.fire(aim, { weapon: 'rifle', seed: 6 });
     expect(a.state.rejected.switching).toBe(1);
     pump(SWITCH_TICKS, [a, b]);
@@ -349,8 +369,8 @@ describe('combate en red', () => {
   });
 
   it('una ráfaga sostenida no supera la cadencia del arma aunque cada disparo use el margen', () => {
-    const { room, pump, a, b } = duel();
-    room.receiveCombat(a.id, { t: 'testWeapon', seq: a.seq, weapon: 'rifle' });
+    const { pump, a, b } = duel();
+    a.grab('rifle');
     pump(SWITCH_TICKS, [a, b]);
     // Un tramposo intenta un disparo cada 6 pasos (10/s) con un rifle de 9/s, durante 3 s.
     const attempts = 30;
@@ -430,5 +450,147 @@ describe('combate en red', () => {
     expect(b.state.hp).toBe(PLAYER_HP);
     room.step();
     expect(b.state.hp).toBe(PLAYER_HP - WEAPONS.pistol.damage);
+  });
+});
+
+describe('drops en la sala (fase 6)', () => {
+  /** Lo que hay en el piso según el último `drops` que recibió el jugador. */
+  const floor = (p: TestPlayer) => p.link.last('drops')!.items;
+
+  it('al entrar llega lo que hay en el piso: DROPS_ACTIVE drops en puntos del mapa, con armas llenas', () => {
+    const { a } = duel();
+    const items = floor(a);
+    expect(items).toHaveLength(DROPS_ACTIVE);
+    for (const item of items) {
+      expect(item.ttlS).toBe(0);
+      expect(item.y).toBeCloseTo(FLOOR_Y * V, 5);
+      if (item.kind !== 'ammo') expect(item).toMatchObject({ mag: newGun(item.kind).mag, reserve: newGun(item.kind).reserve });
+    }
+  });
+
+  it('sin principal, recoger la toma y la saca; la lista nueva llega a todos', () => {
+    const { room, pump, a, b } = duel();
+    const id = a.grab('rifle');
+    expect(a.state).toMatchObject({ active: 'primary', primary: { weapon: 'rifle', mag: 30, reserve: 60 } });
+    a.fire({ yaw: Math.PI, pitch: 0.3 }, { weapon: 'rifle' });
+    expect(a.state.rejected.switching).toBe(1); // la está sacando
+    pump(SWITCH_TICKS, [a, b]);
+    a.fire({ yaw: Math.PI, pitch: 0.3 }, { weapon: 'rifle' });
+    expect(a.state.mag).toBe(29);
+    for (const p of [a, b]) expect(floor(p).some((i) => i.id === id)).toBe(false);
+    expect(a.link.last('loadout')).toBeUndefined();
+    expect(room.debugLoot().items.some((i) => i.id === id)).toBe(false);
+  });
+
+  it('lejos no se recoge: el servidor le manda sus armas como las tiene', () => {
+    const { room, a } = duel();
+    const b = a.state.body;
+    const id = room.debugPlaceDrop('smg', b.x + 3, b.y, b.z);
+    a.pickup(id);
+    expect(a.link.last('loadout')).toEqual({ t: 'loadout', primary: null, active: 'secondary' });
+    expect(a.state.primary).toBeNull();
+    expect(room.debugLoot().items.some((i) => i.id === id)).toBe(true);
+  });
+
+  it('dos a la vez: el segundo recibe sus armas y el arma es del primero', () => {
+    const { room, pump, a, b } = duel();
+    const at = a.state.body;
+    b.teleport(at.x + 1, at.y, at.z);
+    pump(2, [a, b]);
+    const id = room.debugPlaceDrop('shotgun', at.x + 0.5, at.y, at.z);
+    a.pickup(id);
+    b.pickup(id);
+    expect(a.state.primary?.weapon).toBe('shotgun');
+    expect(b.state.primary).toBeNull();
+    expect(b.link.last('loadout')).toMatchObject({ primary: null, active: 'secondary' });
+  });
+
+  it(`con principal, E la cambia: la propia queda en el piso con su munición y desaparece a los ${DROPPED_WEAPON_TTL_S} s`, () => {
+    const { room, clock, pump, a, b } = duel();
+    a.grab('rifle');
+    pump(SWITCH_TICKS, [a, b]);
+    for (let i = 0; i < 3; i++) {
+      a.fire({ yaw: Math.PI, pitch: 0.3 }, { weapon: 'rifle' });
+      pump(gap('rifle'), [a, b]);
+    }
+    expect(a.state.mag).toBe(27);
+    const shotgun = a.grab('shotgun');
+    expect(a.state).toMatchObject({ active: 'primary', primary: { weapon: 'shotgun', mag: 6, reserve: 12 } });
+    room.step();
+    const rifle = floor(b).find((i) => i.kind === 'rifle' && i.ttlS > 0)!;
+    expect(rifle).toMatchObject({ mag: 27, reserve: 60, ttlS: DROPPED_WEAPON_TTL_S });
+    expect(floor(b).some((i) => i.id === shotgun)).toBe(false);
+    // La que dejó se puede volver a tomar (con su munición)...
+    a.pickup(rifle.id);
+    expect(a.state.primary).toEqual({ weapon: 'rifle', mag: 27, reserve: 60 });
+    room.step();
+    // ...y lo que queda en el piso desaparece a su tiempo.
+    const left = floor(a).find((i) => i.kind === 'shotgun' && i.ttlS > 0)!;
+    expect(left.ttlS).toBe(DROPPED_WEAPON_TTL_S);
+    clock.t += DROPPED_WEAPON_TTL_S * 1000;
+    room.step();
+    expect(floor(a).some((i) => i.id === left.id)).toBe(false);
+  });
+
+  it(`caja de munición: suma ${AMMO_BOX_MAGS} cargadores a la reserva de la principal; sin principal no se recoge`, () => {
+    const { room, a } = duel();
+    const body = a.state.body;
+    const box = room.debugPlaceDrop('ammo', body.x, body.y, body.z);
+    a.pickup(box);
+    expect(a.link.last('loadout')).toMatchObject({ primary: null });
+    expect(room.debugLoot().items.some((i) => i.id === box)).toBe(true);
+    a.grab('sniper');
+    a.pickup(box);
+    expect(a.state.primary).toEqual({ weapon: 'sniper', mag: 5, reserve: 10 + AMMO_BOX_MAGS * WEAPONS.sniper.magazine });
+    expect(room.debugLoot().items.some((i) => i.id === box)).toBe(false);
+  });
+
+  it('al morir suelta la principal con su munición donde cayó, y reaparece solo con la pistola', () => {
+    const { room, clock, pump, a, b } = duel();
+    a.grab('sniper');
+    b.grab('smg');
+    pump(SWITCH_TICKS, [a, b]);
+    const fell = { ...b.state.body };
+    a.fire(a.aimAt(...head(b)), { weapon: 'sniper' });
+    expect(b.state.alive).toBe(false);
+    room.step();
+    const smg = floor(a).find((i) => i.kind === 'smg' && i.ttlS > 0)!;
+    expect(smg).toMatchObject({ mag: 30, reserve: 60, ttlS: DROPPED_WEAPON_TTL_S });
+    expect(smg.x).toBeCloseTo(fell.x, 2);
+    expect(smg.z).toBeCloseTo(fell.z, 2);
+    expect(smg.y).toBeCloseTo(FLOOR_Y * V, 5);
+    clock.t += RESPAWN_S * 1000;
+    pump(1, [a, b]);
+    expect(b.state).toMatchObject({ alive: true, primary: null, active: 'secondary', weapon: 'pistol' });
+  });
+
+  it('al irse o cortarse la conexión, lo que llevaba queda en el piso', () => {
+    const { room, a, b } = duel();
+    b.grab('rifle');
+    room.disconnect(b.id, b.link);
+    room.step();
+    expect(floor(a).filter((i) => i.kind === 'rifle' && i.ttlS > 0)).toHaveLength(1);
+  });
+
+  it('un drop recogido vuelve a aparecer en otro punto del mapa', () => {
+    const { room, clock, pump, a, b } = duel();
+    const spawned = room.debugLoot().items.filter((i) => i.point >= 0);
+    expect(spawned).toHaveLength(DROPS_ACTIVE);
+    const target = spawned[0]!;
+    a.teleport(target.x, target.y + 0.1, target.z);
+    pump(2, [a, b]);
+    a.pickup(target.id);
+    expect(room.debugLoot()).toMatchObject({ pending: 1 });
+    // En la sala de prueba todo está a la vista: sin nadie mirando, aparece en su tiempo.
+    room.leave(a.id);
+    room.leave(b.id);
+    for (let i = 0; i < DROP_RESPAWN_MAX_S * TICK_RATE + 2; i++) {
+      room.step();
+      clock.t += TICK_MS;
+    }
+    const after = room.debugLoot();
+    expect(after.pending).toBe(0);
+    expect(after.items.filter((i) => i.point >= 0)).toHaveLength(DROPS_ACTIVE);
+    expect(after.items.some((i) => i.point >= 0 && i.id > target.id && i.point === target.point)).toBe(false);
   });
 });

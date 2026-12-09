@@ -148,6 +148,37 @@ describe('parseServerMessage', () => {
     expect(parseServerMessage(JSON.stringify({ t: 'shot', s: 1, w: 'laser', f: [0, 0, 0], e: [] }))).toBeNull();
   });
 
+  it('drops viaja compacto (centímetros, segundos enteros) y loadout vuelve igual', () => {
+    const drops: ServerMessage = {
+      t: 'drops',
+      items: [
+        { id: 4, kind: 'rifle', x: 500.254, y: 6, z: 480.5, mag: 27, reserve: 60, ttlS: 0 },
+        { id: 9, kind: 'ammo', x: 1.5, y: 2, z: 3, mag: 0, reserve: 0, ttlS: 0.3 },
+      ],
+    };
+    expect(parseServerMessage(encodeMessage(drops))).toEqual({
+      t: 'drops',
+      items: [
+        { id: 4, kind: 'rifle', x: 500.25, y: 6, z: 480.5, mag: 27, reserve: 60, ttlS: 0 },
+        // Algo por vencer nunca llega como 0 ("no desaparece").
+        { id: 9, kind: 'ammo', x: 1.5, y: 2, z: 3, mag: 0, reserve: 0, ttlS: 1 },
+      ],
+    });
+    for (const loadout of [
+      { t: 'loadout', primary: { weapon: 'sniper', mag: 2, reserve: 10 }, active: 'primary' },
+      { t: 'loadout', primary: null, active: 'secondary' },
+    ] as ServerMessage[]) {
+      expect(parseServerMessage(encodeMessage(loadout))).toEqual(loadout);
+    }
+  });
+
+  it('rechaza drops con tipos que no salen del piso y loadout con la pistola como principal', () => {
+    expect(parseServerMessage('{"t":"drops","d":[[1,"pistol",0,0,0,12,0,0]]}')).toBeNull();
+    expect(parseServerMessage('{"t":"drops","d":[[1,"rifle",0,0,0,-1,0,0]]}')).toBeNull();
+    expect(parseServerMessage('{"t":"loadout","p":["pistol",12,0],"a":"primary"}')).toBeNull();
+    expect(parseServerMessage('{"t":"loadout","p":null,"a":"knife"}')).toBeNull();
+  });
+
   it('rechaza un kill con una causa desconocida', () => {
     expect(parseServerMessage(JSON.stringify({ t: 'kill', killer: 1, victim: 2, cause: 'magia', headshot: false }))).toBeNull();
   });
@@ -174,12 +205,14 @@ describe('mensajes de combate del cliente', () => {
     }
   });
 
-  it('reload, switchWeapon y testWeapon (solo armas principales)', () => {
+  it('reload, switchWeapon y pickup', () => {
     expect(parseClientMessage('{"t":"reload","seq":3}')).toEqual({ t: 'reload', seq: 3 });
     expect(parseClientMessage('{"t":"switchWeapon","seq":3,"slot":"primary"}')).toEqual({ t: 'switchWeapon', seq: 3, slot: 'primary' });
     expect(parseClientMessage('{"t":"switchWeapon","seq":3,"slot":"knife"}')).toBeNull();
-    expect(parseClientMessage('{"t":"testWeapon","seq":3,"weapon":"sniper"}')).toEqual({ t: 'testWeapon', seq: 3, weapon: 'sniper' });
-    expect(parseClientMessage('{"t":"testWeapon","seq":3,"weapon":"pistol"}')).toBeNull();
+    expect(parseClientMessage('{"t":"pickup","seq":3,"id":17}')).toEqual({ t: 'pickup', seq: 3, id: 17 });
+    for (const bad of ['{"t":"pickup","seq":3}', '{"t":"pickup","seq":3,"id":-1}', '{"t":"pickup","seq":3,"id":1.5}', '{"t":"testWeapon","seq":3,"weapon":"sniper"}']) {
+      expect(parseClientMessage(bad), bad).toBeNull();
+    }
   });
 
   it('el ping puede traer el ida y vuelta medido para el marcador', () => {

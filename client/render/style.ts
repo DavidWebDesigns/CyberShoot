@@ -405,6 +405,38 @@ export const WEAPON_STYLE = {
   viewmodelFov: 58,
 } as const;
 
+/**
+ * Lo que hay en el piso (docs/arte.md → Armas): el arma (o la caja de munición) flota y gira
+ * sobre una base hexagonal con un anillo de neón del color del arma (WEAPON_STYLE.neon), para
+ * reconocerla de lejos. Medidas en m.
+ */
+export const DROP_STYLE = {
+  /** Base hexagonal: radio hasta las puntas, alto y color (metal oscuro). */
+  baseRadiusM: 0.46,
+  baseHeightM: 0.07,
+  base: '#2A3042',
+  /** Anillo de neón sobre el borde de la base: ancho, alto y brillo. */
+  ringWidthM: 0.05,
+  ringHeightM: 0.025,
+  ringEmissive: 1,
+  /** Lo que flota: altura de su centro sobre el piso, cuánto sube y baja (a qué ritmo) y cuánto gira. */
+  floatM: 0.7,
+  bobM: 0.06,
+  bobHz: 0.45,
+  spinRadS: 1.1,
+  /** El arma flotando, un poco más grande que la real para leerla de lejos. */
+  gunScale: 1.25,
+  /** Caja de munición: color del anillo y de la franja, y de la caja. */
+  ammo: '#B8FF3B',
+  ammoBox: '#3B4636',
+  ammoLid: '#56634E',
+  /** Lo que soltó un jugador parpadea sus últimos segundos antes de desaparecer. */
+  blinkS: 5,
+  blinkHz: 4,
+  /** Más lejos que esto no se dibuja (la niebla ya lo tapa). */
+  drawDistanceM: 150,
+} as const;
+
 /** Muñecos de prueba de la fase 3 (mismo estilo de maniquí que tendrán los jugadores). */
 export const DUMMY_STYLE = {
   armor: '#5A6273',
@@ -469,6 +501,8 @@ export const HUD_STYLE = {
   hurt: '#FF2E4D',
   /** Protección al reaparecer. */
   shield: '#7FE9FF',
+  /** Aviso "E · RECOGER" (el borde va del color del arma). */
+  pickup: '#E9F2FF',
 } as const;
 
 /**

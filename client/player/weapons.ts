@@ -1,9 +1,19 @@
 import { Vector3 } from 'three';
 import { fireShot, type BulletResult, type HitTarget } from '@cybershoot/shared/hitscan';
-import { createLoadout, givePrimary, stepLoadout, type LoadoutEvents, type ShotFired } from '@cybershoot/shared/loadout';
+import {
+  addReserve,
+  correctLoadout,
+  createLoadout,
+  equipPrimary,
+  stepLoadout,
+  type Gun,
+  type LoadoutEvents,
+  type ShotFired,
+} from '@cybershoot/shared/loadout';
 import type { VoxelSource } from '@cybershoot/shared/physics';
-import { PRIMARY_WEAPONS, type WeaponId, type WeaponSlot } from '@cybershoot/shared/weapons';
-import { TEST_WEAPON_ACTIONS, type InputSource } from '../input/actions';
+import { ammoBoxRounds, type FloorItem, type PickupAction } from '@cybershoot/shared/pickup';
+import type { WeaponId, WeaponSlot } from '@cybershoot/shared/weapons';
+import type { InputSource } from '../input/actions';
 import type { LocalPlayer } from './localPlayer';
 
 // Armas del jugador local: traduce las acciones de client/input/ a la lógica compartida
@@ -23,20 +33,12 @@ export interface ShotReport {
   bullets: BulletResult[];
 }
 
-/** Lo que pasó con las armas en un cuadro. */
-export interface WeaponsUpdate extends LoadoutEvents {
-  /** Arma de prueba que se puso en este cuadro (teclas 3–6). */
-  given: WeaponId | null;
-}
-
 export interface WeaponsOverride {
   /** Gatillo y apuntar simulados (solo para pruebas en desarrollo). */
   trigger?: boolean;
   aim?: boolean;
   /** Sacar un arma (una vez). */
   select?: WeaponSlot;
-  /** Poner un arma principal de prueba (una vez), como las teclas 3–6. */
-  give?: WeaponId;
 }
 
 export class PlayerWeapons {
@@ -60,21 +62,13 @@ export class PlayerWeapons {
     targets: () => HitTarget[],
     onShot: (report: ShotReport) => void,
     override: WeaponsOverride = {},
-  ): WeaponsUpdate {
+  ): LoadoutEvents {
     const l = this.loadout;
     let select: WeaponSlot | null = null;
     if (input.wasPressed('weaponPrimary')) select = 'primary';
     if (input.wasPressed('weaponSecondary')) select = 'secondary';
     if (input.wasPressed('weaponNext') || input.wasPressed('weaponPrev')) select = l.active === 'primary' ? 'secondary' : 'primary';
     if (override.select) select = override.select;
-    // Armero de prueba (hasta que haya drops en la fase 6).
-    let given: WeaponId | null = null;
-    TEST_WEAPON_ACTIONS.forEach((action, i) => {
-      const weapon = PRIMARY_WEAPONS[i];
-      if (weapon && input.wasPressed(action)) given = weapon;
-    });
-    if (override.give) given = override.give;
-    if (given) givePrimary(l, given);
 
     const body = player.body;
     const events = stepLoadout(
@@ -100,7 +94,26 @@ export class PlayerWeapons {
       const bullets = fireShot(this.world, { ray, weapon: shot.weapon, spreadDeg: shot.spreadDeg, seed: shot.seed }, targets());
       onShot({ shot, eye, yaw, pitch, bullets });
     }
-    return { ...events, given };
+    return events;
+  }
+
+  /**
+   * Recoge algo del piso (predicción: el servidor hace lo mismo al recibir el `pickup`). Un arma
+   * pasa a la mano y se saca (con su tiempo de cambio); una caja suma munición a la principal.
+   * Devuelve la principal que se dejó en el piso al cambiarla, o null.
+   */
+  pickup(item: FloorItem, action: PickupAction): Gun | null {
+    const l = this.loadout;
+    if (action === 'ammo') {
+      if (l.primary) addReserve(l, ammoBoxRounds(l.primary.weapon));
+      return null;
+    }
+    return equipPrimary(l, { weapon: item.kind as WeaponId, mag: item.mag, reserve: item.reserve });
+  }
+
+  /** El servidor rechazó una recogida: las armas quedan como él las tiene. */
+  correct(primary: Gun | null, active: WeaponSlot): void {
+    correctLoadout(this.loadout, primary, active);
   }
 
   /** Desvío de la mira por el retroceso, en radianes, para la cámara. */

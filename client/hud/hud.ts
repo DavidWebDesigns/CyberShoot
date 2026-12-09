@@ -66,6 +66,8 @@ export interface HudState {
   respawnS: number | null;
   /** Segundos de protección que quedan (0 = ninguna). */
   protectedS: number;
+  /** Algo en el piso al alcance que se recoge con E: el texto y el color del arma. */
+  pickup: { text: string; color: string } | null;
 }
 
 interface HurtIndicator {
@@ -96,6 +98,7 @@ export class Hud {
   private readonly reloadBar = el('reload-bar');
   private readonly worldLayer = el('world-layer');
   private readonly hint = el('hint');
+  private readonly pickupPrompt = el('pickup-prompt');
   private readonly hurtLayer = el('damage-dirs');
   private readonly hurtFlash = el('hurt-flash');
   private readonly death = el('death');
@@ -246,6 +249,11 @@ export class Hud {
     if (this.hintS > 0) {
       this.hintS -= dt;
       if (this.hintS <= 0) this.hint.hidden = true;
+    }
+    this.pickupPrompt.hidden = s.pickup === null;
+    if (s.pickup) {
+      if (this.pickupPrompt.textContent !== s.pickup.text) this.pickupPrompt.textContent = s.pickup.text;
+      this.pickupPrompt.style.setProperty('--drop-color', s.pickup.color);
     }
 
     // Números de daño.

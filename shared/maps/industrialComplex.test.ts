@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { BLOCK_OPAQUE, Block } from '../blocks';
-import { MAP_HEIGHT_VOXELS, MAP_SIZE_VOXELS, PHYSICS_HZ, VOXEL_SIZE_M } from '../constants';
+import { BLOCK_OPAQUE, BLOCK_SOLID, Block } from '../blocks';
+import { DROP_MIN_DIST_SPAWN_M, MAP_HEIGHT_VOXELS, MAP_SIZE_VOXELS, PHYSICS_HZ, VOXEL_SIZE_M } from '../constants';
 import { spawnBody, stepBody, type MoveInput, type PlayerBody } from '../physics';
+import { floorBelow, inPickupRange } from '../pickup';
 import { VoxelGrid } from '../voxelGrid';
 import { CANAL, G, ROADS, TOWER, TUNNEL, TUNNEL_Y0, WATER_TOP, WELL } from './industrial/layout';
 import { industrialComplex as map } from './industrialComplex';
@@ -171,6 +172,31 @@ describe('mapa 1: complejo industrial', () => {
       });
     });
     expect(differentLayers).toBe(0);
+  });
+
+  it('los puntos de drops (40+) quedan en el piso, con lugar arriba y lejos de los spawns', () => {
+    expect(map.weaponSpawnPoints.length).toBeGreaterThanOrEqual(40);
+    const problems: string[] = [];
+    for (const p of map.weaponSpawnPoints) {
+      const where = `(${p.x}, ${p.y}, ${p.z})`;
+      const cx = (p.x + 0.5) * V;
+      const cz = (p.z + 0.5) * V;
+      // Apoyado justo donde dice: lo de abajo es sólido y desde el punto hasta 1.5 m arriba hay aire o agua.
+      const floor = floorBelow(grid, cx, (p.y + 0.5) * V, cz);
+      if (Math.abs(floor / V - p.y) > 0.01) problems.push(`${where}: el piso está en y ${floor / V}`);
+      for (let dy = 0; dy < 3; dy++) if (BLOCK_SOLID[grid.get(p.x, p.y + dy, p.z)]) problems.push(`${where}: sólido en y + ${dy}`);
+      // Un jugador parado ahí lo alcanza.
+      const body = spawnAt(grid, p.x + 0.5, p.y, p.z + 0.5);
+      if (!inPickupRange(body, { x: cx, y: floor, z: cz })) problems.push(`${where}: fuera de alcance de un jugador parado encima`);
+      for (const s of map.spawns) {
+        const d = Math.hypot(p.x - s.pos.x, p.z - s.pos.z) * V;
+        if (d < DROP_MIN_DIST_SPAWN_M) problems.push(`${where}: a ${d.toFixed(1)} m de un spawn`);
+      }
+    }
+    expect(problems).toEqual([]);
+    // Más de un tercio en la bodega: los modos rápidos se juegan ahí.
+    const inWarehouse = map.weaponSpawnPoints.filter((p) => p.x >= 900 && p.x < 1100 && p.z >= 930 && p.z < 1070);
+    expect(inWarehouse.length).toBeGreaterThanOrEqual(15);
   });
 
   it('los puntos de aparición quedan en el piso de la bodega, con lugar para pararse y caminar', () => {
