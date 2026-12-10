@@ -68,7 +68,12 @@ export function handleConnection(ws: WebSocket, context: ConnectionContext): voi
       case 'reload':
       case 'switchWeapon':
       case 'pickup':
+      case 'throw':
+      case 'medkit':
         current?.room.receiveCombat(current.playerId, message);
+        break;
+      case 'devGive':
+        current?.room.devGive(current.playerId, message.kind);
         break;
     }
   };

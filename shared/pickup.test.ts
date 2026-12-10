@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Block } from './blocks';
-import { PICKUP_RADIUS_M, VOXEL_SIZE_M } from './constants';
+import { GRENADE_MAX_CARRY, MEDKIT_MAX_CARRY, PICKUP_RADIUS_M, VOXEL_SIZE_M } from './constants';
 import { ammoBoxRounds, floorBelow, inPickupRange, isAutomatic, nearestPickup, pickupAction, type FloorItem } from './pickup';
 import { VoxelGrid } from './voxelGrid';
 import { AMMO_BOX_MAGS, WEAPONS } from './weapons';
@@ -24,6 +24,17 @@ describe('recoger del piso', () => {
     expect(isAutomatic('swap')).toBe(false);
     expect(isAutomatic('take')).toBe(true);
     expect(isAutomatic('ammo')).toBe(true);
+  });
+
+  it(`granadas al pasar (hasta ${GRENADE_MAX_CARRY} en total); botiquines con E (hasta ${MEDKIT_MAX_CARRY})`, () => {
+    const gear = (grenades: number, medkits: number) => ({ hasPrimary: false, grenades, medkits });
+    expect(pickupAction('frag', gear(0, 0))).toBe('grenade');
+    expect(pickupAction('cryo', gear(GRENADE_MAX_CARRY - 1, 0))).toBe('grenade');
+    expect(pickupAction('smoke', gear(GRENADE_MAX_CARRY, 0))).toBeNull();
+    expect(pickupAction('medkit', gear(0, MEDKIT_MAX_CARRY - 1))).toBe('medkit');
+    expect(pickupAction('medkit', gear(0, MEDKIT_MAX_CARRY))).toBeNull();
+    expect(isAutomatic('grenade')).toBe(true);
+    expect(isAutomatic('medkit')).toBe(false);
   });
 
   it(`alcanza hasta ${PICKUP_RADIUS_M} m en horizontal, y desde un poco bajo los pies hasta la cabeza`, () => {

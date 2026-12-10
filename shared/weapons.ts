@@ -177,15 +177,60 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponDef>> = {
   },
 };
 
+export function isWeaponId(value: unknown): value is WeaponId {
+  return typeof value === 'string' && Object.hasOwn(WEAPONS, value);
+}
+
 /** El arma con la que empiezan y reaparecen todos. */
 export const STARTING_WEAPON: WeaponId = 'pistol';
 /** Armas principales (las que se recogen del mapa), en el orden de la tabla. */
 export const PRIMARY_WEAPONS: readonly WeaponId[] = (Object.keys(WEAPONS) as WeaponId[]).filter((id) => WEAPONS[id].slot === 'primary');
 
+// ── Granadas (docs/jugador-y-armas.md → Granadas) ───────────────────
+// La física (rebotes, agua) y las reglas de daño están en shared/grenades.ts; los estados que
+// aplican, en shared/status.ts. Aquí, lo propio de cada tipo.
+
+export type GrenadeId = 'frag' | 'flash' | 'smoke' | 'poison' | 'incendiary' | 'emp' | 'sensor' | 'cryo';
+
+export interface GrenadeDef {
+  id: GrenadeId;
+  /** Nombre para el HUD y el kill feed. */
+  name: string;
+  /** Mecha desde el lanzamiento (s). null = se rompe al impactar (venenosa). Sensor: desde que se pega. */
+  fuseS: number | null;
+  /** Radio de efecto (m): el que se muestra en el arco al apuntar. */
+  radiusM: number;
+  /** Cuánto dura lo que deja: nube, charco o fuego (s). 0 = instantánea. */
+  durationS: number;
+  /** Daño en el centro (fragmentación; baja en línea recta hasta 0 en el radio). */
+  damage: number;
+  /** Se pega a la superficie donde cae (sensor). */
+  sticky: boolean;
+}
+
+export const GRENADES: Readonly<Record<GrenadeId, GrenadeDef>> = {
+  frag: { id: 'frag', name: 'Fragmentación', fuseS: 3, radiusM: 6, durationS: 0, damage: 100, sticky: false },
+  // Ciega de lleno hasta FLASH_FULL_M y menos hasta FLASH_RANGE_M (shared/constants.ts).
+  flash: { id: 'flash', name: 'Cegadora', fuseS: 1.5, radiusM: 6, durationS: 0, damage: 0, sticky: false },
+  smoke: { id: 'smoke', name: 'Humo', fuseS: 1, radiusM: 5, durationS: 12, damage: 0, sticky: false },
+  poison: { id: 'poison', name: 'Venenosa', fuseS: null, radiusM: 4, durationS: 8, damage: 0, sticky: false },
+  incendiary: { id: 'incendiary', name: 'Incendiaria', fuseS: 2, radiusM: 4, durationS: 5, damage: 0, sticky: false },
+  emp: { id: 'emp', name: 'Pulso EMP', fuseS: 2, radiusM: 7, durationS: 0, damage: 0, sticky: false },
+  sensor: { id: 'sensor', name: 'Sensor', fuseS: 1, radiusM: 10, durationS: 0, damage: 0, sticky: true },
+  cryo: { id: 'cryo', name: 'Criogénica', fuseS: 2, radiusM: 5, durationS: 0, damage: 0, sticky: false },
+};
+
+/** Tipos de granada, en el orden de la tabla (el HUD y el ciclo con G usan este orden). */
+export const GRENADE_IDS: readonly GrenadeId[] = Object.keys(GRENADES) as GrenadeId[];
+
+export function isGrenadeId(value: unknown): value is GrenadeId {
+  return typeof value === 'string' && Object.hasOwn(GRENADES, value);
+}
+
 // ── Drops (docs/jugador-y-armas.md → Drops aleatorios) ──────────────
 
-/** Lo que puede haber en el piso: un arma principal o una caja de munición. */
-export type LootKind = WeaponId | 'ammo';
+/** Lo que puede haber en el piso: un arma principal, una caja de munición, una granada o un botiquín. */
+export type LootKind = WeaponId | 'ammo' | GrenadeId | 'medkit';
 
 export interface LootEntry {
   kind: LootKind;
@@ -202,6 +247,18 @@ export const LOOT_TABLE: readonly LootEntry[] = [
   { kind: 'shotgun', weight: 20 },
   { kind: 'sniper', weight: 10, maxOnMap: MAX_SNIPERS_ON_MAP },
   { kind: 'ammo', weight: 5 },
+];
+
+/** Rareza de los paquetes de granadas (un paquete = 1 granada). Los pesos suman 100. */
+export const GRENADE_LOOT_TABLE: readonly LootEntry[] = [
+  { kind: 'frag', weight: 22 },
+  { kind: 'smoke', weight: 13 },
+  { kind: 'flash', weight: 13 },
+  { kind: 'poison', weight: 13 },
+  { kind: 'incendiary', weight: 12 },
+  { kind: 'cryo', weight: 9 },
+  { kind: 'emp', weight: 9 },
+  { kind: 'sensor', weight: 9 },
 ];
 
 /** La caja de munición da estos cargadores (del arma principal que se lleve) a la reserva. */
@@ -225,6 +282,8 @@ export interface SpreadContext {
   aim: number;
   /** Bloom acumulado por disparos seguidos (grados). */
   bloomDeg: number;
+  /** Dispersión extra por un estado alterado (aturdido: la mira se balancea) (grados). */
+  extraDeg?: number;
 }
 
 /** Radio del cono de dispersión en grados (sin contar el cono de perdigones de la escopeta). */
@@ -237,7 +296,7 @@ export function spreadDeg(def: WeaponDef, ctx: SpreadContext): number {
   // Lo del movimiento: correr y saltar castigan igual, apuntes o no.
   const moving = Math.min(1, ctx.speedMS / SPEED_RUN);
   const movement = s.moveDeg * moving + (ctx.onGround ? 0 : s.airDeg);
-  return weapon + movement;
+  return weapon + movement + (ctx.extraDeg ?? 0);
 }
 
 /** Patrón de retroceso: cuánto se mueve la mira con el disparo número `shotIndex` (0 = el primero). */

@@ -1,8 +1,11 @@
-import { BLOCK_OPAQUE, BLOCK_STOPS_BULLETS } from '@cybershoot/shared/blocks';
+import { BLOCK_OPAQUE, BLOCK_SOLID, BLOCK_STOPS_BULLETS } from '@cybershoot/shared/blocks';
 import { aimDirection, fallDamage, type DamageCause } from '@cybershoot/shared/combat';
 import {
+  DROP_SCATTER_M,
   DROPS_ACTIVE,
   FIRE_ORIGIN_TOLERANCE_M,
+  GRENADE_DROPS_ACTIVE,
+  GRENADE_THROW_COOLDOWN_S,
   INPUT_BURST_STEPS,
   INPUT_DRAIN_TICKS,
   INPUT_JITTER_STEPS,
@@ -11,6 +14,11 @@ import {
   INTEREST_RADIUS_M,
   LAG_COMP_HISTORY_S,
   LAG_COMP_MAX_MS,
+  MEDKIT_HEAL,
+  MEDKIT_MOVE_MULT,
+  MEDKIT_RESPAWN_S,
+  MEDKIT_USE_S,
+  MEDKITS_ACTIVE,
   PHYSICS_HZ,
   PICKUP_SLACK_M,
   PLAYER_HP,
@@ -20,6 +28,7 @@ import {
   ROOM_MAX_PLAYERS,
   SCORE_SEND_INTERVAL_S,
   SPAWN_PROTECTION_S,
+  STUN_SPREAD_DEG,
   TICK_MS,
   TICK_RATE,
   VOXEL_SIZE_M,
@@ -28,6 +37,7 @@ import { fireShot, soldierHitboxes, type BulletResult, type HitTarget } from '@c
 import { normalizePlayerColor, sanitizeName, separatePlayerColor } from '@cybershoot/shared/identity';
 import type { MapDef, SpawnPoint } from '@cybershoot/shared/maps/mapDef';
 import { eyeHeightM, spawnBody, type PlayerBody, type VoxelSource } from '@cybershoot/shared/physics';
+import type { Vec3 } from '@cybershoot/shared/grenades';
 import { ammoBoxRounds, floorBelow, inPickupRange, pickupAction } from '@cybershoot/shared/pickup';
 import { applyCommand, CommandButton, type InputCommand } from '@cybershoot/shared/playerCommand';
 import {
@@ -39,15 +49,29 @@ import {
   type FireMessage,
   type LoadoutMessage,
   type LobbyMessage,
+  type MedkitMessage,
   type RemotePlayerState,
   type ScoreMessage,
+  type SelfState,
   type ServerMessage,
   type ShotEnd,
+  type ThrowMessage,
   type WelcomeMessage,
 } from '@cybershoot/shared/protocol';
 import { raycastVoxels } from '@cybershoot/shared/raycast';
-import { spreadDeg, WEAPONS, type LootKind, type WeaponId, type WeaponSlot } from '@cybershoot/shared/weapons';
+import {
+  applyStatus,
+  cureStatuses,
+  findStatus,
+  STATUSES,
+  statusSpeedMult,
+  stepStatuses,
+  touchHazard,
+  type StatusEffect,
+} from '@cybershoot/shared/status';
+import { GRENADE_LOOT_TABLE, isGrenadeId, spreadDeg, WEAPONS, type GrenadeId, type LootKind, type WeaponId, type WeaponSlot } from '@cybershoot/shared/weapons';
 import { Arsenal, type FireRejection } from './arsenal';
+import { GrenadeSystem, type GrenadeEffects, type GrenadeTarget } from './grenades';
 import { PoseHistory, type Pose } from './lagCompensation';
 import { Loot, type LootContext, type LootItem, type LootPoint } from './loot';
 import { createStats, recordKill, type PlayerStats } from './stats';
@@ -57,7 +81,9 @@ import { createStats, recordKill, type PlayerStats } from './stats';
 // misma física que el cliente), valida sus disparos (cadencia, munición, compensación de lag),
 // aplica el daño, las muertes y las reapariciones, y le envía a cada uno un snapshot con su
 // cuerpo, su vida y los jugadores cercanos. Lo que hay en el piso (drops, server/loot.ts) también
-// lo decide aquí: quién recoge qué, la munición y lo que se suelta al morir. Sin modos todavía
+// lo decide aquí: quién recoge qué, la munición y lo que se suelta al morir. Las granadas
+// (server/grenades.ts), los estados alterados (shared/status.ts) y los botiquines también se
+// deciden aquí: inventario, lanzamiento, daño por segundo y curación. Sin modos todavía
 // (fase 8): es una sala de práctica libre, todos contra todos y con reaparición.
 
 /** Pasos de física por tick (60 / 30 = 2). */
@@ -165,6 +191,22 @@ interface ServerPlayer {
   pingMs: number;
   /** Disparos rechazados por el anti-trampa, por motivo (para pruebas y registros). */
   rejected: Partial<Record<FireRejection, number>>;
+  /** Granadas que lleva (en el orden en que las recogió) y botiquines guardados. */
+  grenades: GrenadeId[];
+  medkits: number;
+  /** Estados alterados (shared/status.ts). */
+  status: StatusEffect[];
+  /** Usando un botiquín: en qué paso de su reloj termina (null = no lo está usando). */
+  healEndStep: number | null;
+  /** Cuándo lanzó su última granada (s del reloj del jugador). */
+  lastThrowS: number;
+}
+
+/** Daño que no es de un golpe: el de los estados (veneno, fuego) no interrumpe el botiquín. */
+interface DamageOptions {
+  /** Desde dónde vino (indicador de daño): por defecto el atacante, o la víctima si no hay. */
+  from?: { x: number; z: number };
+  overTime?: boolean;
 }
 
 export class Room {
@@ -183,6 +225,29 @@ export class Room {
   private readonly loot: Loot;
   /** Cambió lo que hay en el piso: se avisa a todos al final del tick. */
   private lootDirty = false;
+  /** Granadas en vuelo, humo, charcos y fuego. */
+  private readonly grenades: GrenadeSystem;
+  /** Lo que las granadas le hacen a los jugadores de la sala. */
+  private readonly grenadeEffects: GrenadeEffects = {
+    damage: (targetId, amount, throwerId, kind, from) => {
+      const victim = this.players.get(targetId);
+      if (!victim) return;
+      const attacker = this.players.get(throwerId) ?? null;
+      const result = this.damage(victim, amount, attacker, kind, false, { from });
+      if (result && attacker && attacker !== victim) attacker.link?.send({ t: 'hit', target: targetId, damage: result.dealt, head: false, killed: result.killed });
+    },
+    status: (targetId, id, durationS, sourceId, strength) => {
+      const player = this.affectable(targetId);
+      if (player) applyStatus(player.status, id, durationS, sourceId, strength);
+    },
+    hazard: (targetId, id, sourceId) => {
+      const player = this.affectable(targetId);
+      if (player) touchHazard(player.status, id, sourceId);
+    },
+    broadcast: (message) => {
+      for (const p of this.players.values()) p.link?.send(message);
+    },
+  };
 
   constructor(private readonly options: RoomOptions) {
     this.code = options.code;
@@ -195,12 +260,25 @@ export class Room {
       return { x, y: floorBelow(options.world, x, (p.y + 0.5) * V, z), z };
     };
     const seed = options.lootSeed ?? Math.floor(Math.random() * 2 ** 32);
+    const weaponPoints = options.map.weaponSpawnPoints.map(center);
     this.loot = new Loot({
       seed,
-      points: options.map.weaponSpawnPoints.map(center),
+      points: weaponPoints,
       spawns: options.map.spawns.map((s) => center(s.pos)),
       active: DROPS_ACTIVE,
+      pools: [
+        // Paquetes de una granada en los mismos puntos que las armas (nunca dos cosas en un punto).
+        { points: weaponPoints, active: GRENADE_DROPS_ACTIVE, table: GRENADE_LOOT_TABLE },
+        // Botiquines escondidos: puntos propios y reaparición fija.
+        {
+          points: options.map.medkitPoints.map(center),
+          active: MEDKITS_ACTIVE,
+          table: [{ kind: 'medkit', weight: 1 }],
+          respawnS: [MEDKIT_RESPAWN_S, MEDKIT_RESPAWN_S],
+        },
+      ],
     });
+    this.grenades = new GrenadeSystem(options.world);
     this.loot.start(this.lootContext());
     this.log(`[sala ${options.code}] drops con semilla ${seed}`);
   }
@@ -235,10 +313,12 @@ export class Room {
       // El cliente vuelve con la pistola (puede haber recargado la página): las armas se
       // empiezan de nuevo, igual que la numeración de sus disparos.
       previous.arsenal = new Arsenal();
+      previous.lastThrowS = -Infinity;
       this.log(`[sala ${this.code}] ${previous.name} volvió (#${previous.id})`);
       const welcome = this.welcome(previous, false, true);
       link.send(welcome);
       link.send(this.dropsMessage());
+      for (const message of this.grenades.joinMessages()) link.send(message);
       this.broadcastLobby();
       return { ok: true, playerId: previous.id, welcome };
     }
@@ -283,6 +363,11 @@ export class Room {
       stats: createStats(),
       pingMs: 0,
       rejected: {},
+      grenades: [],
+      medkits: 0,
+      status: [],
+      healEndStep: null,
+      lastThrowS: -Infinity,
     };
     this.players.set(player.id, player);
     this.joins++;
@@ -291,6 +376,7 @@ export class Room {
     const welcome = this.welcome(player, adjusted, false);
     link.send(welcome);
     link.send(this.dropsMessage());
+    for (const message of this.grenades.joinMessages()) link.send(message);
     this.broadcastLobby();
     return { ok: true, playerId: player.id, welcome };
   }
@@ -299,7 +385,7 @@ export class Room {
   leave(playerId: number): void {
     const player = this.players.get(playerId);
     if (!player) return;
-    this.dropPrimary(player);
+    this.dropGear(player);
     this.remove(player);
   }
 
@@ -308,7 +394,8 @@ export class Room {
     const player = this.players.get(playerId);
     if (!player || player.link !== link) return;
     // Al volver empieza con la pistola: lo que llevaba queda en el piso, donde estaba.
-    this.dropPrimary(player);
+    this.dropGear(player);
+    player.healEndStep = null;
     player.link = null;
     player.disconnectedAt = this.options.now();
     this.resetInput(player);
@@ -425,6 +512,15 @@ export class Room {
     this.scoreDirty = true;
   }
 
+  /** Herramienta de prueba (salas de práctica): una granada o un botiquín, si hay lugar. */
+  devGive(playerId: number, kind: GrenadeId | 'medkit'): void {
+    const player = this.players.get(playerId);
+    if (!this.options.practiceTools || !player?.link || !player.alive) return;
+    const action = pickupAction(kind, this.gear(player));
+    if (action === 'medkit') player.medkits++;
+    else if (action === 'grenade' && kind !== 'medkit') player.grenades.push(kind);
+  }
+
   private clampToMap([x, y, z]: [number, number, number]): [number, number, number] {
     const { size } = this.options.map;
     const V = VOXEL_SIZE_M;
@@ -458,6 +554,9 @@ export class Room {
     for (const player of this.players.values()) if (!player.alive && now >= player.respawnAt) this.respawn(player);
     for (const player of this.players.values()) if (player.link && player.alive) this.simulate(player);
     this.recordHistory();
+    // Granadas y zonas (marcan quién pisa el charco), y después el daño de los estados.
+    this.grenades.update(STEPS_PER_TICK, this.grenadeTargets(), this.grenadeEffects);
+    this.stepStatuses();
     if (this.loot.update(now / 1000, this.lootContext())) this.lootDirty = true;
     if (this.lootDirty) this.broadcastDrops();
     if (this.scoreDirty && this.tick - this.lastScoreTick >= SCORE_INTERVAL_TICKS) this.broadcastScore();
@@ -481,7 +580,10 @@ export class Room {
     }
     const steps = Math.min(wanted, player.queue.length, Math.floor(player.budget));
     for (let i = 0; i < steps; i++) {
-      const command = player.queue.shift()!;
+      let command = player.queue.shift()!;
+      // Tope de velocidad del servidor: ralentizado y usando un botiquín (el cliente ya lo aplica).
+      const cap = this.speedCap(player);
+      if (command.speedMult > cap) command = { ...command, speedMult: cap };
       const { body, events } = applyCommand(player.body, command, this.options.world);
       player.body = body;
       player.yaw = command.yaw;
@@ -510,7 +612,12 @@ export class Room {
       }
       this.flushEvents(player);
       if (!player.alive) return;
+      if (player.healEndStep !== null && player.steps >= player.healEndStep) this.finishMedkit(player);
     }
+  }
+
+  private speedCap(player: ServerPlayer): number {
+    return statusSpeedMult(player.status) * (player.healEndStep !== null ? MEDKIT_MOVE_MULT : 1);
   }
 
   // ── Combate ───────────────────────────────────────────────────────
@@ -556,6 +663,12 @@ export class Room {
       case 'pickup':
         this.pickup(player, event.id, state, t);
         break;
+      case 'throw':
+        this.throwGrenade(player, event, state, t);
+        break;
+      case 'medkit':
+        this.startMedkit(player, event, state);
+        break;
     }
   }
 
@@ -568,7 +681,7 @@ export class Room {
   private pickup(player: ServerPlayer, id: number, state: StepState, t: number): void {
     const item = this.loot.get(id);
     const arsenal = player.arsenal;
-    const action = item && inPickupRange(state, item, PICKUP_SLACK_M) ? pickupAction(item.kind, arsenal.primary !== null) : null;
+    const action = item && inPickupRange(state, item, PICKUP_SLACK_M) ? pickupAction(item.kind, this.gear(player)) : null;
     if (!item || !action) {
       player.link?.send(this.loadoutMessage(player));
       return;
@@ -577,6 +690,10 @@ export class Room {
     this.loot.take(id, now);
     if (action === 'ammo') {
       arsenal.addReserve(ammoBoxRounds(arsenal.primary!.weapon));
+    } else if (action === 'grenade') {
+      if (isGrenadeId(item.kind)) player.grenades.push(item.kind);
+    } else if (action === 'medkit') {
+      player.medkits++;
     } else {
       const previous = arsenal.equip(item.gun!, t);
       if (previous) this.loot.drop(previous, item.x, item.y, item.z, now);
@@ -584,14 +701,41 @@ export class Room {
     this.lootDirty = true;
   }
 
-  /** Suelta su arma principal (con la munición que tenga) donde está parado: al morir o al irse. */
-  private dropPrimary(player: ServerPlayer): void {
+  /** Lo que lleva, para las reglas de recoger (shared/pickup.ts). */
+  private gear(player: ServerPlayer): { hasPrimary: boolean; grenades: number; medkits: number } {
+    return { hasPrimary: player.arsenal.primary !== null, grenades: player.grenades.length, medkits: player.medkits };
+  }
+
+  /**
+   * Suelta lo que lleva donde está parado: el arma principal (con su munición) a sus pies y las
+   * granadas y botiquines alrededor, a DROP_SCATTER_M. Al morir o al irse.
+   */
+  private dropGear(player: ServerPlayer): void {
     if (!player.alive || !player.link) return;
-    const gun = player.arsenal.dropPrimary();
-    if (!gun) return;
+    const world = this.options.world;
     const b = player.body;
-    this.loot.drop(gun, b.x, floorBelow(this.options.world, b.x, b.y, b.z), b.z, this.options.now() / 1000);
-    this.lootDirty = true;
+    const now = this.options.now() / 1000;
+    const gun = player.arsenal.dropPrimary();
+    if (gun) this.loot.drop(gun, b.x, floorBelow(world, b.x, b.y, b.z), b.z, now);
+    const extras: LootKind[] = [...player.grenades, ...Array.from({ length: player.medkits }, () => 'medkit' as const)];
+    player.grenades = [];
+    player.medkits = 0;
+    extras.forEach((kind, i) => {
+      const angle = player.yaw + (i * 2 * Math.PI) / extras.length;
+      const spot = this.scatterSpot(b, angle);
+      this.loot.dropItem(kind, spot.x, floorBelow(world, spot.x, spot.y, spot.z), spot.z, now);
+    });
+    if (gun || extras.length > 0) this.lootDirty = true;
+  }
+
+  /** Un punto a DROP_SCATTER_M de los pies hacia `angle`, a la altura de las rodillas; si hay una pared, los pies. */
+  private scatterSpot(b: PlayerBody, angle: number): Vec3 {
+    const from = { x: b.x, y: b.y + 0.3, z: b.z };
+    const dx = -Math.sin(angle);
+    const dz = -Math.cos(angle);
+    const ray = { ox: from.x, oy: from.y, oz: from.z, dx, dy: 0, dz };
+    if (raycastVoxels(this.options.world, ray, DROP_SCATTER_M + 0.2, BLOCK_SOLID)) return from;
+    return { x: from.x + dx * DROP_SCATTER_M, y: from.y, z: from.z + dz * DROP_SCATTER_M };
   }
 
   /** Lo que el sistema de drops necesita de la partida: quién mira desde dónde y qué llevan. */
@@ -636,10 +780,13 @@ export class Room {
       return;
     }
     player.protectedUntil = 0; // disparar cancela la protección
+    player.healEndStep = null; // y el botiquín
     const def = WEAPONS[event.weapon];
     const origin = this.shotOrigin(state, event.origin);
-    // La dispersión nunca menor que la del arma apuntando y sin bloom en ese estado de movimiento.
-    const minSpread = spreadDeg(def, { speedMS: state.speedMS, onGround: state.onGround, crouching: state.crouching, aim: 1, bloomDeg: 0 });
+    // La dispersión nunca menor que la del arma apuntando y sin bloom en ese estado de movimiento
+    // (aturdido: con el extra del balanceo de la mira).
+    const extraDeg = findStatus(player.status, 'stunned') ? STUN_SPREAD_DEG : 0;
+    const minSpread = spreadDeg(def, { speedMS: state.speedMS, onGround: state.onGround, crouching: state.crouching, aim: 1, bloomDeg: 0, extraDeg });
     const viewTick = Math.min(Math.max(event.tick, this.tick - LAG_COMP_MAX_TICKS), this.history.latestTick);
     const targets: HitTarget[] = [];
     for (const other of this.players.values()) {
@@ -669,6 +816,70 @@ export class Room {
     }
   }
 
+  // ── Granadas, botiquines y estados ────────────────────────────────
+
+  /**
+   * Lanzar una granada que lleva (no más seguido que GRENADE_THROW_COOLDOWN_S): sale de los ojos
+   * del comando (los que dice el cliente, si están cerca) hacia donde apuntaba. Si no la tiene, se
+   * ignora: el inventario del snapshot corrige al cliente.
+   */
+  private throwGrenade(player: ServerPlayer, event: ThrowMessage, state: StepState, t: number): void {
+    const index = player.grenades.indexOf(event.kind);
+    if (index < 0 || t - player.lastThrowS < GRENADE_THROW_COOLDOWN_S - 1e-6) return;
+    player.grenades.splice(index, 1);
+    player.lastThrowS = t;
+    player.protectedUntil = 0;
+    player.healEndStep = null;
+    const origin = this.shotOrigin(state, event.origin);
+    this.grenades.throw(this.grenadeEffects, player.id, event.kind, origin, event.yaw, event.pitch, event.soft);
+  }
+
+  /** Empieza a usar un botiquín (si tiene, y si le sirve: herido o con algún estado que se cura). */
+  private startMedkit(player: ServerPlayer, event: MedkitMessage, state: StepState): void {
+    if (player.medkits <= 0 || player.healEndStep !== null) return;
+    if (player.hp >= PLAYER_HP && !player.status.some((s) => STATUSES[s.id].curable)) return;
+    player.healEndStep = Math.max(state.steps, player.steps - (player.ack - event.seq)) + Math.round(MEDKIT_USE_S * PHYSICS_HZ);
+  }
+
+  /** Terminó de usar el botiquín: +MEDKIT_HEAL de vida y sin estados alterados. */
+  private finishMedkit(player: ServerPlayer): void {
+    player.healEndStep = null;
+    if (player.medkits <= 0) return;
+    player.medkits--;
+    player.hp = Math.min(PLAYER_HP, player.hp + MEDKIT_HEAL);
+    cureStatuses(player.status);
+  }
+
+  /** Un jugador al que una granada le puede poner un estado (vivo, conectado y sin protección). */
+  private affectable(playerId: number): ServerPlayer | null {
+    const player = this.players.get(playerId);
+    if (!player?.link || !player.alive || this.options.now() < player.protectedUntil) return null;
+    return player;
+  }
+
+  private grenadeTargets(): GrenadeTarget[] {
+    const targets: GrenadeTarget[] = [];
+    for (const p of this.players.values()) {
+      if (!p.link || !p.alive) continue;
+      const b = p.body;
+      targets.push({ id: p.id, x: b.x, y: b.y, z: b.z, crouching: b.crouching, yaw: p.yaw, pitch: p.pitch, nightVision: p.nightVision });
+    }
+    return targets;
+  }
+
+  /** Corre los estados de cada uno un tick y aplica su daño (la baja es de quien lanzó la granada). */
+  private stepStatuses(): void {
+    const dt = TICK_MS / 1000;
+    for (const p of this.players.values()) {
+      if (!p.link || !p.alive || p.status.length === 0) continue;
+      for (const hurt of stepStatuses(p.status, dt, { inWater: p.body.inWater })) {
+        const attacker = this.players.get(hurt.sourceId) ?? null;
+        this.damage(p, hurt.amount, attacker, hurt.status === 'poisoned' ? 'poison' : 'incendiary', false, { overTime: true, from: p.body });
+        if (!p.alive) break;
+      }
+    }
+  }
+
   /**
    * Origen del disparo: los ojos que vio el cliente (cámara suavizada), si no se alejan más de
    * FIRE_ORIGIN_TOLERANCE_M de los del servidor (si no, se acercan hasta ese límite) y no hay una
@@ -691,27 +902,38 @@ export class Room {
    * Le hace daño a `victim` (no si está muerto o protegido). Devuelve cuánto le quitó y si lo
    * mató. `attacker` null = nadie (caída).
    */
-  private damage(victim: ServerPlayer, amount: number, attacker: ServerPlayer | null, cause: DamageCause, head: boolean): { dealt: number; killed: boolean } | null {
+  private damage(
+    victim: ServerPlayer,
+    amount: number,
+    attacker: ServerPlayer | null,
+    cause: DamageCause,
+    head: boolean,
+    options: DamageOptions = {},
+  ): { dealt: number; killed: boolean } | null {
     if (!victim.alive || this.options.now() < victim.protectedUntil) return null;
     const dealt = Math.min(Math.round(amount), victim.hp);
     if (dealt <= 0) return null;
     victim.hp -= dealt;
+    // Un golpe interrumpe el botiquín (no se gasta); el veneno o el fuego no, si no nunca se curaría.
+    if (!options.overTime) victim.healEndStep = null;
     if (attacker && attacker !== victim) {
       attacker.stats.damage += dealt;
       victim.ledger.set(attacker.id, (victim.ledger.get(attacker.id) ?? 0) + dealt);
       this.scoreDirty = true;
     }
-    const from = attacker ?? victim;
-    victim.link?.send({ t: 'hurt', attacker: attacker?.id ?? 0, x: from.body.x, z: from.body.z, damage: dealt, hp: victim.hp, cause });
+    const from = options.from ?? (attacker ?? victim).body;
+    victim.link?.send({ t: 'hurt', attacker: attacker?.id ?? 0, x: from.x, z: from.z, damage: dealt, hp: victim.hp, cause });
     const killed = victim.hp <= 0;
     if (killed) this.kill(victim, attacker, cause, head);
     return { dealt, killed };
   }
 
   private kill(victim: ServerPlayer, killer: ServerPlayer | null, cause: DamageCause, headshot: boolean): void {
-    // Suelta su arma principal donde cayó (con la munición que le quedaba).
-    this.dropPrimary(victim);
+    // Suelta lo que llevaba donde cayó: el arma (con la munición que le quedaba), granadas y botiquines.
+    this.dropGear(victim);
     victim.alive = false;
+    victim.status = [];
+    victim.healEndStep = null;
     victim.hp = 0;
     victim.respawnAt = this.options.now() + RESPAWN_S * 1000;
     victim.protectedUntil = 0;
@@ -744,6 +966,10 @@ export class Room {
     player.alive = true;
     player.protectedUntil = this.options.now() + SPAWN_PROTECTION_S * 1000;
     player.arsenal = new Arsenal();
+    player.grenades = [];
+    player.medkits = 0;
+    player.status = [];
+    player.healEndStep = null;
     player.queue = [];
     player.events = [];
     player.trail = [];
@@ -807,14 +1033,20 @@ export class Room {
     const players: RemotePlayerState[] = [];
     for (const other of this.players.values()) {
       if (other === player || !other.link) continue;
-      if (Math.hypot(other.body.x - player.body.x, other.body.z - player.body.z) > INTEREST_RADIUS_M) continue;
-      players.push(remoteState(other, now));
+      // Revelado por un sensor: se le envía a quien tiene derecho a verlo aunque esté lejos.
+      const revealed = isRevealedTo(other, player);
+      if (!revealed && Math.hypot(other.body.x - player.body.x, other.body.z - player.body.z) > INTEREST_RADIUS_M) continue;
+      players.push(remoteState(other, now, revealed));
     }
-    const me = {
+    const me: SelfState = {
       hp: player.hp,
       dead: !player.alive,
       respawnS: player.alive ? 0 : Math.max(0, (player.respawnAt - now) / 1000),
       protectedS: player.alive ? Math.max(0, (player.protectedUntil - now) / 1000) : 0,
+      grenades: [...player.grenades],
+      medkits: player.medkits,
+      healingS: player.healEndStep === null ? 0 : Math.max(0, (player.healEndStep - player.steps) / PHYSICS_HZ),
+      status: player.status.map((s) => ({ id: s.id, remainingS: s.remainingS, strength: s.strength })),
     };
     return { t: 'snapshot', tick: this.tick, ack: player.ack, you: player.body, me, players };
   }
@@ -868,6 +1100,10 @@ export class Room {
     active: WeaponSlot;
     primary: { weapon: WeaponId; mag: number; reserve: number } | null;
     rejected: Partial<Record<FireRejection, number>>;
+    grenades: GrenadeId[];
+    medkits: number;
+    status: StatusEffect[];
+    healing: boolean;
   } | null {
     const p = this.players.get(playerId);
     if (!p) return null;
@@ -886,7 +1122,22 @@ export class Room {
       active: p.arsenal.active,
       primary: p.arsenal.primary ? { ...p.arsenal.primary } : null,
       rejected: { ...p.rejected },
+      grenades: [...p.grenades],
+      medkits: p.medkits,
+      status: p.status.map((s) => ({ ...s })),
+      healing: p.healEndStep !== null,
     };
+  }
+
+  /** Granadas en vuelo y zonas activas (pruebas). */
+  debugGrenades(): { live: number; zones: number } {
+    return { live: this.grenades.liveCount, zones: this.grenades.zoneCount };
+  }
+
+  /** Le pone un estado a mano (pruebas). */
+  debugApplyStatus(playerId: number, id: StatusEffect['id'], durationS: number, sourceId: number, strength = 1): void {
+    const p = this.players.get(playerId);
+    if (p) applyStatus(p.status, id, durationS, sourceId, strength);
   }
 
   /** Lo que hay en el piso (pruebas). */
@@ -906,7 +1157,18 @@ export class Room {
   }
 }
 
-function remoteState(p: ServerPlayer, now: number): RemotePlayerState {
+/**
+ * ¿`viewer` ve a `target` a través de las paredes? Revelado por un sensor: lo ve quien lo lanzó; si
+ * se reveló a sí mismo (estaba en el radio de su propio sensor), lo ven los demás.
+ */
+function isRevealedTo(target: ServerPlayer, viewer: ServerPlayer): boolean {
+  if (!target.alive) return false;
+  const effect = findStatus(target.status, 'revealed');
+  if (!effect) return false;
+  return effect.sourceId === target.id ? viewer !== target : viewer.id === effect.sourceId;
+}
+
+function remoteState(p: ServerPlayer, now: number, revealed: boolean): RemotePlayerState {
   const b = p.body;
   let flags = 0;
   if (b.crouching) flags |= PlayerFlag.crouching;
@@ -918,5 +1180,9 @@ function remoteState(p: ServerPlayer, now: number): RemotePlayerState {
   if (p.walking) flags |= PlayerFlag.walking;
   if (!p.alive) flags |= PlayerFlag.dead;
   else if (now < p.protectedUntil) flags |= PlayerFlag.protected;
+  if (findStatus(p.status, 'burning')) flags |= PlayerFlag.burning;
+  if (findStatus(p.status, 'slowed')) flags |= PlayerFlag.slowed;
+  if (p.healEndStep !== null) flags |= PlayerFlag.healing;
+  if (revealed) flags |= PlayerFlag.revealed;
   return { id: p.id, x: b.x, y: b.y, z: b.z, yaw: p.yaw, pitch: p.pitch, flags };
 }

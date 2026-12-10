@@ -1,4 +1,4 @@
-import { Group, Vector3, type PerspectiveCamera } from 'three';
+import { BoxGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Vector3, type PerspectiveCamera } from 'three';
 import { BLOCK_OPAQUE } from '@cybershoot/shared/blocks';
 import { aimDirection } from '@cybershoot/shared/combat';
 import {
@@ -16,7 +16,7 @@ import { raycastVoxels } from '@cybershoot/shared/raycast';
 import { FootstepTracker, type StepSound } from '../audio/footsteps';
 import { RemoteTrack, ServerClock } from '../net/interpolation';
 import type { Character, CharacterFactory } from '../render/characters';
-import { ACTOR_LIGHT, AUDIO_STYLE, COMBAT_FEEL, NAME_TAG_STYLE } from '../render/style';
+import { ACTOR_LIGHT, AUDIO_STYLE, COMBAT_FEEL, NAME_TAG_STYLE, STATUS_STYLE } from '../render/style';
 import { inDarkZone } from '../world/darkness';
 
 // Los demás jugadores de la sala: un personaje por jugador, dibujado INTERP_DELAY_MS en el
@@ -24,6 +24,8 @@ import { inDarkZone } from '../world/darkness';
 // mueve, y su nombre encima (solo si se lo ve: los nombres no atraviesan paredes). También da
 // sus hitboxes tal como se dibujan (el servidor rebobina a ese mismo momento para validar los
 // disparos), sus pasos y el momento en que caen (cuando la baja llega a lo que se dibuja).
+// Revelado por un sensor (el servidor solo lo marca para quien tiene derecho a verlo), se ve
+// su silueta roja a través de las paredes.
 
 /** Los blancos de jugadores van con id negativo: los positivos son los muñecos de prueba. */
 export function remoteTargetId(playerId: number): number {
@@ -56,13 +58,21 @@ interface Avatar {
   /** Lo dibujado ya estaba muerto (para saber cuándo cae). */
   dead: boolean;
   hitFlashS: number;
+  /** Silueta roja que se ve a través de las paredes (revelado por un sensor). */
+  ghost: LineSegments;
 }
+
+// Silueta del revelado: cuerpo y cabeza en cajas de contorno, sin prueba de profundidad.
+const GHOST_BODY = new EdgesGeometry(new BoxGeometry(0.62, 1.35, 0.38).translate(0, 0.72, 0));
+const GHOST_MATERIAL = new LineBasicMaterial({ color: STATUS_STYLE.revealed, depthTest: false, depthWrite: false, transparent: true });
 
 export interface RemoteEvents {
   /** Un paso de otro jugador, en sus pies. */
   onFootstep(pos: Vector3, step: StepSound): void;
   /** Lo que se dibuja de otro jugador acaba de morir (estallido del color de sus neones). */
   onDeath(feet: Vector3, color: string): void;
+  /** Cada cuadro, para sus efectos de estado (brasas, hielo, curándose): `flags` del snapshot. */
+  onAura(feet: Vector3, flags: number, dt: number): void;
 }
 
 export class RemotePlayers {
@@ -145,6 +155,7 @@ export class RemotePlayers {
       const stale = renderTick === null || renderTick - avatar.track.lastTick > STALE_TICKS;
       const root = avatar.character.root;
       avatar.pose = null;
+      avatar.ghost.visible = false;
       if (!state || stale) {
         root.visible = false;
         avatar.tag.hidden = true;
@@ -166,6 +177,14 @@ export class RemotePlayers {
       avatar.dead = false;
       root.visible = true;
       root.position.set(state.x, state.y, state.z);
+      if ((state.flags & PlayerFlag.revealed) !== 0) {
+        avatar.ghost.visible = true;
+        avatar.ghost.position.set(state.x, state.y, state.z);
+        avatar.ghost.rotation.y = state.yaw;
+        avatar.ghost.scale.y = (state.flags & PlayerFlag.crouching) !== 0 ? PLAYER_CROUCH_HEIGHT_M / PLAYER_HEIGHT_M : 1;
+        GHOST_MATERIAL.opacity = 0.6 + 0.4 * Math.sin(this.elapsedS * 8);
+      }
+      this.events.onAura(this.feet.set(state.x, state.y, state.z), state.flags, dt);
       // Velocidad medida entre cuadros (para el paso de la animación).
       if (avatar.last && dt > 0) {
         const horizontal = Math.hypot(state.x - avatar.last.x, state.z - avatar.last.z) / dt;
@@ -275,6 +294,11 @@ export class RemotePlayers {
     const character = this.factory.create(info.color);
     character.root.visible = false;
     this.root.add(character.root);
+    const ghost = new LineSegments(GHOST_BODY, GHOST_MATERIAL);
+    ghost.visible = false;
+    ghost.renderOrder = 10;
+    ghost.frustumCulled = false;
+    this.root.add(ghost);
     const tag = document.createElement('div');
     tag.className = 'name-tag';
     tag.textContent = info.name; // siempre como texto, nunca como HTML
@@ -295,10 +319,12 @@ export class RemotePlayers {
       pose: null,
       dead: false,
       hitFlashS: 0,
+      ghost,
     };
   }
 
   private removeAvatar(avatar: Avatar): void {
+    this.root.remove(avatar.ghost);
     avatar.character.dispose();
     avatar.tag.remove();
   }

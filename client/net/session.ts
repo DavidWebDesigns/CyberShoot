@@ -1,8 +1,11 @@
 import type { InputCommand } from '@cybershoot/shared/playerCommand';
 import type {
+  BlastMessage,
   CombatMessage,
+  DevGiveMessage,
   DropsMessage,
   ErrorMessage,
+  GrenadeMessage,
   HitMessage,
   HurtMessage,
   KillMessage,
@@ -50,6 +53,10 @@ export interface CombatEvents {
   onDrops(drops: DropsMessage): void;
   /** El servidor rechazó una recogida: las armas como él las tiene. */
   onLoadout(loadout: LoadoutMessage): void;
+  /** Una granada en vuelo (lanzada ahora, o al entrar las que ya volaban). */
+  onGrenade(grenade: GrenadeMessage): void;
+  /** Una granada explotó (o el humo, el charco o el fuego que siguen activos al entrar). */
+  onBlast(blast: BlastMessage): void;
 }
 
 export interface SessionEvents extends CombatEvents {
@@ -115,6 +122,11 @@ export class GameSession {
     if (this.state.kind === 'playing') this.connection.send(message);
   }
 
+  /** Herramienta de prueba (salas de práctica): una granada o un botiquín. */
+  sendDevGive(kind: DevGiveMessage['kind']): void {
+    if (this.state.kind === 'playing') this.connection.send({ t: 'devGive', kind });
+  }
+
   private sendJoin(code: string, profile: Profile): void {
     const token = sessionStorage.getItem(TOKEN_KEY(code));
     this.connection.send({ t: 'joinRoom', code, name: profile.name, color: profile.color, token });
@@ -168,6 +180,12 @@ export class GameSession {
         break;
       case 'loadout':
         if (s.kind === 'playing') this.events.onLoadout(message);
+        break;
+      case 'grenade':
+        if (s.kind === 'playing') this.events.onGrenade(message);
+        break;
+      case 'blast':
+        if (s.kind === 'playing') this.events.onBlast(message);
         break;
       case 'error':
         if (s.kind === 'idle') break;

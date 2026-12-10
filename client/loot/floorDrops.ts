@@ -1,7 +1,8 @@
 import { Group, type Vector3 } from 'three';
 import type { MapDef } from '@cybershoot/shared/maps/mapDef';
-import { inPickupRange, nearestPickup, type FloorItem, type PickupChoice } from '@cybershoot/shared/pickup';
-import { WEAPONS, type WeaponId } from '@cybershoot/shared/weapons';
+import { GRENADE_MAX_CARRY, MEDKIT_MAX_CARRY } from '@cybershoot/shared/constants';
+import { inPickupRange, nearestPickup, type FloorItem, type Gear, type PickupChoice } from '@cybershoot/shared/pickup';
+import { GRENADES, isGrenadeId, WEAPONS, type WeaponId } from '@cybershoot/shared/weapons';
 import { DropModels, type DropMesh } from '../render/dropModels';
 import { DROP_STYLE } from '../render/style';
 import { inDarkZone } from '../world/darkness';
@@ -85,14 +86,15 @@ export class FloorDrops {
   }
 
   /** Qué recoger en este cuadro: con E lo más cercano; si no, solo lo que se recoge al pasar. */
-  choose(feet: Feet, hasPrimary: boolean, pressed: boolean): PickupChoice<FloorItem> | null {
-    return nearestPickup(this.visibleItems(), feet, hasPrimary, { onlyAutomatic: !pressed, skip: new Set(this.pending.keys()) });
+  choose(feet: Feet, gear: Gear, pressed: boolean): PickupChoice<FloorItem> | null {
+    return nearestPickup(this.visibleItems(), feet, gear, { onlyAutomatic: !pressed, skip: new Set(this.pending.keys()) });
   }
 
   /** Aviso para el HUD cuando hay algo al alcance que no se recoge solo, o null. */
-  prompt(feet: Feet, primary: WeaponId | null): { text: string; color: string } | null {
+  prompt(feet: Feet, primary: WeaponId | null, gear: Gear): { text: string; color: string } | null {
     const skip = new Set(this.pending.keys());
-    const choice = nearestPickup(this.visibleItems(), feet, primary !== null, { skip });
+    const choice = nearestPickup(this.visibleItems(), feet, gear, { skip });
+    if (choice?.action === 'medkit') return { text: 'E · RECOGER BOTIQUÍN', color: DropModels.color('medkit') };
     if (choice?.action === 'swap' && primary) {
       const kind = choice.item.kind as WeaponId;
       return {
@@ -100,11 +102,14 @@ export class FloorDrops {
         color: DropModels.color(kind),
       };
     }
-    if (!primary) {
-      for (const item of this.visibleItems()) {
-        if (item.kind === 'ammo' && !skip.has(item.id) && inPickupRange(feet, item)) {
-          return { text: 'MUNICIÓN · PRIMERO RECOGE UN ARMA PRINCIPAL', color: DropModels.color('ammo') };
-        }
+    for (const item of this.visibleItems()) {
+      if (skip.has(item.id) || !inPickupRange(feet, item)) continue;
+      if (item.kind === 'ammo' && !primary) return { text: 'MUNICIÓN · PRIMERO RECOGE UN ARMA PRINCIPAL', color: DropModels.color('ammo') };
+      if (isGrenadeId(item.kind) && gear.grenades >= GRENADE_MAX_CARRY) {
+        return { text: `${GRENADES[item.kind].name.toUpperCase()} · YA LLEVAS ${GRENADE_MAX_CARRY} GRANADAS`, color: DropModels.color(item.kind) };
+      }
+      if (item.kind === 'medkit' && gear.medkits >= MEDKIT_MAX_CARRY) {
+        return { text: `BOTIQUÍN · YA LLEVAS ${MEDKIT_MAX_CARRY}`, color: DropModels.color('medkit') };
       }
     }
     return null;

@@ -209,12 +209,95 @@ export const DROP_SIGHT_HEIGHT_M = 0.6;
 export const MAX_SNIPERS_ON_MAP = 2;
 /** Si al tocar la reaparición no hay ningún punto que sirva, se vuelve a intentar a este ritmo (s). */
 export const DROP_RETRY_S = 2;
-/** Lo que suelta un jugador (al morir o al cambiar de arma) desaparece a este tiempo (s). */
+/** Lo que suelta un jugador (al morir o al cambiar de arma; también granadas y botiquines) desaparece a este tiempo (s). */
 export const DROPPED_WEAPON_TTL_S = 30;
 /** Alcance para recoger: distancia horizontal desde el centro de los pies (m). */
 export const PICKUP_RADIUS_M = 1.5;
 /** Margen del servidor sobre ese alcance, por diferencias de predicción (m). */
 export const PICKUP_SLACK_M = 0.5;
+/** Al soltar varias cosas juntas (al morir), las granadas y botiquines quedan en un círculo de este radio (m). */
+export const DROP_SCATTER_M = 0.8;
+
+// ── Granadas (shared/grenades.ts; los números de cada tipo están en GRENADES de shared/weapons.ts) ──
+
+/** Granadas que se cargan como mucho, de cualquier tipo. */
+export const GRENADE_MAX_CARRY = 3;
+/** Paquetes de granadas en el piso a la vez (aparte de las armas). Último en pie usará ~10. */
+export const GRENADE_DROPS_ACTIVE = 5;
+/** Velocidad del lanzamiento normal y del corto y suave (clic derecho mientras se prepara) (m/s). */
+export const GRENADE_THROW_SPEED = 16;
+export const GRENADE_SOFT_THROW_SPEED = 6.5;
+/** La granada sale un poco más arriba de donde apunta la mira (grados): arco natural. */
+export const GRENADE_THROW_LIFT_DEG = 7;
+/** Entre dos lanzamientos (s). */
+export const GRENADE_THROW_COOLDOWN_S = 0.8;
+/** Física de la granada: gravedad (m/s²), rebote (velocidad que conserva al chocar), roce al
+ * rebotar (lo que conserva de lado), freno rodando (1/s) y por debajo de qué velocidad se queda quieta (m/s). */
+export const GRENADE_GRAVITY = 20;
+export const GRENADE_BOUNCE = 0.4;
+export const GRENADE_FRICTION = 0.7;
+export const GRENADE_ROLL_DRAG = 2.5;
+export const GRENADE_REST_SPEED = 0.35;
+/** En el agua: freno (1/s) y velocidad a la que se hunde (m/s). */
+export const GRENADE_WATER_DRAG = 5;
+export const GRENADE_SINK_SPEED = 1;
+/** Una granada que nunca explota (cayó fuera de todo) se borra a este tiempo (s). */
+export const GRENADE_MAX_LIFE_S = 12;
+/** Fragmentación bajo el agua: multiplicador del daño. */
+export const FRAG_WATER_MULT = 0.5;
+/** Aturdido por fragmentación: STUN_MAX_S hasta STUN_NEAR_M, baja a STUN_MIN_S en STUN_FAR_M; más lejos, nada. */
+export const STUN_MIN_S = 2;
+export const STUN_MAX_S = 4;
+export const STUN_NEAR_M = 2;
+export const STUN_FAR_M = 8;
+/** Cegadora: ceguera máxima (s), multiplicador con visión nocturna, y distancia a la que deja de cegar (m). */
+export const FLASH_BLIND_MAX_S = 3;
+export const FLASH_NV_MULT = 2;
+export const FLASH_RANGE_M = 25;
+/** Cegadora: hasta esta distancia ciega de lleno (m); más lejos baja hasta 0 en FLASH_RANGE_M. */
+export const FLASH_FULL_M = 6;
+/** Menos ceguera que esto no se aplica (s). */
+export const FLASH_MIN_BLIND_S = 0.25;
+/** Charco (venenosa) y fuego en el piso (incendiaria): lo que tarda en extenderse (s) y el
+ * escalón más alto por el que baja (m); no sube por paredes. */
+export const PUDDLE_SPREAD_S = 1;
+export const PUDDLE_MAX_DROP_M = 1;
+/** Sensor: pulsos de escaneo y tiempo entre ellos (s). */
+export const SENSOR_PULSES = 3;
+export const SENSOR_PULSE_INTERVAL_S = 1;
+/** Criogénica: velocidad que queda en el centro y en el borde del radio (fracción). */
+export const CRYO_SLOW_NEAR = 0.4;
+export const CRYO_SLOW_FAR = 0.6;
+
+// ── Estados alterados (shared/status.ts) ───────────────────────────
+
+/** Envenenado: daño por segundo pisando el charco y después de salir, y cuánto sigue al salir (s). */
+export const POISON_DPS_IN_CLOUD = 5;
+export const POISON_DPS_AFTER = 3;
+export const POISON_LINGER_S = 5;
+/** Quemado: daño por segundo y duración (s; se renueva en el fuego). El agua lo apaga. */
+export const BURN_DPS = 4;
+export const BURN_S = 4;
+/** Interferencia (pulso EMP) y Revelado (sensor): duración (s). */
+export const INTERFERENCE_S = 5;
+export const REVEALED_S = 5;
+/** Ralentizado (criogénica): duración (s). */
+export const SLOWED_S = 4;
+/** Aturdido: dispersión extra del arma por la mira que se balancea (grados). */
+export const STUN_SPREAD_DEG = 2.5;
+
+// ── Botiquines ──────────────────────────────────────────────────────
+
+/** Vida que cura (sin pasar de PLAYER_HP) y lo que tarda en usarse (s; el daño lo interrumpe y no se gasta). */
+export const MEDKIT_HEAL = 50;
+export const MEDKIT_USE_S = 2;
+/** Botiquines guardados como mucho. */
+export const MEDKIT_MAX_CARRY = 2;
+/** Botiquines activos a la vez en el mapa, y cuándo aparece otro tras recoger uno (s). */
+export const MEDKITS_ACTIVE = 8;
+export const MEDKIT_RESPAWN_S = 45;
+/** Velocidad al moverse mientras se usa (fracción). */
+export const MEDKIT_MOVE_MULT = 0.5;
 
 // ── Visión nocturna (shared/nightVision.ts) ────────────────────────
 

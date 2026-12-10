@@ -39,6 +39,10 @@ export interface WeaponsOverride {
   aim?: boolean;
   /** Sacar un arma (una vez). */
   select?: WeaponSlot;
+  /** No se puede disparar ni apuntar: preparando una granada o usando un botiquín. */
+  busy?: boolean;
+  /** Dispersión extra (grados): aturdido. */
+  extraSpreadDeg?: number;
 }
 
 export class PlayerWeapons {
@@ -74,14 +78,14 @@ export class PlayerWeapons {
     const events = stepLoadout(
       l,
       {
-        trigger: override.trigger ?? (input.isDown('fire') || input.wasPressed('fire')),
-        aim: override.aim ?? input.isDown('aim'),
+        trigger: !override.busy && (override.trigger ?? (input.isDown('fire') || input.wasPressed('fire'))),
+        aim: !override.busy && (override.aim ?? input.isDown('aim')),
         reload: input.wasPressed('reload'),
         select,
         // Bajo el agua no se dispara.
         canFire: !body.headUnderwater,
       },
-      { speedMS: player.horizontalSpeed, onGround: body.onGround || body.onLadder, crouching: body.crouching },
+      { speedMS: player.horizontalSpeed, onGround: body.onGround || body.onLadder, crouching: body.crouching, extraDeg: override.extraSpreadDeg ?? 0 },
       dt,
     );
 
@@ -104,6 +108,7 @@ export class PlayerWeapons {
    */
   pickup(item: FloorItem, action: PickupAction): Gun | null {
     const l = this.loadout;
+    if (action === 'grenade' || action === 'medkit') return null; // van al inventario (client/grenades)
     if (action === 'ammo') {
       if (l.primary) addReserve(l, ammoBoxRounds(l.primary.weapon));
       return null;

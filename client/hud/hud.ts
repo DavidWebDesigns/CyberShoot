@@ -2,6 +2,7 @@ import { MathUtils, Vector3, type PerspectiveCamera } from 'three';
 import type { DamageCause } from '@cybershoot/shared/combat';
 import { NV_BATTERY_S, PLAYER_HP } from '@cybershoot/shared/constants';
 import type { HitPart } from '@cybershoot/shared/hitscan';
+import { isGrenadeId } from '@cybershoot/shared/weapons';
 import { HUD_STYLE } from '../render/style';
 import { causeLabel, type FeedPlayer } from './killFeed';
 
@@ -68,6 +69,8 @@ export interface HudState {
   protectedS: number;
   /** Algo en el piso al alcance que se recoge con E: el texto y el color del arma. */
   pickup: { text: string; color: string } | null;
+  /** Interferencia (EMP): la mira se apaga. */
+  crosshairOff: boolean;
 }
 
 interface HurtIndicator {
@@ -160,10 +163,11 @@ export class Hud {
   showDeath(info: DeathInfo | null): void {
     this.death.hidden = !info;
     if (!info) return;
-    this.deathTitle.textContent = info.killer ? 'ELIMINADO POR' : info.cause === 'fall' ? 'TE CAÍSTE' : 'ELIMINADO';
+    const ownGrenade = !info.killer && info.cause !== null && isGrenadeId(info.cause);
+    this.deathTitle.textContent = info.killer ? 'ELIMINADO POR' : info.cause === 'fall' ? 'TE CAÍSTE' : ownGrenade ? 'TU PROPIA GRANADA' : 'ELIMINADO';
     this.deathKiller.textContent = info.killer?.name ?? '';
     this.deathKiller.style.color = info.killer?.color ?? '';
-    this.deathCause.textContent = info.killer && info.cause ? `[${causeLabel(info.cause)}]${info.headshot ? ' ◎ HEADSHOT' : ''}` : '';
+    this.deathCause.textContent = (info.killer || ownGrenade) && info.cause ? `[${causeLabel(info.cause)}]${info.headshot ? ' ◎ HEADSHOT' : ''}` : '';
   }
 
   /** Quita los indicadores de daño (al morir, al reaparecer o al salir de la sala). */
@@ -188,7 +192,7 @@ export class Hud {
     // Mira: la separación de las líneas es el cono real de dispersión en pantalla.
     const gap = Math.max(CROSSHAIR_MIN_GAP_PX, (Math.tan(MathUtils.degToRad(s.spreadDeg)) / Math.tan(MathUtils.degToRad(s.fovDeg / 2))) * (height / 2));
     this.crosshair.style.setProperty('--gap', `${gap.toFixed(1)}px`);
-    this.crosshair.hidden = s.scoped || s.respawnS !== null;
+    this.crosshair.hidden = s.scoped || s.respawnS !== null || s.crosshairOff;
     this.crosshair.dataset['tone'] = s.nvLevel > 0.5 ? 'nv' : s.brightBehindCrosshair ? 'bright' : 'normal';
     this.scope.hidden = !s.scoped;
 

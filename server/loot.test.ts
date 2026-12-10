@@ -10,7 +10,7 @@ import {
 } from '@cybershoot/shared/constants';
 import { newGun } from '@cybershoot/shared/loadout';
 import { Random } from '@cybershoot/shared/random';
-import { LOOT_TABLE, WEAPONS, type LootKind } from '@cybershoot/shared/weapons';
+import { isWeaponId, LOOT_TABLE, WEAPONS, type LootKind } from '@cybershoot/shared/weapons';
 import { Loot, rollLootKind, type LootContext, type LootItem, type LootPoint } from './loot';
 
 // Drops aleatorios (server/loot.ts): sorteo con semilla, rareza, tope de francotiradores,
@@ -67,7 +67,7 @@ describe('rareza (rollLootKind)', () => {
   });
 
   it('las armas de la tabla son principales (la pistola nunca sale del piso)', () => {
-    for (const entry of LOOT_TABLE) if (entry.kind !== 'ammo') expect(WEAPONS[entry.kind].slot).toBe('primary');
+    for (const entry of LOOT_TABLE) if (entry.kind !== 'ammo') expect(isWeaponId(entry.kind) && WEAPONS[entry.kind].slot).toBe('primary');
   });
 });
 
@@ -83,8 +83,8 @@ describe('drops de la partida (Loot)', () => {
       expect([item.x, item.y, item.z]).toEqual([p.x, p.y, p.z]);
       expect(Math.hypot(p.x - SPAWNS[0]!.x, p.z - SPAWNS[0]!.z)).toBeGreaterThanOrEqual(DROP_MIN_DIST_SPAWN_M);
       expect(item.expiresAt).toBeNull();
-      if (item.kind === 'ammo') expect(item.gun).toBeNull();
-      else expect(item.gun).toEqual(newGun(item.kind));
+      if (isWeaponId(item.kind)) expect(item.gun).toEqual(newGun(item.kind));
+      else expect(item.gun).toBeNull();
     }
   });
 

@@ -28,6 +28,11 @@ export const BUTTON_ACTIONS = [
   'scoreboard',
   /** Recoger del piso, o cambiar la principal por la del piso. */
   'pickup',
+  /** Granadas: elegir el tipo (cicla entre las que hay) y preparar (mantener; al soltar se lanza). */
+  'grenadeNext',
+  'grenadeThrow',
+  /** Usar un botiquín. */
+  'medkit',
   /** Herramienta de prueba: ir al siguiente lugar del mapa. */
   'nextPlace',
   /** Herramienta de desarrollo: alterna entre el jugador y la cámara libre. */

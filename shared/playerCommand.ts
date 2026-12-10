@@ -16,7 +16,8 @@ export const COMMAND_BUTTONS_MASK = 7;
 
 /** Límites que el servidor impone a lo que llega (con valores fuera de rango se recorta). */
 export const PITCH_LIMIT_RAD = (89 * Math.PI) / 180;
-export const SPEED_MULT_MIN = 0.5;
+/** El más lento: criogénica cerca (0.4) × botiquín (0.5) × francotirador (0.9) = 0.18. */
+export const SPEED_MULT_MIN = 0.1;
 
 export interface InputCommand {
   /** Número de secuencia, creciente: el servidor confirma hasta cuál aplicó. */

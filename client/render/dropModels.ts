@@ -1,13 +1,14 @@
 import { Group, Mesh, type BufferGeometry, type ShaderMaterial } from 'three';
-import type { LootKind, WeaponId } from '@cybershoot/shared/weapons';
+import { isGrenadeId, isWeaponId, type LootKind, type WeaponId } from '@cybershoot/shared/weapons';
 import { setActorUniform, type ActorMaterials } from './actorMaterial';
+import { GRENADE_PARTS, MEDKIT_PARTS } from './grenadeModels';
 import { allPieceSets, GUN_MODELS, type GunTone } from './gunModels';
 import { buildParts, type Part } from './lowPoly';
-import { ACTOR_LIGHT, DROP_STYLE, WEAPON_STYLE } from './style';
+import { ACTOR_LIGHT, DROP_STYLE, GRENADE_STYLE, MEDKIT_STYLE, WEAPON_STYLE } from './style';
 
 // Modelos de lo que hay en el piso (docs/arte.md → Armas): una base hexagonal de metal con un
 // anillo de neón del color del arma, y encima el arma (los mismos modelos de gunModels.ts) o la
-// caja de munición, flotando. Las geometrías y los materiales se comparten entre todos los drops
+// caja de munición, la granada o el botiquín, flotando. Las geometrías y los materiales se comparten entre todos los drops
 // del mismo tipo; los de una zona oscura usan los materiales sin luz ambiental (se ven los neones).
 
 const DEG = Math.PI / 180;
@@ -82,7 +83,17 @@ export class DropModels {
   private readonly base = buildParts(baseParts());
   private readonly ring = buildParts(ringParts());
   private readonly floating = new Map<LootKind, [GunTone, BufferGeometry][]>();
-  private readonly solid: Record<Lit, Record<SolidTone, ShaderMaterial> & { base: ShaderMaterial; ammoBox: ShaderMaterial; ammoLid: ShaderMaterial }>;
+  private readonly solid: Record<
+    Lit,
+    Record<SolidTone, ShaderMaterial> & {
+      base: ShaderMaterial;
+      ammoBox: ShaderMaterial;
+      ammoLid: ShaderMaterial;
+      grenade: ShaderMaterial;
+      medkitBox: ShaderMaterial;
+      medkitLid: ShaderMaterial;
+    }
+  >;
   private readonly neon = new Map<LootKind, ShaderMaterial>();
 
   constructor(private readonly materials: ActorMaterials) {
@@ -94,6 +105,9 @@ export class DropModels {
         base: materials.create({ color: DROP_STYLE.base }),
         ammoBox: materials.create({ color: DROP_STYLE.ammoBox }),
         ammoLid: materials.create({ color: DROP_STYLE.ammoLid }),
+        grenade: materials.create({ color: GRENADE_STYLE.body }),
+        medkitBox: materials.create({ color: MEDKIT_STYLE.box }),
+        medkitLid: materials.create({ color: MEDKIT_STYLE.lid }),
       };
       for (const material of Object.values(set)) setActorUniform(material, 'uLight', light);
       return set;
@@ -101,9 +115,22 @@ export class DropModels {
     this.solid = { lit: make(ACTOR_LIGHT.lit), dark: make(ACTOR_LIGHT.dark) };
   }
 
-  /** Color de neón de cada tipo: el del arma, o el de la caja de munición. */
+  /** Color de neón de cada tipo: el del arma, la caja de munición, el tipo de granada o el botiquín. */
   static color(kind: LootKind): string {
-    return kind === 'ammo' ? DROP_STYLE.ammo : WEAPON_STYLE.neon[kind];
+    if (kind === 'ammo') return DROP_STYLE.ammo;
+    if (kind === 'medkit') return MEDKIT_STYLE.neon;
+    if (isGrenadeId(kind)) return GRENADE_STYLE.neon[kind];
+    return WEAPON_STYLE.neon[kind];
+  }
+
+  /** Materiales de una granada en vuelo (con luz ambiental) y su franja de neón. */
+  grenadeMaterials(kind: LootKind): { body: ShaderMaterial; dark: ShaderMaterial; neon: ShaderMaterial } {
+    return { body: this.solid.lit.grenade, dark: this.solid.lit.dark, neon: this.neonMaterial(kind) };
+  }
+
+  /** Geometrías de la granada por tono (las mismas que la del piso). */
+  grenadeGeometries(): [GunTone, BufferGeometry][] {
+    return this.geometries('frag');
   }
 
   create(kind: LootKind, dark: boolean): DropMesh {
@@ -115,11 +142,16 @@ export class DropModels {
     const float = new Group();
     float.position.y = DROP_STYLE.floatM;
     for (const [tone, geometry] of this.geometries(kind)) {
-      const material =
-        tone === 'neon' ? neon : kind === 'ammo' ? (tone === 'metal' ? solid.ammoBox : tone === 'light' ? solid.ammoLid : solid.dark) : solid[tone];
+      let material: ShaderMaterial;
+      if (tone === 'neon') material = neon;
+      else if (kind === 'ammo') material = tone === 'metal' ? solid.ammoBox : tone === 'light' ? solid.ammoLid : solid.dark;
+      else if (kind === 'medkit') material = tone === 'light' ? solid.medkitBox : tone === 'metal' ? solid.medkitLid : solid.dark;
+      else if (isGrenadeId(kind)) material = tone === 'metal' ? solid.grenade : solid.dark;
+      else material = solid[tone];
       float.add(new Mesh(geometry, material));
     }
-    if (kind !== 'ammo') float.scale.setScalar(DROP_STYLE.gunScale);
+    if (isWeaponId(kind)) float.scale.setScalar(DROP_STYLE.gunScale);
+    else if (isGrenadeId(kind)) float.scale.setScalar(DROP_STYLE.grenadeScale);
     root.add(float);
     return { root, float };
   }
@@ -134,13 +166,17 @@ export class DropModels {
   }
 
   private geometries(kind: LootKind): [GunTone, BufferGeometry][] {
-    let list = this.floating.get(kind);
+    // Todas las granadas comparten la geometría (cambia solo el color de la franja).
+    const key: LootKind = isGrenadeId(kind) ? 'frag' : kind;
+    let list = this.floating.get(key);
     if (!list) {
-      list =
-        kind === 'ammo'
-          ? centered((Object.entries(AMMO_BOX) as [GunTone, Part[]][]).map(([tone, parts]) => [tone, buildParts(parts)]))
-          : gunGeometries(kind);
-      this.floating.set(kind, list);
+      const fromParts = (set: Partial<Record<GunTone, Part[]>>): [GunTone, BufferGeometry][] =>
+        (Object.entries(set) as [GunTone, Part[]][]).map(([tone, parts]) => [tone, buildParts(parts)]);
+      if (key === 'ammo') list = centered(fromParts(AMMO_BOX));
+      else if (key === 'medkit') list = centered(fromParts(MEDKIT_PARTS));
+      else if (isGrenadeId(key)) list = fromParts(GRENADE_PARTS); // con la base en y = 0: en vuelo se apoya en el piso
+      else list = gunGeometries(key as WeaponId);
+      this.floating.set(key, list);
     }
     return list;
   }

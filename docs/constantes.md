@@ -147,7 +147,7 @@ Drops (`server/loot.ts`; la rareza es `LOOT_TABLE` en `shared/weapons.ts`, la co
 | `DROP_SIGHT_HEIGHT_M` (altura sobre el piso que no debe ver ningún jugador al reaparecer) | 0.6 |
 | `DROP_RETRY_S` (sin punto válido, vuelve a probar) | 2 |
 | `MAX_SNIPERS_ON_MAP` (en el piso y en las manos) | 2 |
-| `DROPPED_WEAPON_TTL_S` (lo soltado desaparece) | 30 (también granadas y botiquines soltados, fase 7) |
+| `DROPPED_WEAPON_TTL_S` (lo soltado desaparece) | 30 (también granadas y botiquines soltados) |
 | `PICKUP_RADIUS_M` (alcance para recoger, en horizontal) | 1.5 |
 | `PICKUP_SLACK_M` (margen del servidor al validar) | 0.5 |
 | Reserva al recoger un arma principal nueva | 2 cargadores |
@@ -185,34 +185,57 @@ Cómo se ve lo que hay en el piso (base hexagonal, anillo, flotar, girar, parpad
 | Desvanecer kill feed y avisos | 4 s |
 
 ## Granadas
+Cada tipo en `GRENADES` (`shared/weapons.ts`: mecha, radio, duración, daño, si se pega); el resto en `shared/constants.ts`.
+
+| Granada | Mecha | Radio | Duración | Efecto |
+|---|---|---|---|---|
+| Fragmentación | 3 s | 6 m | — | daño 100 → 0 en el radio (`FRAG_WATER_MULT` 0.5 bajo el agua) + Aturdido |
+| Cegadora | 1.5 s | 6 m (ceguera plena hasta `FLASH_FULL_M` 6 m, nada desde `FLASH_RANGE_M` 25 m) | — | Cegado hasta `FLASH_BLIND_MAX_S` 3 s (× `FLASH_NV_MULT` 2 con visión nocturna); menos de `FLASH_MIN_BLIND_S` 0.25 s no se aplica |
+| Humo | 1 s | 5 m | 12 s | tapa la vista |
+| Venenosa (molotov) | al impactar | 4 m (charco) | 8 s | Envenenado |
+| Incendiaria | 2 s | 4 m | 5 s (fuego del piso) | Quemado |
+| Pulso EMP | 2 s | 7 m | — | Interferencia |
+| Sensor | 1 s después de pegarse | 10 m (atraviesa paredes) | `SENSOR_PULSES` 3 pulsos cada `SENSOR_PULSE_INTERVAL_S` 1 s | Revelado |
+| Criogénica | 2 s | 5 m | — | Ralentizado: velocidad `CRYO_SLOW_NEAR` 40 % en el centro → `CRYO_SLOW_FAR` 60 % en el borde |
+
 | Constante | Valor |
 |---|---|
-| `GRENADE_MAX_CARRY` | 3 en total |
-| `GRENADE_DROPS_ACTIVE` | ~5 (Último en pie: ~10) |
-| Fragmentación: mecha / daño / radio | 3 s / 100 → 0 / 6 m |
-| Cegadora: mecha / ceguera máx. | 1.5 s / 3 s (×2 con visión nocturna) |
-| Humo: mecha / radio / duración | 1 s / 5 m / 12 s |
-| Daño de fragmentación bajo el agua | 50 % |
-| Venenosa (molotov): mecha / radio del charco / duración | al impactar / 4 m / 8 s |
-| Pulso EMP: mecha / radio / Interferencia | 2 s / 7 m / 5 s |
-| Sensor: activación / radio / pulsos / Revelado | 1 s / 10 m / 3 / 5 s |
-| Criogénica: mecha / radio / Ralentizado | 2 s / 5 m / 4 s (velocidad 40–60 %) |
-| Incendiaria: mecha / radio / fuego en el piso / Quemado | 2 s / 4 m / 5 s / 4 de daño por s durante 4 s |
-| Suicidio con granada propia | −1 baja |
-| Aturdido por fragmentación | entre 2 y 8 m de la explosión, 2–4 s |
-| Rareza de granadas en drops | fragmentación 22 %, humo 13 %, cegadora 13 %, venenosa 13 %, incendiaria 12 %, criogénica 9 %, pulso 9 %, sensor 9 % |
+| `GRENADE_MAX_CARRY` | 3 en total, de cualquier tipo |
+| `GRENADE_DROPS_ACTIVE` | 5 (Último en pie: ~10) |
+| `GRENADE_THROW_SPEED` / `GRENADE_SOFT_THROW_SPEED` (normal / corto con clic derecho) | 16 / 6.5 m/s |
+| `GRENADE_THROW_LIFT_DEG` (sale un poco más arriba que la mira) | 7° |
+| `GRENADE_THROW_COOLDOWN_S` (entre dos lanzamientos) | 0.8 |
+| `GRENADE_GRAVITY` | 20 m/s² |
+| `GRENADE_BOUNCE` / `GRENADE_FRICTION` (velocidad que conserva al chocar / de lado) | 0.4 / 0.7 |
+| `GRENADE_ROLL_DRAG` / `GRENADE_REST_SPEED` (freno rodando / se queda quieta) | 2.5 /s / 0.35 m/s |
+| `GRENADE_WATER_DRAG` / `GRENADE_SINK_SPEED` | 5 /s / 1 m/s |
+| `GRENADE_MAX_LIFE_S` (se borra si nunca explota) | 12 |
+| `STUN_NEAR_M` / `STUN_FAR_M` / `STUN_MAX_S` / `STUN_MIN_S` (aturdido por fragmentación) | 2 m / 8 m / 4 s / 2 s (4 s hasta 2 m, baja a 2 s en 8 m; más lejos, nada) |
+| `PUDDLE_SPREAD_S` / `PUDDLE_MAX_DROP_M` (charco y fuego: lo que tarda en extenderse / escalón más alto por el que baja) | 1 s / 1 m |
+| Suicidio con granada propia | −1 baja (desde la fase 8, con los modos) |
+| Rareza de granadas en drops (`GRENADE_LOOT_TABLE`) | fragmentación 22 %, humo 13 %, cegadora 13 %, venenosa 13 %, incendiaria 12 %, criogénica 9 %, pulso 9 %, sensor 9 % |
+
+Colores, tamaños y efectos de cada granada: `GRENADE_STYLE` en `client/render/style.ts`.
 
 ## Estados alterados y botiquines
 | Constante | Valor |
 |---|---|
-| `POISON_DPS_IN_CLOUD` / `POISON_DPS_AFTER` | 5 / 3 |
-| `POISON_LINGER_S` | 5 |
+| `POISON_DPS_IN_CLOUD` / `POISON_DPS_AFTER` | 5 / 3 de daño por segundo |
+| `POISON_LINGER_S` | 5 (después de salir del charco) |
+| `BURN_DPS` / `BURN_S` | 4 de daño por segundo / 4 s (se renueva en el fuego; el agua lo apaga) |
+| `INTERFERENCE_S` | 5 |
+| `REVEALED_S` | 5 |
+| `SLOWED_S` | 4 |
+| `STUN_SPREAD_DEG` (dispersión extra del arma aturdido) | 2.5° |
 | `MEDKIT_HEAL` | +50 (máx. 100) |
-| `MEDKIT_USE_S` | 2 (se cancela con daño, no se gasta) |
+| `MEDKIT_USE_S` | 2 (un golpe lo interrumpe y no se gasta; el daño de veneno o fuego no) |
 | `MEDKIT_MAX_CARRY` | 2 |
-| `MEDKITS_ACTIVE` | ~8 (Último en pie: ~15, sin reaparición) |
+| `MEDKITS_ACTIVE` | 8 (Último en pie: ~15, sin reaparición) |
 | `MEDKIT_RESPAWN_S` | 45 |
-| Movimiento al usar botiquín | 50 % |
+| `MEDKIT_MOVE_MULT` (velocidad mientras se usa) | 50 % |
+| `DROP_SCATTER_M` (al morir, granadas y botiquines quedan en un círculo de este radio) | 0.8 |
+
+Cómo se ven los estados en pantalla: `STATUS_STYLE` en `client/render/style.ts`.
 
 ## Estilo (cyberpunk)
 | Constante | Valor |

@@ -20,12 +20,14 @@ interface MapDef {
   beaconSigns: BeaconSign[];        // { text, pos, tint } letreros de neón que se ven desde todo el mapa
   spawns: SpawnPoint[];             // { pos (voxeles, a la altura de los pies), yaw (rad) } puntos de aparición
   weaponSpawnPoints: Vec3[];        // fase 6: puntos candidatos de drops (voxeles, a la altura del piso)
+  medkitPoints: Vec3[];             // fase 7: puntos candidatos de botiquines (igual que los de armas)
 }
 ```
 
 - Los bloques son ids de `shared/blocks.ts` (qué es opaco, recortado tipo reja, o líquido). **Los colores no están en el mapa**: cada id de bloque tiene su color, patrón y brillo en `client/render/style.ts`, y los tintes de luz (`magenta`, `turquoise`, `acid`, `violet`, `cold`) también.
 - **`weaponSpawnPoints` (fase 6):** 49 puntos en el mapa 1 (`WEAPON_SPAWN_POINTS` en `industrialComplex.ts`), cada uno justo sobre el piso (el `y` es la primera capa de aire) y a 15 m o más de todo spawn: 19 en la bodega (pasarela, pasillo oscuro, pasillos entre estanterías, centro, oficina y sótano), la torre de agua (plataforma y base), el pozo y el túnel, el puente del canal, el puente de tuberías, el patio de contenedores, la zona de carga, las bodegas chicas (adentro y en el techo), el depósito, los caminos y 4 fuera del complejo. Una prueba revisa que cada punto tenga piso, aire encima y quede al alcance de un jugador parado ahí. El servidor elige cuáles se activan (docs/jugador-y-armas.md → Drops aleatorios); los modos con área de juego reducida (fase 8) usarán solo los de su área.
-- Se agregan en su fase, cada uno en su documento: `ffaSpawns`, `medkitPoints` (25+), `botWaypoints`, `zoneCenterCandidates`, `hillZones` y `playAreas` por modo.
+- **`medkitPoints` (fase 7):** 23 puntos en el mapa 1 (`MEDKIT_POINTS`), muchos escondidos o en lugares de riesgo: el sótano oscuro, la pasarela y el pasillo oscuro de la bodega, el túnel de drenaje y las repisas bajo el puente, el techo de la bodega chica, lo alto de la torre de agua y entre los contenedores, la subestación y la zona de carga. Una prueba revisa que tengan piso y aire encima y que al menos 8 estén fuera de la bodega. El servidor activa `MEDKITS_ACTIVE` al azar (docs/jugador-y-armas.md → Botiquines). Las granadas no tienen puntos propios: salen en los `weaponSpawnPoints`, en un sorteo aparte del de las armas.
+- Se agregan en su fase, cada uno en su documento: `ffaSpawns`, `botWaypoints`, `zoneCenterCandidates`, `hillZones` y `playAreas` por modo.
 
 Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
 

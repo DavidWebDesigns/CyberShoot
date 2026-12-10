@@ -5,6 +5,7 @@ import {
   DROPPED_WEAPON_TTL_S,
   DROPS_ACTIVE,
   FIRE_ORIGIN_TOLERANCE_M,
+  GRENADE_DROPS_ACTIVE,
   LAG_COMP_MAX_MS,
   PHYSICS_HZ,
   PLAYER_EYE_HEIGHT_M,
@@ -21,7 +22,7 @@ import type { MapDef } from '@cybershoot/shared/maps/mapDef';
 import type { InputCommand } from '@cybershoot/shared/playerCommand';
 import type { ServerMessage } from '@cybershoot/shared/protocol';
 import { VoxelGrid } from '@cybershoot/shared/voxelGrid';
-import { AMMO_BOX_MAGS, WEAPONS, type LootKind, type WeaponId } from '@cybershoot/shared/weapons';
+import { AMMO_BOX_MAGS, isGrenadeId, isWeaponId, WEAPONS, type LootKind, type WeaponId } from '@cybershoot/shared/weapons';
 import { newGun } from '@cybershoot/shared/loadout';
 import { Room, type PlayerLink } from './room';
 
@@ -59,6 +60,7 @@ const testMap: MapDef = {
   ],
   // Drops: lejos de los spawns (a más de 15 m) y de la pared.
   weaponSpawnPoints: [110, 120, 130, 140, 160, 180].flatMap((x) => [20, 40, 58].map((z) => ({ x, y: FLOOR_Y, z }))),
+  medkitPoints: [],
 };
 
 class FakeLink implements PlayerLink {
@@ -460,11 +462,14 @@ describe('drops en la sala (fase 6)', () => {
   it('al entrar llega lo que hay en el piso: DROPS_ACTIVE drops en puntos del mapa, con armas llenas', () => {
     const { a } = duel();
     const items = floor(a);
-    expect(items).toHaveLength(DROPS_ACTIVE);
+    // Aparte, en los mismos puntos y nunca dos en uno, GRENADE_DROPS_ACTIVE paquetes de granada.
+    expect(items.filter((i) => !isGrenadeId(i.kind))).toHaveLength(DROPS_ACTIVE);
+    expect(items.filter((i) => isGrenadeId(i.kind))).toHaveLength(GRENADE_DROPS_ACTIVE);
+    expect(new Set(items.map((i) => `${i.x},${i.z}`)).size).toBe(items.length);
     for (const item of items) {
       expect(item.ttlS).toBe(0);
       expect(item.y).toBeCloseTo(FLOOR_Y * V, 5);
-      if (item.kind !== 'ammo') expect(item).toMatchObject({ mag: newGun(item.kind).mag, reserve: newGun(item.kind).reserve });
+      if (isWeaponId(item.kind)) expect(item).toMatchObject({ mag: newGun(item.kind).mag, reserve: newGun(item.kind).reserve });
     }
   });
 
@@ -574,7 +579,7 @@ describe('drops en la sala (fase 6)', () => {
 
   it('un drop recogido vuelve a aparecer en otro punto del mapa', () => {
     const { room, clock, pump, a, b } = duel();
-    const spawned = room.debugLoot().items.filter((i) => i.point >= 0);
+    const spawned = room.debugLoot().items.filter((i) => i.pool === 0);
     expect(spawned).toHaveLength(DROPS_ACTIVE);
     const target = spawned[0]!;
     a.teleport(target.x, target.y + 0.1, target.z);
@@ -590,7 +595,7 @@ describe('drops en la sala (fase 6)', () => {
     }
     const after = room.debugLoot();
     expect(after.pending).toBe(0);
-    expect(after.items.filter((i) => i.point >= 0)).toHaveLength(DROPS_ACTIVE);
+    expect(after.items.filter((i) => i.pool === 0)).toHaveLength(DROPS_ACTIVE);
     expect(after.items.some((i) => i.point >= 0 && i.id > target.id && i.point === target.point)).toBe(false);
   });
 });

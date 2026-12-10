@@ -60,12 +60,13 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   /net             → conexión WebSocket, sesión de sala (session.ts), predicción e interpolación
   /menu            → menú: nombre, color, crear sala o unirse con código
   /camera          → cámara libre (solo en desarrollo, tecla F)
-  /render          → style.ts, characters.ts, shaders, efectos, arma en primera persona (gunModels.ts, viewmodel.ts), armas en el piso (dropModels.ts)
+  /render          → style.ts, characters.ts, shaders, efectos, arma en primera persona (gunModels.ts, viewmodel.ts), lo del piso (dropModels.ts), granadas y botiquín (grenadeModels.ts)
   /loot            → lo que hay en el piso (floorDrops.ts): dibujarlo, elegir qué recoger y el aviso "E · CAMBIAR"
   /player          → jugador local, armas en la mano y gafas de visión nocturna
+  /grenades        → granadas y botiquines propios (gear.ts) y granadas en pantalla: vuelo, arco con radio y efectos (grenadeView.ts)
   /players         → los demás jugadores: interpolados, sus hitboxes dibujadas, sus pasos y su muerte
   /audio           → sonido con Web Audio: pasos en 3D (footsteps.ts), hitmarker, daño recibido
-  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab)
+  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab), statusHud.ts (granadas, botiquín, estados alterados)
   /world           → mundo voxel en chunks y zonas oscuras
   /training        → muñecos de prueba (solo para probar las armas)
   /public/models   → player.glb, viewmodel.glb, weapons.glb (de Blender)
@@ -80,6 +81,7 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   room.ts          → una sala: jugadores, cola de comandos, combate, muertes y snapshots
   maps.ts          → mapa de colisión, uno por mapa, compartido por las salas
   arsenal.ts       → armas de cada jugador (cadencia, munición, recarga, cambio de arma)
+  grenades.ts      → granadas en vuelo, explosiones y zonas (humo, charco, fuego, sensor): daño y estados
   lagCompensation.ts → historial de posiciones para validar los disparos
   /modes           → un archivo por modo
   loot.ts          → drops aleatorios con semilla: sorteo por rareza, reaparición y lo soltado
@@ -91,7 +93,9 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   protocol.ts      → mensajes cliente↔servidor
   playerCommand.ts → comando de entrada por paso de física (lo aplican cliente y servidor)
   combat.ts        → daño por caída, causas de daño y dirección de la mira
-  pickup.ts        → reglas de recoger del piso (alcance, recoger solo o con E, caja de munición)
+  grenades.ts      → física de las granadas, daño y efectos por distancia, paredes que protegen, charco
+  status.ts        → estados alterados (envenenado, quemado, cegado, aturdido, …) y botiquín
+  pickup.ts        → reglas de recoger del piso (alcance, recoger solo o con E, caja de munición, granadas, botiquines)
   identity.ts      → nombre y color del jugador (validación y separación de colores)
   roomCode.ts      → códigos de sala
   /maps
@@ -114,7 +118,7 @@ Una fase = una sesión de Claude Code = un commit.
 | 4 | ✅ | Multijugador: salas con link y código, nombre y color, predicción, interpolación, maniquí procedural | red-y-salas, personajes | Dos pestañas se ven moverse fluido |
 | 5 | ✅ | Combate en red: daño, headshots, compensación de lag, muerte, reaparición, caídas, pasos 3D, kill feed | red-y-salas, jugador-y-armas, modos (Marcador) | Dos pestañas se pueden matar |
 | 6 | ✅ | Pistola inicial + armas y munición con drops aleatorios + soltar todo al morir | jugador-y-armas | Recoger armas del piso y matarse con ellas |
-| 7 | ⬜ | Granadas (8 tipos, primero las 4 básicas) + estados alterados + botiquines | jugador-y-armas | Lanzar cada granada, sufrir y curar cada estado |
+| 7 | ✅ | Granadas (8 tipos, primero las 4 básicas) + estados alterados + botiquines | jugador-y-armas | Lanzar cada granada, sufrir y curar cada estado |
 | 8 | ⬜ | Sistema de modos + Deathmatch (y por equipos) + bots + pantalla final | modos | Partida a 25 bajas con bots |
 | 9 | ⬜ | Rey de la Colina | modos | La zona rota y suma puntos |
 | 10 | ⬜ | Rondas + espectador: Duelo 1v1 y Eliminación 5v5 | modos | Duelo a 5 rondas y 5v5 con bots |

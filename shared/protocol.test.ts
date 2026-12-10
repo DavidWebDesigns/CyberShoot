@@ -97,7 +97,19 @@ describe('parseServerMessage', () => {
       tick: 120,
       ack: 57,
       you,
-      me: { hp: 75, dead: false, respawnS: 0, protectedS: 1.25 },
+      me: {
+        hp: 75,
+        dead: false,
+        respawnS: 0,
+        protectedS: 1.25,
+        grenades: ['smoke', 'frag', 'frag'],
+        medkits: 1,
+        healingS: 0.5,
+        status: [
+          { id: 'poisoned', remainingS: 4.25, strength: 1 },
+          { id: 'slowed', remainingS: 2, strength: 0.45 },
+        ],
+      },
       players: [{ id: 2, x: 10.12345, y: 6, z: 20.98765, yaw: 1.23456, pitch: -0.5, flags: 3 }],
     };
     const parsed = parseServerMessage(encodeMessage(snapshot));

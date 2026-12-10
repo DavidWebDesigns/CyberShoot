@@ -1,5 +1,5 @@
 import type { DamageCause } from '@cybershoot/shared/combat';
-import { WEAPONS } from '@cybershoot/shared/weapons';
+import { GRENADES, isGrenadeId, WEAPONS } from '@cybershoot/shared/weapons';
 
 // Kill feed (docs/modos.md → Marcador): arriba a la derecha, "asesino [causa] víctima" con el
 // color de cada jugador e icono de headshot. Las bajas donde participas se destacan. Cada línea
@@ -24,9 +24,11 @@ export interface FeedEntry {
   mine: boolean;
 }
 
-/** Texto de la causa: el nombre del arma, o la caída. */
+/** Texto de la causa: el nombre del arma o de la granada, o la caída. */
 export function causeLabel(cause: DamageCause): string {
-  return cause === 'fall' ? 'CAÍDA' : WEAPONS[cause].name.toUpperCase();
+  if (cause === 'fall') return 'CAÍDA';
+  if (isGrenadeId(cause)) return `GRANADA ${GRENADES[cause].name.toUpperCase()}`;
+  return WEAPONS[cause].name.toUpperCase();
 }
 
 export class KillFeed {

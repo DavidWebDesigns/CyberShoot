@@ -12,7 +12,7 @@ import {
 import { newGun, type Gun } from '@cybershoot/shared/loadout';
 import type { FloorItem } from '@cybershoot/shared/pickup';
 import { Random } from '@cybershoot/shared/random';
-import { LOOT_TABLE, type LootKind } from '@cybershoot/shared/weapons';
+import { isWeaponId, LOOT_TABLE, type LootEntry, type LootKind } from '@cybershoot/shared/weapons';
 
 // Drops aleatorios (docs/jugador-y-armas.md → Drops aleatorios). El servidor decide qué hay en el
 // piso: al empezar la partida activa DROPS_ACTIVE puntos al azar de los candidatos del mapa y
@@ -20,6 +20,10 @@ import { LOOT_TABLE, type LootKind } from '@cybershoot/shared/weapons';
 // Cuando alguien recoge uno, entre DROP_RESPAWN_MIN_S y DROP_RESPAWN_MAX_S después aparece otro en
 // otro punto libre, nunca a la vista de un jugador ni cerca de él o de un spawn. Lo que sueltan los
 // jugadores (al morir o al cambiar de arma) desaparece a los DROPPED_WEAPON_TTL_S.
+//
+// Hay grupos de drops con sus propios puntos, cantidad activa, tabla de rareza y reaparición: el
+// principal (armas y munición) y, aparte, los paquetes de granadas y los botiquines (fase 7). Un
+// punto nunca tiene dos cosas a la vez, aunque dos grupos compartan la lista de puntos.
 //
 // Todo el azar sale de un generador con la semilla de la partida: con la misma semilla y lo mismo
 // pasando en la partida, los drops salen iguales (para depurar). Tiempos en segundos del reloj de
@@ -40,20 +44,37 @@ export interface LootItem {
   z: number;
   /** Un arma: su munición. La caja de munición: null. */
   gun: Gun | null;
-  /** Índice del punto candidato donde salió, o -1 si lo soltó un jugador. */
+  /** Grupo y punto candidato donde salió, o -1 si lo soltó un jugador. */
+  pool: number;
   point: number;
   /** Lo soltó un jugador: cuándo desaparece (s). null = no desaparece. */
   expiresAt: number | null;
 }
 
-export interface LootOptions {
-  seed: number;
+/** Un grupo de drops: dónde, cuántos a la vez, qué sale y cuándo reaparece. */
+export interface LootPoolOptions {
   /** Puntos candidatos (m), ya apoyados en el piso. */
   points: readonly LootPoint[];
-  /** Puntos de aparición de los jugadores (m): ningún candidato a menos de DROP_MIN_DIST_SPAWN_M. */
-  spawns: readonly LootPoint[];
   /** Drops activos a la vez. */
   active: number;
+  /** Qué sale y con qué rareza (por defecto LOOT_TABLE: armas y munición). */
+  table?: readonly LootEntry[];
+  /** Al recoger uno, otro aparece entre estos tiempos (s; por defecto DROP_RESPAWN_MIN_S–MAX_S). */
+  respawnS?: readonly [number, number];
+}
+
+/** El grupo principal (armas y munición) y, en `pools`, los demás (granadas, botiquines). */
+export interface LootOptions extends LootPoolOptions {
+  seed: number;
+  /** Puntos de aparición de los jugadores (m): ningún candidato a menos de DROP_MIN_DIST_SPAWN_M. */
+  spawns: readonly LootPoint[];
+  pools?: readonly LootPoolOptions[];
+}
+
+interface Pool {
+  options: LootPoolOptions;
+  /** Índices de los puntos que sirven (lejos de los spawns). */
+  candidates: number[];
 }
 
 /** Lo que el sistema de drops necesita saber de la partida en cada momento. */
@@ -67,9 +88,9 @@ export interface LootContext {
 }
 
 /** Sortea qué sale según la rareza; lo que llegó a su tope en el mapa (`onMap`) no sale. */
-export function rollLootKind(rng: Random, onMap: (kind: LootKind) => number): LootKind {
-  const limited = LOOT_TABLE.filter((entry) => entry.maxOnMap === undefined || onMap(entry.kind) < entry.maxOnMap);
-  const allowed = limited.length > 0 ? limited : LOOT_TABLE;
+export function rollLootKind(rng: Random, onMap: (kind: LootKind) => number, table: readonly LootEntry[] = LOOT_TABLE): LootKind {
+  const limited = table.filter((entry) => entry.maxOnMap === undefined || onMap(entry.kind) < entry.maxOnMap);
+  const allowed = limited.length > 0 ? limited : table;
   const total = allowed.reduce((sum, entry) => sum + entry.weight, 0);
   let roll = rng.next() * total;
   for (const entry of allowed) {
@@ -84,18 +105,17 @@ export class Loot {
   private readonly rng: Random;
   private readonly items = new Map<number, LootItem>();
   private nextId = 1;
-  /** Índices de los puntos que sirven (lejos de los spawns). */
-  private readonly candidates: number[];
-  /** Reapariciones pendientes: cuándo toca y qué punto quedó libre (para no repetirlo). */
-  private readonly pending: { at: number; vacated: number }[] = [];
+  private readonly pools: Pool[];
+  /** Reapariciones pendientes: cuándo toca, de qué grupo y qué punto quedó libre (para no repetirlo). */
+  private readonly pending: { at: number; pool: number; vacated: number }[] = [];
 
-  constructor(private readonly options: LootOptions) {
+  constructor(options: LootOptions) {
     this.seed = options.seed;
     this.rng = new Random(options.seed);
-    this.candidates = [];
-    options.points.forEach((p, i) => {
-      if (options.spawns.every((s) => Math.hypot(p.x - s.x, p.z - s.z) >= DROP_MIN_DIST_SPAWN_M)) this.candidates.push(i);
-    });
+    this.pools = [options, ...(options.pools ?? [])].map((pool) => ({
+      options: pool,
+      candidates: pool.points.flatMap((p, i) => (options.spawns.every((s) => Math.hypot(p.x - s.x, p.z - s.z) >= DROP_MIN_DIST_SPAWN_M) ? [i] : [])),
+    }));
   }
 
   /** Lo que hay en el piso ahora. */
@@ -112,15 +132,23 @@ export class Loot {
     return this.pending.length;
   }
 
-  /** Empieza la partida: activa `active` puntos al azar y sortea qué sale en cada uno. */
+  /** Empieza la partida: en cada grupo activa `active` puntos libres al azar y sortea qué sale en cada uno. */
   start(context: LootContext): void {
-    const order = [...this.candidates];
-    // Fisher-Yates con el generador de la partida.
-    for (let i = order.length - 1; i > 0; i--) {
-      const j = this.rng.int(0, i);
-      [order[i], order[j]] = [order[j]!, order[i]!];
-    }
-    for (const point of order.slice(0, this.options.active)) this.spawnAt(point, context);
+    this.pools.forEach((pool, index) => {
+      const order = [...pool.candidates];
+      // Fisher-Yates con el generador de la partida.
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = this.rng.int(0, i);
+        [order[i], order[j]] = [order[j]!, order[i]!];
+      }
+      let placed = 0;
+      for (const point of order) {
+        if (placed >= pool.options.active) break;
+        if (!this.isFree(pool.options.points[point]!)) continue;
+        this.spawnAt(index, point, context);
+        placed++;
+      }
+    });
   }
 
   /**
@@ -138,12 +166,12 @@ export class Loot {
     }
     for (const entry of this.pending) {
       if (now < entry.at) continue;
-      const point = this.pickRespawnPoint(entry.vacated, context);
+      const point = this.pickRespawnPoint(entry.pool, entry.vacated, context);
       if (point === null) {
         entry.at = now + DROP_RETRY_S;
         continue;
       }
-      this.spawnAt(point, context);
+      this.spawnAt(entry.pool, point, context);
       entry.at = Infinity;
       changed = true;
     }
@@ -159,20 +187,30 @@ export class Loot {
     const item = this.items.get(id);
     if (!item) return null;
     this.items.delete(id);
-    if (item.point >= 0) this.pending.push({ at: now + this.rng.range(DROP_RESPAWN_MIN_S, DROP_RESPAWN_MAX_S), vacated: item.point });
+    if (item.point >= 0) {
+      const [min, max] = this.pools[item.pool]!.options.respawnS ?? [DROP_RESPAWN_MIN_S, DROP_RESPAWN_MAX_S];
+      this.pending.push({ at: now + (max > min ? this.rng.range(min, max) : min), pool: item.pool, vacated: item.point });
+    }
     return item;
   }
 
   /** Un jugador soltó un arma (con su munición) en (x, y, z): desaparece a los DROPPED_WEAPON_TTL_S. */
   drop(gun: Gun, x: number, y: number, z: number, now: number): LootItem {
-    const item: LootItem = { id: this.nextId++, kind: gun.weapon, x, y, z, gun: { ...gun }, point: -1, expiresAt: now + DROPPED_WEAPON_TTL_S };
+    const item: LootItem = { id: this.nextId++, kind: gun.weapon, x, y, z, gun: { ...gun }, pool: -1, point: -1, expiresAt: now + DROPPED_WEAPON_TTL_S };
+    this.items.set(item.id, item);
+    return item;
+  }
+
+  /** Un jugador soltó una granada o un botiquín en (x, y, z): desaparece a los DROPPED_WEAPON_TTL_S. */
+  dropItem(kind: LootKind, x: number, y: number, z: number, now: number): LootItem {
+    const item: LootItem = { id: this.nextId++, kind, x, y, z, gun: gunFor(kind), pool: -1, point: -1, expiresAt: now + DROPPED_WEAPON_TTL_S };
     this.items.set(item.id, item);
     return item;
   }
 
   /** Pone algo en el piso a mano, sin punto ni vencimiento (pruebas). */
   place(kind: LootKind, x: number, y: number, z: number): LootItem {
-    const item: LootItem = { id: this.nextId++, kind, x, y, z, gun: kind === 'ammo' ? null : newGun(kind), point: -1, expiresAt: null };
+    const item: LootItem = { id: this.nextId++, kind, x, y, z, gun: gunFor(kind), pool: -1, point: -1, expiresAt: null };
     this.items.set(item.id, item);
     return item;
   }
@@ -199,28 +237,33 @@ export class Loot {
     }));
   }
 
-  private spawnAt(point: number, context: LootContext): void {
-    const p = this.options.points[point]!;
-    const kind = rollLootKind(this.rng, (k) => this.countOnMap(k, context));
-    const item: LootItem = { id: this.nextId++, kind, x: p.x, y: p.y, z: p.z, gun: kind === 'ammo' ? null : newGun(kind), point, expiresAt: null };
+  private spawnAt(pool: number, point: number, context: LootContext): void {
+    const { points, table } = this.pools[pool]!.options;
+    const p = points[point]!;
+    const kind = rollLootKind(this.rng, (k) => this.countOnMap(k, context), table);
+    const item: LootItem = { id: this.nextId++, kind, x: p.x, y: p.y, z: p.z, gun: gunFor(kind), pool, point, expiresAt: null };
     this.items.set(item.id, item);
   }
 
+  /** Nada en el piso a menos de PICKUP_RADIUS_M del punto. */
+  private isFree(p: LootPoint): boolean {
+    for (const item of this.items.values()) if (Math.hypot(item.x - p.x, item.y - p.y, item.z - p.z) < PICKUP_RADIUS_M) return false;
+    return true;
+  }
+
   /**
-   * Un punto al azar para una reaparición: libre (nada en el piso a menos de PICKUP_RADIUS_M),
-   * distinto del que quedó libre (si hay otro), a más de DROP_MIN_DIST_PLAYER_M de cada jugador y
-   * fuera de su vista (hasta VIEW_DISTANCE_M; más allá solo hay niebla). null si no hay ninguno.
+   * Un punto al azar del grupo para una reaparición: libre (nada en el piso a menos de
+   * PICKUP_RADIUS_M), distinto del que quedó libre (si hay otro), a más de DROP_MIN_DIST_PLAYER_M
+   * de cada jugador y fuera de su vista (hasta VIEW_DISTANCE_M; más allá solo hay niebla). null si
+   * no hay ninguno.
    */
-  private pickRespawnPoint(vacated: number, context: LootContext): number | null {
-    const free = this.candidates.filter((i) => {
-      const p = this.options.points[i]!;
-      for (const item of this.items.values()) if (Math.hypot(item.x - p.x, item.y - p.y, item.z - p.z) < PICKUP_RADIUS_M) return false;
-      return true;
-    });
+  private pickRespawnPoint(poolIndex: number, vacated: number, context: LootContext): number | null {
+    const { candidates, options } = this.pools[poolIndex]!;
+    const free = candidates.filter((i) => this.isFree(options.points[i]!));
     const others = free.filter((i) => i !== vacated);
     const pool = others.length > 0 ? others : free;
     const valid = pool.filter((i) => {
-      const p = this.options.points[i]!;
+      const p = options.points[i]!;
       const target = { x: p.x, y: p.y + DROP_SIGHT_HEIGHT_M, z: p.z };
       for (const eye of context.eyes) {
         const dist = Math.hypot(eye.x - p.x, eye.z - p.z);
@@ -231,4 +274,9 @@ export class Loot {
     });
     return valid.length > 0 ? this.rng.pick(valid) : null;
   }
+}
+
+/** Un arma nueva para lo que sale en el piso (lo demás no lleva munición). */
+function gunFor(kind: LootKind): Gun | null {
+  return isWeaponId(kind) ? newGun(kind) : null;
 }

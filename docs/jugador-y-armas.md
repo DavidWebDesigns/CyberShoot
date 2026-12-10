@@ -90,29 +90,30 @@ Ocho tipos, pensados para que cada uno tenga un uso táctico claro:
 | **De humo** | Nube a los 1 s | Nube de cubitos grises flotantes de ~5 m de radio durante 12 s. Bloquea la vista, **también con visión nocturna**. Los disparos sí la atraviesan. |
 | **Venenosa (tipo molotov)** | Frasco que se rompe **al impactar** (sin mecha) | Al romperse derrama un **charco tóxico violeta** que se extiende por el piso (~4 m de radio, sigue la forma del suelo y baja por escalones, no sube por paredes) y burbujea soltando vapor durante 8 s. Pisar el charco aplica **Envenenado** (ver Estados alterados). Ideal para bloquear pasillos, puertas y escaleras, o sacar a alguien de un escondite. Se ve con y sin visión nocturna. Si cae en el agua, se diluye y no hace nada. |
 | **De pulso (EMP)** | Pulso a los 2 s | Onda azul eléctrica de ~7 m de radio que aplica **Interferencia** a todos los que alcanza (incluido quien la lanzó si está dentro). No hace daño. Las paredes la bloquean. |
-| **De sensor** | Se pega a la superficie donde cae y escanea a los 1 s | Lanza 3 pulsos de escaneo (uno por segundo) en ~10 m de radio. Los enemigos alcanzados quedan **Revelados**. Se puede destruir disparándole (1 tiro). |
-| **Criogénica** | Explota a los 2 s | Estallido de escarcha de ~5 m de radio que aplica **Ralentizado**, más fuerte cuanto más cerca. No hace daño. En el agua congela la superficie 6 s (se puede caminar encima). |
+| **De sensor** | Se pega a la superficie donde cae y escanea a los 1 s | Lanza 3 pulsos de escaneo (uno por segundo) en ~10 m de radio que **atraviesan paredes**. Los jugadores alcanzados quedan **Revelados**. *Pendiente: poder destruirlo disparándole (1 tiro).* |
+| **Criogénica** | Explota a los 2 s | Estallido de escarcha de ~5 m de radio que aplica **Ralentizado**, más fuerte cuanto más cerca. No hace daño. *Pendiente: en el agua congelar la superficie 6 s (para caminar encima).* |
 | **Incendiaria** | Explota a los 2 s | Llamarada de ~4 m de radio que prende fuego a quien alcanza: aplica **Quemado**. El fuego del piso dura 5 s y vuelve a quemar a quien lo pise. Meterse al agua apaga el fuego. |
 
 **Cómo se consiguen:** no se empieza con granadas. Aparecen en el mapa como drops propios (paquetes de 1 granada) en puntos aleatorios, aparte de las armas (`GRENADE_DROPS_ACTIVE`). Se puede cargar **máximo 3 granadas en total**, de cualquier combinación. Al morir se sueltan junto con el arma.
 
 **Cómo se lanzan:**
 - **PC:** tecla **G** para elegir el tipo (cicla entre las que tengas) y **mantener Q** para preparar: se ve la **trayectoria en arco** con el punto de caída y el radio de efecto. Al soltar Q se lanza. Clic derecho mientras preparas = lanzamiento corto y suave (rodando).
-- **Celular:** botón de granada junto al de disparo; mantenerlo muestra el arco, arrastrar para apuntar y soltar para lanzar; tocar el icono pequeño al lado cambia el tipo.
-- Mientras preparas una granada no puedes disparar.
+- **Celular (fase 12):** botón de granada junto al de disparo; mantenerlo muestra el arco, arrastrar para apuntar y soltar para lanzar; tocar el icono pequeño al lado cambia el tipo.
+- Mientras preparas una granada no puedes disparar ni apuntar (el arma baja). Entre dos lanzamientos hay que esperar 0.8 s.
+- El HUD muestra las granadas que llevas (una letra de su color por tipo, la elegida resaltada) y el nombre de la elegida.
 
-**Física:** la granada es un proyectil que simula el servidor (gravedad, rebotes contra los voxeles con pérdida de energía, rueda por el piso, se hunde lento en el agua y en el agua la de fragmentación hace la mitad de daño). El cliente predice la trayectoria para que se vea fluida.
+**Física (`shared/grenades.ts`):** la granada es un proyectil que simula el servidor a 60 pasos por segundo (gravedad, rebotes contra los voxeles con pérdida de energía, rueda por el piso, se hunde lento en el agua y en el agua la de fragmentación hace la mitad de daño). El cliente usa el mismo código: dibuja el arco antes de lanzar, muestra la granada propia al instante y simula las de los demás desde el aviso del servidor (red-y-salas.md). Para el daño, el servidor revisa si hay voxeles entre la explosión y varios puntos del cuerpo (pies, pecho, cabeza): una pared que tapa todo protege por completo. El charco de la venenosa y el fuego de la incendiaria se calculan igual en los dos lados: avanzan por el piso desde donde cayó, bajan escalones de hasta 1 m y no suben paredes.
 
 **Todas las granadas afectan a quien las lanza.** Si no la tiras lo bastante lejos, o te quedas en su radio, te pasa lo mismo que a los demás:
 - Fragmentación: te hace daño y te aturde. Incendiaria: te quema. Venenosa: te envenena si pisas el charco. Criogénica: te ralentiza. Pulso: te deja con interferencia. Cegadora: te ciega si la estás mirando.
 - Sensor: si estás dentro de su radio cuando escanea, **tú quedas revelado para los enemigos**.
 - Humo: no hace daño, pero también te tapa la vista a ti.
 - La trayectoria en arco que se ve al apuntar muestra el **radio de efecto** en el punto de caída, para que sepas si te va a alcanzar.
-- Si mueres por tu propia granada cuenta como suicidio (−1 baja en los modos por puntos). Morir por caída o por la zona también cuenta como suicidio.
+- Si mueres por tu propia granada la pantalla de muerte dice "TU PROPIA GRANADA" y cuenta como suicidio (−1 baja en los modos por puntos, desde la fase 8). Morir por caída o por la zona también cuenta como suicidio.
 
-**Reglas por modo:** en modos por equipos las granadas **no** dañan ni aplican estados a los compañeros, excepto la cegadora, que sí ciega a los aliados (como en Counter-Strike). Al que la lanza siempre le afecta.
+**Reglas por modo (fase 8):** en modos por equipos las granadas **no** dañan ni aplican estados a los compañeros, excepto la cegadora, que sí ciega a los aliados (como en Counter-Strike). Al que la lanza siempre le afecta.
 
-**Visual (estilo de docs/arte.md):** granadas como poliedros low poly con una línea de luz que parpadea más rápido antes de explotar. Explosión = esfera de wireframe que se expande + lluvia de triángulos + onda en el grid del piso. Indicador en el HUD cuando una granada cae cerca de ti (icono con flecha de dirección).
+**Visual (estilo de docs/arte.md):** granadas como prismas octogonales low poly con una franja de luz del color de su tipo que parpadea más rápido en el último segundo. Explosión = esfera de wireframe que se expande + lluvia de triángulos + onda en el piso + un destello de luz. Humo = nube de cubitos grises; venenosa = charco violeta que titila y suelta vapor; incendiaria = piso en llamas; pulso = onda azul con chispas; sensor = pulsos rojos desde el sensor pegado; criogénica = estallido de hielo y escarcha en el piso. Indicador en el HUD cuando una granada va a explotar cerca de ti (hexágono con su letra y una flecha hacia ella).
 
 ## Estados alterados
 
@@ -122,27 +123,29 @@ Sistema genérico en `shared/status.ts`: cada jugador tiene una lista de estados
 |---|---|---|---|---|
 | **Envenenado** | Charco de la venenosa | 5 de daño por segundo mientras lo pisas; al salir sigue 3 por segundo | 5 s después de salir del charco | Sí |
 | **Cegado** | Granada cegadora | Pantalla blanca que se desvanece | hasta 3 s (×2 con visión nocturna) | Sí |
-| **Encandilado** | Luz fuerte con gafas de visión nocturna | Pantalla blanca corta | 0.5–1 s | No (dura muy poco) |
+| **Encandilado** | Luz fuerte con gafas de visión nocturna | Pantalla blanca corta (lo calcula el cliente, fase 3) | 0.5–1 s | No (dura muy poco) |
 | **Aturdido** | Explosión de fragmentación cercana que no te mata (2–8 m) | La cámara tiembla, la mira se balancea sola (más dispersión), y un zumbido apaga el sonido: no oyes pasos | 2–4 s según la distancia | Sí |
-| **Interferencia** | Granada de pulso (EMP) | Pantalla con glitches y líneas de estática, se apagan minimapa y mira, y las **gafas de visión nocturna se apagan y no se pueden encender** | 5 s | Sí |
+| **Interferencia** | Granada de pulso (EMP) | Pantalla con líneas de estática, se apaga la mira (y el minimapa, cuando exista), y las **gafas de visión nocturna se apagan y no se pueden encender** | 5 s | Sí |
 | **Revelado** | Granada de sensor | Tu silueta se ve **a través de las paredes** para el equipo/jugador que lanzó el sensor, con un contorno rojo; tú ves un icono de "detectado" | 5 s | Sí |
 | **Quemado** | Granada incendiaria | 4 de daño por segundo; deja una **estela de brasas brillantes** detrás de ti que te delata (se ve también en visión nocturna) | 4 s (se renueva si sigues en el fuego); meterte al agua lo quita al instante | Sí |
-| **Ralentizado** | Granada criogénica | Te mueves al 50 % (60–40 % según la distancia), saltas menos y tu personaje se cubre de cubitos de hielo; recargar es 30 % más lento | 4 s | Sí |
+| **Ralentizado** | Granada criogénica | Te mueves al 40–60 % según la distancia, los bordes de la pantalla se escarchan y los demás ven cubitos de hielo cayendo de tu personaje. *Pendiente: saltar menos y recargar 30 % más lento* | 4 s | Sí |
 
 - El veneno **sí puede matar**, y la baja es para quien lanzó la granada.
 - Varios charcos no suman veneno: se renueva la duración, no se duplica el daño.
-- Cada estado se ve en el HUD como un icono con su tiempo restante, y en pantalla: veneno = bordes violetas que laten y una leve distorsión; cegado = blanco.
+- Cada estado se ve en el HUD como un icono con su tiempo restante (arriba al centro), y en pantalla: veneno = bordes violetas que laten (*pendiente: una leve distorsión*); cegado = blanco que se desvanece en el último segundo; quemado = brillo naranja que titila; ralentizado = escarcha en los bordes; interferencia = estática. Los demás ven las brasas del quemado, el hielo del ralentizado y chispas verde azuladas en quien usa un botiquín.
+- El servidor manda tus estados en el snapshot (`me.status`), y los que se ven desde afuera (quemado, ralentizado, revelado, curándose) como marcas del jugador (`flags`).
 - Los estados distintos se combinan (puedes estar envenenado y ralentizado a la vez); el mismo estado no se acumula, solo se renueva.
-- **Seguridad del Revelado:** el servidor solo envía la posición a través de paredes a quien tiene derecho a verla, nunca a todos.
+- **Seguridad del Revelado:** el servidor solo envía la posición a través de paredes a quien tiene derecho a verla, nunca a todos: a quien lanzó el sensor (aunque esté lejos), o a todos los demás si quien lo lanzó quedó dentro de su radio.
 - La lista está pensada para crecer después; cada estado nuevo es una entrada en `shared/status.ts`.
 
 ## Botiquines
 
 - **Dónde:** puntos fijos del mapa (`medkitPoints`), muchos **escondidos o en lugares de riesgo**: sótano oscuro, túnel del pozo, debajo del puente, techos, fondo de contenedores, lo alto de la torre. Al empezar la partida se activa una parte al azar (`MEDKITS_ACTIVE`).
 - **Cómo se ven:** caja low poly clara con una **cruz de neón verde azulada** (`#2FD3B0`) que late suave; flota sobre una base hexagonal como las armas, para reconocerla de lejos. (No usar la cruz roja: es un emblema protegido.)
-- **Cómo se usan:** se recogen con E (máximo **2** guardados) y se usan con **H** (celular: botón de botiquín al lado del de granada).
-  - Usarlo toma **2 s** con una animación (`use_medkit`); no puedes disparar mientras tanto, y moverte va al 50 %.
-  - Si recibes daño durante esos 2 s, se interrumpe y **no se gasta**.
+- **Cómo se usan:** se recogen con E (máximo **2** guardados) y se usan con **H** (celular, fase 12: botón de botiquín al lado del de granada).
+  - Usarlo toma **2 s**: el arma baja, se ve una barra de progreso y no puedes disparar ni lanzar; moverte va al 50 % (la animación del personaje, `use_medkit`, llega en la fase 13). Disparar o lanzar una granada lo cancela.
+  - Si recibes un golpe (bala, explosión, caída) durante esos 2 s, se interrumpe y **no se gasta**. El daño del veneno o del fuego no lo interrumpe: así sirve para curarse de ellos.
+  - No se usa si no hace falta (vida llena y sin estados que quitar).
   - Efecto: **+50 de vida** (sin pasar de 100) y **quita todos los estados alterados** que se pueden quitar (todos menos el encandilado).
 - **Reaparición:** cuando alguien recoge uno, a los 45 s aparece otro en un punto al azar de la lista. En Último en pie hay más activos y no reaparecen.
 - Al morir se sueltan los botiquines guardados, junto con el arma y las granadas.

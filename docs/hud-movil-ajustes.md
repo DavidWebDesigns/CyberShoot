@@ -15,6 +15,14 @@
 - Hitmarker + sonido al acertar (llegan con la confirmación del servidor), indicador de dirección de daño (arcos rojos alrededor de la mira que apuntan a quien disparó y se desvanecen en 1.4 s) y borde rojo según el daño
 - Al morir: pantalla con quién te eliminó, el arma, si fue headshot y la cuenta para reaparecer; sin mira ni arma en la mano. Al reaparecer, "PROTEGIDO" con los segundos que quedan.
 - Al eliminar a alguien: "ELIMINASTE A …" abajo al centro
+- **Granadas, botiquines y estados (fase 7, `client/hud/statusHud.ts`):**
+  - Encima del panel del arma: las granadas que llevas (una letra del color de cada tipo con su cantidad, la elegida resaltada), el nombre de la elegida ("FRAGMENTACIÓN · G CAMBIA · Q LANZA"; mientras preparas, "· SUELTA Q") y los botiquines ("✚ 1/2 · H").
+  - Al preparar (mantener Q) se ve el arco de la trayectoria desde la mano y un anillo con el radio de efecto donde caerá, del color de la granada.
+  - Usando un botiquín, una barra "BOTIQUÍN" abajo al centro que se llena en 2 s.
+  - Estados alterados: un icono por estado arriba al centro, con su nombre y tiempo ("VENENO 4.2s", "DETECTADO 3.0s"), y su efecto en pantalla: cegado = blanco (encima de todo), veneno = bordes violetas que laten, quemado = brillo naranja, ralentizado = escarcha en los bordes, interferencia = estática y sin mira, humo = velo gris con la cámara dentro de la nube. Aturdido: la vista tiembla, la mira se abre y el sonido se apaga con un zumbido.
+  - Granada a punto de explotar cerca: un hexágono con su letra que parpadea alrededor de la mira, con una flecha hacia ella.
+  - Avisos al recoger: "+1 GRANADA HUMO · G CAMBIA · Q LANZA", "RECOGISTE UN BOTIQUÍN · H PARA USARLO"; con el inventario lleno, "YA LLEVAS 3 GRANADAS" o "BOTIQUÍN · YA LLEVAS 2". Con un botiquín al alcance: "E · RECOGER BOTIQUÍN".
+  - Hoy los iconos de estado van arriba al centro y las granadas encima del arma; la distribución final (iconos junto a la vida) llega con el pulido de la fase 14.
 - **Recoger (fase 6):** con algo al alcance que se cambia con E, un aviso abajo al centro "E · CAMBIAR RIFLE POR ESCOPETA", con un borde del color del arma del piso; sobre una caja de munición sin arma principal, "MUNICIÓN · PRIMERO RECOGE UN ARMA PRINCIPAL". Al recoger, un aviso corto: "RECOGISTE RIFLE", "ESCOPETA · DEJASTE RIFLE" o "+60 BALAS DE RIFLE". El color del aviso es `HUD_STYLE.pickup`.
 - Fogonazo, trazadoras, partículas de impacto en voxeles, retroceso de cámara
 - Sonidos generados con Web Audio (sin assets externos al principio). El audio se activa con el primer toque, clic o tecla (los navegadores, sobre todo en celular, lo exigen). Hoy (fase 5): pasos en 3D, hitmarker y golpe al recibir daño (`client/audio/`, volúmenes en `AUDIO_STYLE` de `client/render/style.ts`).

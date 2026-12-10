@@ -78,4 +78,9 @@ export interface MapDef {
    * elige al azar cuáles se activan (server/loot.ts). Lejos de los spawns.
    */
   weaponSpawnPoints: readonly Vec3[];
+  /**
+   * Puntos fijos de botiquines, a la altura del piso, muchos escondidos o en lugares de riesgo: el
+   * servidor activa una parte al azar (MEDKITS_ACTIVE) y, al recoger uno, otro aparece en otro.
+   */
+  medkitPoints: readonly Vec3[];
 }

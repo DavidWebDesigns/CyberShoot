@@ -1,13 +1,16 @@
 import { FALL_DAMAGE_MIN_M, FALL_DEATH_M, PLAYER_HP } from './constants';
-import type { WeaponId } from './weapons';
+import { GRENADE_IDS, type GrenadeId, type WeaponId } from './weapons';
 
 // Reglas de combate que no son de un arma (docs/jugador-y-armas.md): daño por caída y las
 // causas de daño que muestra el kill feed. El servidor las aplica; el cliente solo las muestra.
 
-/** Qué hizo el daño: un arma o una caída (más adelante: granadas, estados, zona). */
-export type DamageCause = WeaponId | 'fall';
+/**
+ * Qué hizo el daño: un arma, una caída o una granada (también el veneno de su charco y el fuego:
+ * cuentan como de la granada que los dejó). Más adelante: la zona.
+ */
+export type DamageCause = WeaponId | 'fall' | GrenadeId;
 
-export const DAMAGE_CAUSES: readonly DamageCause[] = ['pistol', 'smg', 'rifle', 'shotgun', 'sniper', 'fall'];
+export const DAMAGE_CAUSES: readonly DamageCause[] = ['pistol', 'smg', 'rifle', 'shotgun', 'sniper', 'fall', ...GRENADE_IDS];
 
 export function isDamageCause(value: unknown): value is DamageCause {
   return typeof value === 'string' && (DAMAGE_CAUSES as readonly string[]).includes(value);

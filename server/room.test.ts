@@ -44,6 +44,7 @@ const testMap: MapDef = {
     { pos: { x: 60, y: 6, z: 32 }, yaw: Math.PI / 2 },
   ],
   weaponSpawnPoints: [],
+  medkitPoints: [],
 };
 
 class FakeLink implements PlayerLink {

@@ -424,8 +424,9 @@ export const DROP_STYLE = {
   bobM: 0.06,
   bobHz: 0.45,
   spinRadS: 1.1,
-  /** El arma flotando, un poco más grande que la real para leerla de lejos. */
+  /** El arma flotando, un poco más grande que la real para leerla de lejos (la granada, mucho más). */
   gunScale: 1.25,
+  grenadeScale: 2.4,
   /** Caja de munición: color del anillo y de la franja, y de la caja. */
   ammo: '#B8FF3B',
   ammoBox: '#3B4636',
@@ -475,6 +476,108 @@ export const EFFECTS_STYLE = {
   deathBurst: { count: 46, speed: 4.5, lifeS: 0.9, sizeM: 0.09, gravity: 6, heightM: 1.0 },
 } as const;
 
+/**
+ * Granadas (docs/jugador-y-armas.md → Granadas y docs/arte.md → Efectos): poliedros low poly con
+ * una franja de luz del color de su tipo que parpadea más rápido antes de explotar, el arco al
+ * apuntar y lo que deja cada una. Medidas en m, tiempos en s.
+ */
+export const GRENADE_STYLE = {
+  /** Color de cada tipo (franja, anillo del drop, arco, explosión e icono del HUD). */
+  neon: {
+    frag: '#FF7A1F',
+    flash: '#F4F8FF',
+    smoke: '#9AA3B8',
+    poison: '#A24DFF',
+    incendiary: '#FF3B1F',
+    emp: '#3B8BFF',
+    sensor: '#FF2E4D',
+    cryo: '#7FE9FF',
+  },
+  /** Letra del icono del HUD. */
+  letter: { frag: 'F', flash: 'C', smoke: 'H', poison: 'V', incendiary: 'I', emp: 'P', sensor: 'S', cryo: 'R' },
+  /** Cuerpo de metal oscuro; en vuelo se dibuja más grande para verla. */
+  body: '#3A4154',
+  flyingScale: 1.6,
+  /** Parpadeo de la franja: de `blinkHz` a `blinkFastHz` en el último segundo. */
+  blinkHz: 2,
+  blinkFastHz: 9,
+  /** Arco al preparar: color de la línea (el del tipo) y brillo, y el anillo del radio de efecto. */
+  arcBrightness: 1.4,
+  /** El arco sale de la mano: a la derecha y abajo de los ojos (m), y se junta con la trayectoria en blendM. */
+  arcHand: { rightM: 0.35, downM: 0.35, blendM: 5 },
+  ringWidthM: 0.12,
+  /** Explosión: esfera de wireframe que crece hasta el radio, luz y lluvia de triángulos. */
+  blastS: 0.45,
+  blastLight: { intensity: 6, rangeM: 18, durationS: 0.25 },
+  shards: { count: 70, speed: 11, lifeS: 1.1, sizeM: 0.12, gravity: 12 },
+  /** Onda en el piso. */
+  waveS: 0.6,
+  /** Humo: cubitos grises, cuántos, de qué tamaño, cuánto tardan en llenarse y en irse. */
+  smoke: { color: '#5E6577', cubes: 150, sizeM: [0.7, 1.5] as const, inS: 1.2, outS: 2.5, driftMS: 0.25, heightM: 1.6 },
+  /** Charco venenoso: violeta, brillo y burbujas de vapor por segundo. */
+  poison: { color: '#8A2BFF', brightness: 0.42, vaporPerS: 14 },
+  /** Fuego del piso. */
+  fire: { color: '#FF6A1F', hot: '#FFD23B', brightness: 0.75, flamesPerS: 55 },
+  /** Pulso EMP: onda azul. */
+  emp: { color: '#3B8BFF', sparks: 40 },
+  /** Sensor: pulso rojo y cuánto se ve el sensor pegado después del último pulso. */
+  sensor: { color: '#FF2E4D', pulseS: 0.8, lingerS: 0.6 },
+  /** Criogénica: escarcha en el piso que se derrite. */
+  cryo: { color: '#BDF6FF', frostS: 3 },
+  /** Indicador de granada cerca en el HUD: se muestra hasta su radio + esto. */
+  warnMarginM: 2,
+} as const;
+
+/** Botiquines (docs/jugador-y-armas.md → Botiquines): caja clara con una cruz de neón verde azulada (nunca la cruz roja). */
+export const MEDKIT_STYLE = {
+  neon: '#2FD3B0',
+  box: '#D9E2EC',
+  lid: '#AEB9C8',
+} as const;
+
+/**
+ * Estados alterados en pantalla (docs/jugador-y-armas.md → Estados alterados): color del icono de
+ * cada uno y de su efecto, y la fuerza de los efectos de cámara.
+ */
+export const STATUS_STYLE = {
+  color: {
+    poisoned: '#B04DFF',
+    blinded: '#FFFFFF',
+    dazzled: '#F4FFF6',
+    stunned: '#FFD23B',
+    interference: '#3B8BFF',
+    revealed: '#FF2E4D',
+    burning: '#FF6A1F',
+    slowed: '#7FE9FF',
+  },
+  /** Texto corto del icono. */
+  label: {
+    poisoned: 'VENENO',
+    blinded: 'CEGADO',
+    dazzled: 'ENCANDILADO',
+    stunned: 'ATURDIDO',
+    interference: 'INTERFERENCIA',
+    revealed: 'DETECTADO',
+    burning: 'QUEMADO',
+    slowed: 'RALENTIZADO',
+  },
+  /** Cegado: la pantalla queda blanca entera hasta que le queda esto (s) y luego se desvanece. */
+  blindFadeS: 1.2,
+  /** Aturdido: temblor de la cámara (rad) y a qué ritmo (Hz). */
+  stunShakeRad: 0.012,
+  stunShakeHz: 9,
+  /** Veneno: borde violeta que late (Hz). */
+  poisonPulseHz: 1.6,
+  /** Humo con la cámara adentro: color del velo. */
+  smokeVeil: '#4A5061',
+  /** Lo que se ve de los demás: brasas (quemado), hielo (ralentizado), curándose y revelado. */
+  embersPerS: 18,
+  icePerS: 8,
+  healPerS: 10,
+  heal: '#2FD3B0',
+  revealed: '#FF2E4D',
+} as const;
+
 /** Colores del HUD (docs/arte.md → Interfaz). El CSS los toma como variables. */
 export const HUD_STYLE = {
   text: '#D8E4FF',
@@ -518,6 +621,12 @@ export const AUDIO_STYLE = {
   landing: { minFallM: 0.6, boost: 1.4 },
   hitmarker: { volume: 0.35, bodyHz: 1900, headHz: 2600, killHz: 1300, lengthS: 0.07 },
   hurt: { volume: 0.4, hz: 120, lengthS: 0.12 },
+  /** Explosiones de granada: se oyen hasta `hearM`, a pleno dentro de `fullVolumeM`. */
+  blast: { volume: 0.9, hearM: 140, fullVolumeM: 6, lengthS: 0.9, lowpassHz: 700 },
+  /** Aturdido: el resto del sonido se apaga a `muffleHz` y suena un zumbido agudo. */
+  stun: { muffleHz: 500, ringHz: 3300, ringVolume: 0.05 },
+  /** Botiquín terminado. */
+  heal: { volume: 0.25, hz: 880 },
 } as const;
 
 // ── Bajo el agua ───────────────────────────────────────────────────

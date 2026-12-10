@@ -69,7 +69,7 @@ interface Spark {
   gravity: number;
 }
 
-interface SparkStyle {
+export interface SparkStyle {
   speed: number;
   lifeS: number;
   sizeM: number;
@@ -193,7 +193,11 @@ export class Effects {
     this.lighting.flash(pos, light.color, light.intensity, light.rangeM, light.durationS);
   }
 
-  private burst(point: Vector3, normal: Vector3, count: number, colorHex: string, style: SparkStyle = EFFECTS_STYLE.sparks): void {
+  /**
+   * Lluvia de triángulos de un color desde `point`, hacia `normal` (con desvío al azar). La usan
+   * también las granadas (gravedad negativa = suben: vapor, llamas, brasas).
+   */
+  burst(point: Vector3, normal: Vector3, count: number, colorHex: string, style: SparkStyle = EFFECTS_STYLE.sparks): void {
     const [r, g, b] = hexToRgb(colorHex);
     for (let i = 0; i < count; i++) {
       const index = this.nextSpark;

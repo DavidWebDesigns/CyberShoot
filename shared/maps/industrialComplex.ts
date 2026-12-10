@@ -113,6 +113,39 @@ const WEAPON_SPAWN_POINTS: Vec3[] = [
   { x: 1267, y: G, z: 600 },
 ];
 
+/**
+ * Botiquines (docs/mapa.md): escondidos o en lugares de riesgo: sótano oscuro, túnel del pozo,
+ * debajo del puente, techos, entre los contenedores, arriba de la torre y la pasarela.
+ */
+const MEDKIT_POINTS: Vec3[] = [
+  // Bodega: sótano oscuro, pasarela, pasillo oscuro bajo ella, estanterías y el lado norte.
+  { x: 1000, y: 4, z: 1055 },
+  { x: 1060, y: 4, z: 1055 },
+  { x: 960, y: 4, z: 1055 },
+  { x: 1000, y: G + 10, z: 936 },
+  { x: 985, y: G + 10, z: 936 },
+  { x: 1000, y: G, z: 935 },
+  { x: 955, y: G, z: 970 },
+  { x: 1000, y: G, z: 1050 },
+  // Túnel de drenaje y repisas bajo el puente.
+  { x: 1170, y: WATER_TOP, z: 1035 },
+  { x: 1170, y: WATER_TOP, z: 1015 },
+  { x: 1182, y: WATER_TOP, z: 1010 },
+  { x: 1182, y: WATER_TOP, z: 995 },
+  { x: 1218, y: WATER_TOP, z: 1012 },
+  // Techo de la bodega pequeña del medio y arriba de la torre de agua.
+  { x: 970, y: G + SMALL_WAREHOUSE_HEIGHT + 1, z: 850 },
+  { x: 980, y: G + SMALL_WAREHOUSE_HEIGHT + 1, z: 840 },
+  { x: TOWER.x + 11, y: TOWER.legTop + 1, z: TOWER.z },
+  { x: TOWER.x, y: TOWER.legTop + 1, z: TOWER.z - 11 },
+  // Entre los contenedores, la subestación y la zona de carga.
+  { x: 1045, y: G, z: 1160 },
+  { x: 935, y: G, z: 1190 },
+  { x: 1055, y: G, z: 1222 },
+  { x: 1305, y: G, z: 1060 },
+  { x: 865, y: G, z: 990 },
+];
+
 export const industrialComplex: MapDef = {
   id: 'industrial-complex',
   name: 'Complejo industrial',
@@ -127,4 +160,5 @@ export const industrialComplex: MapDef = {
   beaconSigns: [{ text: 'ZETA-9', pos: { x: TOWER.x + 0.5, y: MAP_HEIGHT_VOXELS + 3, z: TOWER.z + 0.5 }, tint: 'magenta' }],
   spawns: SPAWNS,
   weaponSpawnPoints: WEAPON_SPAWN_POINTS,
+  medkitPoints: MEDKIT_POINTS,
 };

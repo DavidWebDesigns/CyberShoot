@@ -12,6 +12,9 @@ import type { ButtonAction, InputSource, LookDelta, MoveAxes } from './actions';
 //
 // Agacharse va en Ctrl y también en C: fuera de pantalla completa el navegador se reserva
 // Ctrl+W (cerrar pestaña) y Ctrl+D, así que C es la alternativa segura mientras se camina.
+//
+// Granadas: G elige el tipo y mantener Q prepara (se ve el arco); al soltar Q se lanza, y con el
+// clic derecho apretado sale corta y suave. H usa un botiquín.
 
 const KEY_BINDINGS: Readonly<Record<string, ButtonAction>> = {
   KeyW: 'moveForward',
@@ -34,6 +37,9 @@ const KEY_BINDINGS: Readonly<Record<string, ButtonAction>> = {
   KeyV: 'nightVision',
   Tab: 'scoreboard',
   KeyE: 'pickup',
+  KeyG: 'grenadeNext',
+  KeyQ: 'grenadeThrow',
+  KeyH: 'medkit',
   KeyP: 'nextPlace',
   KeyF: 'toggleFly',
 };

@@ -1,12 +1,14 @@
 import { Vector3, type Camera } from 'three';
 import { FOOTSTEP_HEAR_RADIUS_M } from '@cybershoot/shared/constants';
+import type { GrenadeId } from '@cybershoot/shared/weapons';
 import { AUDIO_STYLE } from '../render/style';
 import type { StepSound } from './footsteps';
 
 // Sonido del juego con Web Audio, sin archivos (docs/hud-movil-ajustes.md → Sonido): pasos en
 // 3D con un PannerNode (HRTF: se oye de qué lado vienen y se apagan a FOOTSTEP_HEAR_RADIUS_M),
 // los pasos propios sin posición, y el sonido del hitmarker. El audio arranca con el primer
-// clic, toque o tecla: los navegadores no dejan sonar nada antes.
+// clic, toque o tecla: los navegadores no dejan sonar nada antes. Las granadas suenan en 3D, y
+// aturdido el resto del sonido se apaga (filtro grave) mientras suena un zumbido.
 
 type HitKind = 'body' | 'head' | 'kill';
 
@@ -15,6 +17,8 @@ const NOISE_S = 1;
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private muffle: BiquadFilterNode | null = null;
+  private ring: { osc: OscillatorNode; gain: GainNode } | null = null;
   private noise: AudioBuffer | null = null;
   private readonly listenerPos = new Vector3();
   private readonly forward = new Vector3();
@@ -39,7 +43,18 @@ export class GameAudio {
       }
       this.master = this.ctx.createGain();
       this.master.gain.value = AUDIO_STYLE.master;
-      this.master.connect(this.ctx.destination);
+      // Todo pasa por un filtro que el aturdido cierra; el zumbido va aparte (no se apaga).
+      this.muffle = this.ctx.createBiquadFilter();
+      this.muffle.type = 'lowpass';
+      this.muffle.frequency.value = 20000;
+      this.master.connect(this.muffle).connect(this.ctx.destination);
+      const osc = this.ctx.createOscillator();
+      osc.frequency.value = AUDIO_STYLE.stun.ringHz;
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start();
+      this.ring = { osc, gain };
       // Ruido blanco para los pasos: se genera una vez y se reutiliza.
       const length = Math.floor(this.ctx.sampleRate * NOISE_S);
       this.noise = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
@@ -154,6 +169,83 @@ export class GameAudio {
     this.tone(hz, length, style.volume, 'triangle', t);
     if (kind === 'head') this.tone(hz * 1.5, length, style.volume * 0.6, 'sine', t + 0.03);
     if (kind === 'kill') this.tone(hz * 0.75, length, style.volume * 0.8, 'square', t + 0.05);
+  }
+
+  /** Aturdido (0–1): apaga el sonido y hace sonar el zumbido. */
+  setStun(amount: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.muffle || !this.ring || !this.running) return;
+    const t = ctx.currentTime;
+    const a = Math.min(1, Math.max(0, amount));
+    this.muffle.frequency.setTargetAtTime(20000 * Math.pow(AUDIO_STYLE.stun.muffleHz / 20000, a), t, 0.05);
+    this.ring.gain.gain.setTargetAtTime(AUDIO_STYLE.stun.ringVolume * a, t, 0.05);
+  }
+
+  /** Una granada que explota (o se activa) en `pos`: cada tipo con su sonido. */
+  blast(kind: GrenadeId, pos: Vector3, water: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise || !this.running) return;
+    const style = AUDIO_STYLE.blast;
+    if (pos.distanceTo(this.listenerPos) > style.hearM) return;
+    const t = ctx.currentTime;
+    const panner = new PannerNode(ctx, {
+      panningModel: 'HRTF',
+      distanceModel: 'inverse',
+      refDistance: style.fullVolumeM,
+      maxDistance: style.hearM,
+      rolloffFactor: 1.2,
+      positionX: pos.x,
+      positionY: pos.y,
+      positionZ: pos.z,
+    });
+    panner.connect(this.master);
+    // Cada tipo: filtro del ruido, frecuencia, largo y volumen.
+    const shape: Record<GrenadeId, { type: BiquadFilterType; hz: number; lengthS: number; volume: number; boomHz: number }> = {
+      frag: { type: 'lowpass', hz: style.lowpassHz, lengthS: style.lengthS, volume: 1, boomHz: 55 },
+      incendiary: { type: 'lowpass', hz: 1400, lengthS: 0.8, volume: 0.8, boomHz: 70 },
+      flash: { type: 'highpass', hz: 2500, lengthS: 0.25, volume: 0.9, boomHz: 0 },
+      smoke: { type: 'bandpass', hz: 3000, lengthS: 1.4, volume: 0.35, boomHz: 0 },
+      poison: { type: 'bandpass', hz: 4200, lengthS: 0.3, volume: 0.5, boomHz: 0 },
+      emp: { type: 'bandpass', hz: 900, lengthS: 0.6, volume: 0.6, boomHz: 0 },
+      sensor: { type: 'bandpass', hz: 1500, lengthS: 0.12, volume: 0.3, boomHz: 0 },
+      cryo: { type: 'highpass', hz: 3500, lengthS: 0.7, volume: 0.5, boomHz: 0 },
+    };
+    const s = shape[kind];
+    const volume = style.volume * s.volume * (water ? 0.5 : 1);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(volume, t + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + s.lengthS);
+    gain.connect(panner);
+    const source = ctx.createBufferSource();
+    source.buffer = this.noise;
+    source.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = s.type;
+    filter.frequency.value = water ? s.hz * 0.5 : s.hz;
+    source.connect(filter).connect(gain);
+    source.start(t, Math.random() * 0.5);
+    source.stop(t + s.lengthS + 0.05);
+    const tones: [number, number, OscillatorType][] =
+      kind === 'emp' ? [[1800, 120, 'sawtooth']] : kind === 'sensor' ? [[1400, 1400, 'sine']] : s.boomHz > 0 ? [[s.boomHz * 2, s.boomHz * 0.5, 'sine']] : [];
+    for (const [from, to, type] of tones) {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(from, t);
+      osc.frequency.exponentialRampToValueAtTime(to, t + s.lengthS);
+      osc.connect(gain);
+      osc.start(t);
+      osc.stop(t + s.lengthS + 0.05);
+    }
+  }
+
+  /** Terminó de usar el botiquín: dos notas que suben. */
+  heal(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.running) return;
+    const { volume, hz } = AUDIO_STYLE.heal;
+    this.tone(hz, 0.15, volume, 'sine', ctx.currentTime);
+    this.tone(hz * 1.5, 0.2, volume, 'sine', ctx.currentTime + 0.1);
   }
 
   /** Golpe sordo al recibir daño. */

@@ -199,6 +199,28 @@ describe('mapa 1: complejo industrial', () => {
     expect(inWarehouse.length).toBeGreaterThanOrEqual(15);
   });
 
+  it('los botiquines (15+) quedan en el piso, al alcance, lejos de los spawns y muchos escondidos fuera de la bodega', () => {
+    expect(map.medkitPoints.length).toBeGreaterThanOrEqual(15);
+    const problems: string[] = [];
+    for (const p of map.medkitPoints) {
+      const where = `(${p.x}, ${p.y}, ${p.z})`;
+      const cx = (p.x + 0.5) * V;
+      const cz = (p.z + 0.5) * V;
+      const floor = floorBelow(grid, cx, (p.y + 0.5) * V, cz);
+      if (Math.abs(floor / V - p.y) > 0.01) problems.push(`${where}: el piso está en y ${floor / V}`);
+      for (let dy = 0; dy < 3; dy++) if (BLOCK_SOLID[grid.get(p.x, p.y + dy, p.z)]) problems.push(`${where}: sólido en y + ${dy}`);
+      const body = spawnAt(grid, p.x + 0.5, p.y, p.z + 0.5);
+      if (!inPickupRange(body, { x: cx, y: floor, z: cz })) problems.push(`${where}: fuera de alcance de un jugador parado encima`);
+      for (const s of map.spawns) {
+        const d = Math.hypot(p.x - s.pos.x, p.z - s.pos.z) * V;
+        if (d < DROP_MIN_DIST_SPAWN_M) problems.push(`${where}: a ${d.toFixed(1)} m de un spawn`);
+      }
+    }
+    expect(problems).toEqual([]);
+    const outside = map.medkitPoints.filter((p) => !(p.x >= 900 && p.x < 1100 && p.z >= 930 && p.z < 1070));
+    expect(outside.length).toBeGreaterThanOrEqual(8);
+  });
+
   it('los puntos de aparición quedan en el piso de la bodega, con lugar para pararse y caminar', () => {
     expect(map.spawns.length).toBeGreaterThanOrEqual(8);
     for (const spawn of map.spawns) {

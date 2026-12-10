@@ -1,23 +1,37 @@
 import { Color, MathUtils, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
 import { BLOCK_OPAQUE } from '@cybershoot/shared/blocks';
-import { PHYSICS_HZ, PLAYER_EYE_HEIGHT_M, PLAYER_HP, VIEW_DISTANCE_M, VOXEL_SIZE_M, WEAPON_SWITCH_S } from '@cybershoot/shared/constants';
+import {
+  MEDKIT_MOVE_MULT,
+  PHYSICS_HZ,
+  PLAYER_EYE_HEIGHT_M,
+  PLAYER_HP,
+  STUN_SPREAD_DEG,
+  VIEW_DISTANCE_M,
+  VOXEL_SIZE_M,
+  WEAPON_SWITCH_S,
+} from '@cybershoot/shared/constants';
+import { launchGrenade } from '@cybershoot/shared/grenades';
 import type { HitPart } from '@cybershoot/shared/hitscan';
 import { activeGun, activeWeapon, currentSpreadDeg, type LoadoutEvents } from '@cybershoot/shared/loadout';
 import { DEFAULT_MAP_ID, getMap } from '@cybershoot/shared/maps/index';
 import type { PointOfInterest } from '@cybershoot/shared/maps/mapDef';
 import type { MoveInput } from '@cybershoot/shared/physics';
-import { ammoBoxRounds } from '@cybershoot/shared/pickup';
-import { FACE_NORMALS, type CombatMessage, type LobbyMessage, type ScoreEntry, type SelfState } from '@cybershoot/shared/protocol';
+import { ammoBoxRounds, type Gear } from '@cybershoot/shared/pickup';
+import { FACE_NORMALS, PlayerFlag, type CombatMessage, type LobbyMessage, type ScoreEntry, type SelfState } from '@cybershoot/shared/protocol';
 import { raycastVoxels } from '@cybershoot/shared/raycast';
 import { roomCodeFromHash } from '@cybershoot/shared/roomCode';
+import { findStatus, statusSpeedMult } from '@cybershoot/shared/status';
 import { VoxelGrid } from '@cybershoot/shared/voxelGrid';
-import { WEAPONS, type WeaponId } from '@cybershoot/shared/weapons';
+import { GRENADES, isGrenadeId, WEAPONS, type GrenadeId, type WeaponId } from '@cybershoot/shared/weapons';
 import { GameAudio } from './audio/audio';
 import { FootstepTracker } from './audio/footsteps';
 import { FreeCamera } from './camera/freeCamera';
+import { LocalGear } from './grenades/gear';
+import { GrenadeView } from './grenades/grenadeView';
 import { Hud } from './hud/hud';
 import { KillFeed, type FeedPlayer } from './hud/killFeed';
 import { Scoreboard, type ScoreRow } from './hud/scoreboard';
+import { StatusHud } from './hud/statusHud';
 import { KeyboardMouseInput, type MouseLookMode } from './input/keyboardMouse';
 import { FloorDrops } from './loot/floorDrops';
 import { Menu } from './menu/menu';
@@ -44,6 +58,7 @@ import {
   NIGHT_VISION_THEME,
   PLAYER_DEFAULT_NEON,
   PREVIEW_STYLE,
+  STATUS_STYLE,
   UNDERWATER_STYLE,
 } from './render/style';
 import { Viewmodel } from './render/viewmodel';
@@ -145,9 +160,15 @@ const weapons = new PlayerWeapons(grid);
 const goggles = new Goggles(map, grid);
 const dummies = new TrainingDummies(map, grid, actorMaterials);
 scene.add(dummies.root);
-/** Armas y munición en el piso: las decide el servidor (mensaje `drops`). */
-const floorDrops = new FloorDrops(new DropModels(actorMaterials), map);
+/** Armas, munición, granadas y botiquines en el piso: los decide el servidor (mensaje `drops`). */
+const dropModels = new DropModels(actorMaterials);
+const floorDrops = new FloorDrops(dropModels, map);
 scene.add(floorDrops.root);
+/** Granadas y botiquines propios, las granadas en vuelo con sus efectos, y el HUD de estados alterados. */
+const gear = new LocalGear();
+const grenadeView = new GrenadeView(grid, dropModels, effects, lighting);
+scene.add(grenadeView.root);
+const statusHud = new StatusHud();
 
 function voxelsToMeters(v: { x: number; y: number; z: number }): Vector3 {
   return new Vector3(v.x * VOXEL_SIZE_M, v.y * VOXEL_SIZE_M, v.z * VOXEL_SIZE_M);
@@ -235,9 +256,26 @@ function handleShot(report: ShotReport): void {
 
 // ── Multijugador: personajes, sala, menú y vista previa ─────────────
 const characters = await CharacterFactory.load(actorMaterials);
+const UP = new Vector3(0, 1, 0);
+const auraAt = new Vector3();
+/** Chispas que suelta un jugador con un estado visible (quemado, ralentizado, curándose). */
+function aura(feet: Vector3, flags: number, dt: number): void {
+  const emit = (perS: number, color: string, gravity: number): void => {
+    if (Math.random() >= perS * dt) return;
+    auraAt.set(feet.x + (Math.random() - 0.5) * 0.6, feet.y + 0.2 + Math.random() * 1.5, feet.z + (Math.random() - 0.5) * 0.6);
+    effects.burst(auraAt, UP, 1, color, { speed: 0.8, lifeS: 0.7, sizeM: 0.07, gravity });
+  };
+  if (flags & PlayerFlag.burning) emit(STATUS_STYLE.embersPerS, Math.random() < 0.5 ? STATUS_STYLE.color.burning : '#FFD23B', -4);
+  if (flags & PlayerFlag.slowed) emit(STATUS_STYLE.icePerS, STATUS_STYLE.color.slowed, 3);
+  if (flags & PlayerFlag.healing) emit(STATUS_STYLE.healPerS, STATUS_STYLE.heal, -2);
+}
 const remotePlayers = new RemotePlayers(characters, map, grid, nameTagsEl, {
-  onFootstep: (pos, step) => audio.footstep(step, pos),
+  // Aturdido no oye los pasos de los demás (zumbido en los oídos).
+  onFootstep: (pos, step) => {
+    if (!findStatus(self.status, 'stunned')) audio.footstep(step, pos);
+  },
   onDeath: (feet, color) => effects.deathBurst(feet, color),
+  onAura: aura,
 });
 scene.add(remotePlayers.root);
 /** Color propio (el que confirmó el servidor): trazadoras. */
@@ -253,7 +291,7 @@ let lastSentNv = false;
 const startAt = new URLSearchParams(location.search).get('at');
 
 // ── Combate en red: vida, muerte, reaparición, kill feed y marcador ─
-const ALIVE: SelfState = { hp: PLAYER_HP, dead: false, respawnS: 0, protectedS: 0 };
+const ALIVE: SelfState = { hp: PLAYER_HP, dead: false, respawnS: 0, protectedS: 0, grenades: [], medkits: 0, healingS: 0, status: [] };
 /** Vida y estado propios: los decide el servidor (llegan en cada snapshot). */
 let self: SelfState = { ...ALIVE };
 /** Llegó `respawn`: el próximo snapshot vivo trae el cuerpo nuevo. */
@@ -265,6 +303,8 @@ let score: ScoreEntry[] = [];
 let lastCombatSeq = 0;
 /** Cámara al morir: sale de los ojos y mira a quien te eliminó. */
 const deathCam = { eye: new Vector3(), to: new Vector3(), killer: 0 };
+/** El indicador de daño muestra de dónde vino solo si vino de más lejos que esto (m). */
+const HURT_DIRECTION_MIN_M = 0.6;
 /** Altura (m sobre los pies) del número de daño al pegarle a otro jugador. */
 const HIT_NUMBER_HEIGHT_M = { head: PLAYER_EYE_HEIGHT_M + 0.2, body: 1.25 } as const;
 const tmpA = new Vector3();
@@ -322,12 +362,21 @@ function updateDeathCam(dt: number): void {
  * Devuelve el id pedido, o null.
  */
 function pickUp(pressed: boolean, nowMs: number): number | null {
-  const loadout = weapons.loadout;
-  const choice = floorDrops.choose(player.body, loadout.primary !== null, pressed);
+  const choice = floorDrops.choose(player.body, currentGear(), pressed);
   if (!choice) return null;
   const { item, action } = choice;
-  const previous = weapons.pickup(item, action);
   floorDrops.markTaken(item.id, nowMs);
+  if (action === 'grenade' && isGrenadeId(item.kind)) {
+    gear.predictPickup(item.kind, player.lastSeq);
+    hud.showHint(`+1 GRANADA ${GRENADES[item.kind].name.toUpperCase()} · G CAMBIA · Q LANZA`, 1.8);
+    return item.id;
+  }
+  if (action === 'medkit') {
+    gear.predictPickup('medkit', player.lastSeq);
+    hud.showHint('RECOGISTE UN BOTIQUÍN · H PARA USARLO', 1.8);
+    return item.id;
+  }
+  const previous = weapons.pickup(item, action);
   if (action === 'ammo') {
     const primary = weapons.loadout.primary;
     if (primary) hud.showHint(`+${ammoBoxRounds(primary.weapon)} BALAS DE ${WEAPONS[primary.weapon].name.toUpperCase()}`, 1.5);
@@ -338,8 +387,29 @@ function pickUp(pressed: boolean, nowMs: number): number | null {
   return item.id;
 }
 
+/** Lo que lleva, para decidir qué se puede recoger (las mismas reglas que el servidor). */
+function currentGear(): Gear {
+  return { hasPrimary: weapons.loadout.primary !== null, grenades: gear.grenades.length, medkits: gear.medkits };
+}
+
+/** Lanzamiento de este cuadro (al soltar Q), para mandarlo con los demás eventos. */
+interface ThrowReport {
+  kind: GrenadeId;
+  origin: [number, number, number];
+  yaw: number;
+  pitch: number;
+  soft: boolean;
+}
+
 /** Manda lo que hicieron las armas en este cuadro, en el orden en que pasó, con el `seq` del comando. */
-function sendCombat(events: LoadoutEvents, pickupId: number | null, seqBefore: number, nowMs: number): void {
+function sendCombat(
+  events: LoadoutEvents,
+  pickupId: number | null,
+  seqBefore: number,
+  nowMs: number,
+  thrown: ThrowReport | null,
+  medkit: boolean,
+): void {
   const last = player.lastSeq;
   const send = (message: CombatMessage): void => {
     lastCombatSeq = Math.max(lastCombatSeq, message.seq);
@@ -366,6 +436,50 @@ function sendCombat(events: LoadoutEvents, pickupId: number | null, seqBefore: n
     });
   });
   if (events.reloadStarted) send({ t: 'reload', seq: Math.max(last, lastCombatSeq) });
+  if (thrown) send({ t: 'throw', seq: Math.max(last, lastCombatSeq), ...thrown });
+  if (medkit) send({ t: 'medkit', seq: Math.max(last, lastCombatSeq) });
+}
+
+/**
+ * Granadas en este cuadro: G cambia el tipo, mantener Q muestra el arco con el radio de efecto
+ * y soltarla lanza (con el clic derecho apretado sale corta). La granada se dibuja ya y el
+ * servidor la simula con la misma física. Devuelve el lanzamiento para mandarlo, o null.
+ */
+function updateGrenades(dt: number): ThrowReport | null {
+  const hold = scriptedHold ?? input.isDown('grenadeThrow');
+  let kind = gear.update(dt, { hold, cycle: input.wasPressed('grenadeNext') }, true);
+  let soft = input.isDown('aim');
+  if (scriptedThrow) {
+    if (gear.ready && gear.grenades.includes(scriptedThrow.kind)) {
+      gear.selected = kind = scriptedThrow.kind;
+      gear.preparing = false;
+      soft = scriptedThrow.soft;
+    }
+    scriptedThrow = null;
+  }
+  const eye = player.eyePosition(tmpB);
+  const origin: [number, number, number] = [eye.x, eye.y, eye.z];
+  if (gear.preparing && gear.selected) grenadeView.previewThrow(launchGrenade(origin, player.yaw, player.pitch, soft), gear.selected);
+  else grenadeView.previewThrow(null, 'frag');
+  if (!kind) return null;
+  grenadeView.throwLocal(kind, launchGrenade(origin, player.yaw, player.pitch, soft), localId);
+  gear.predictThrow(kind, player.lastSeq);
+  return { kind, origin, yaw: player.yaw, pitch: player.pitch, soft };
+}
+
+/** H: empieza a usar un botiquín (2 s, a media velocidad, sin disparar). Devuelve si hay que avisarle al servidor. */
+function useMedkit(pressed: boolean): boolean {
+  if (!pressed || gear.healing) return false;
+  if (gear.medkits === 0) {
+    hud.showHint('NO TIENES BOTIQUINES', 1.5);
+    return false;
+  }
+  if (!gear.canUseMedkit(self.hp, self.status)) {
+    hud.showHint('NO NECESITAS EL BOTIQUÍN', 1.5);
+    return false;
+  }
+  gear.predictMedkit(player.lastSeq);
+  return true;
 }
 
 // El menú va antes que la sesión: la conexión avisa su estado apenas se crea.
@@ -399,9 +513,10 @@ const session = new GameSession({
     awaitingSpawn = true;
     player.resetNetwork();
     remotePlayers.reset(welcome.playerId);
-    // Cada conexión empieza con la pistola (el servidor hace lo mismo).
+    // Cada conexión empieza con la pistola y sin granadas (el servidor hace lo mismo).
     weapons.reset();
     resetCombat();
+    grenadeView.clear();
     menu.showRoom(welcome.roomCode);
     history.replaceState(null, '', `${location.pathname}${location.search}#${welcome.roomCode}`);
     lastSentNv = false;
@@ -427,6 +542,7 @@ const session = new GameSession({
       // Reapareció: el cuerpo nuevo, la pistola y nada pendiente de antes de morir.
       player.respawn(snapshot.you, spawnYaw);
       weapons.reset();
+      gear.reset();
       localSteps.reset();
       hud.showDeath(null);
       hud.clearHurt();
@@ -434,7 +550,13 @@ const session = new GameSession({
     } else {
       lastCorrectionM = player.reconcile(snapshot.you, snapshot.ack);
     }
+    // Terminó de usar un botiquín: se gastó uno y se curó.
+    if (self.healingS > 0 && snapshot.me.healingS === 0 && snapshot.me.medkits < self.medkits && !snapshot.me.dead) {
+      audio.heal();
+      hud.showHint('BOTIQUÍN USADO · ESTADOS CURADOS', 1.8);
+    }
     self = snapshot.me;
+    gear.sync(self, snapshot.ack);
     if (!wasDead && self.dead && !awaitingSpawn) onLocalDeath();
     if (wasDead && !self.dead) hud.showDeath(null);
     remotePlayers.onSnapshot(snapshot, arrivedAtMs);
@@ -449,7 +571,10 @@ const session = new GameSession({
   },
   onHurt: (hurt) => {
     self = { ...self, hp: hurt.hp };
-    hud.hurt(hurt.attacker ? { x: hurt.x, z: hurt.z } : null, hurt.damage);
+    // Daño de un estado (veneno, fuego) o de una granada a tus pies: sin dirección.
+    const b = player.body;
+    const away = Math.hypot(hurt.x - b.x, hurt.z - b.z) > HURT_DIRECTION_MIN_M;
+    hud.hurt(hurt.attacker && away ? { x: hurt.x, z: hurt.z } : null, hurt.damage);
     audio.hurt();
   },
   onKill: (kill) => {
@@ -483,6 +608,13 @@ const session = new GameSession({
     score = message.players;
     refreshScoreboard();
   },
+  onGrenade: (message) => {
+    grenadeView.onGrenade(message, localId);
+  },
+  onBlast: (message) => {
+    grenadeView.onBlast(message);
+    if (message.ageS <= 0) audio.blast(message.kind, tmpA.set(message.x, message.y, message.z), message.water);
+  },
   onDrops: (message) => {
     floorDrops.set(message.items, performance.now());
   },
@@ -504,6 +636,8 @@ function resetCombat(): void {
   self = { ...ALIVE };
   respawnPending = false;
   lastCombatSeq = 0;
+  gear.reset();
+  audio.setStun(0);
   deathCam.killer = 0;
   score = [];
   killFeed.clear();
@@ -520,6 +654,7 @@ function leaveToMenu(): void {
   resetCombat();
   remotePlayers.clear();
   floorDrops.clear();
+  grenadeView.clear();
   if (document.pointerLockElement) document.exitPointerLock();
 }
 
@@ -619,6 +754,11 @@ const scriptedWeapons: WeaponsOverride = {};
 let scriptedPickup = false;
 let scriptedClicks = 0;
 let scriptedNvToggle = false;
+/** Granada que lanzar en el próximo cuadro (pruebas): tipo y si es corta. */
+let scriptedThrow: { kind: GrenadeId; soft: boolean } | null = null;
+/** Mantener Q simulado (para ver el arco): true/false, o undefined para volver al teclado. */
+let scriptedHold: boolean | undefined;
+let scriptedMedkit = false;
 if (import.meta.env.DEV) {
   for (const el of helpEl.querySelectorAll<HTMLElement>('[data-dev]')) el.hidden = false;
   Object.assign(window, {
@@ -669,6 +809,29 @@ if (import.meta.env.DEV) {
       nightVision: () => {
         scriptedNvToggle = true;
       },
+      /** Recibe una granada (`frag`, `flash`, `smoke`, `poison`, `incendiary`, `emp`, `sensor`, `cryo`) o un botiquín (`medkit`). */
+      give: (kind: GrenadeId | 'medkit') => {
+        session.sendDevGive(kind);
+        return kind;
+      },
+      /** Lanza una granada de ese tipo (si la tiene) mirando hacia donde se mira; `soft` = corta. */
+      throwGrenade: (kind: GrenadeId, soft = false) => {
+        scriptedThrow = { kind, soft };
+      },
+      /** Mantiene Q (true), la suelta (false) o vuelve al teclado (undefined). */
+      holdGrenade: (on?: boolean) => {
+        scriptedHold = on;
+      },
+      /** Aprieta H una vez (usar un botiquín). */
+      medkit: () => {
+        scriptedMedkit = true;
+      },
+      /** Granadas propias, las que vuelan y los efectos activos. */
+      grenades: () => ({
+        gear: { grenades: [...gear.grenades], selected: gear.selected, preparing: gear.preparing, medkits: gear.medkits, healingS: gear.healingS },
+        status: self.status,
+        view: grenadeView.debugState(),
+      }),
       hitboxes: (show = true) => dummies.setHitboxesVisible(show),
       /** Muestra el arma en primera persona de costado, para revisar el modelo. */
       inspect: (on = true) => {
@@ -680,6 +843,7 @@ if (import.meta.env.DEV) {
       },
       combat: () => ({
         self: { ...self, respawnPending },
+        gear: { grenades: [...gear.grenades], medkits: gear.medkits, healingS: gear.healingS },
         lastCombatSeq,
         weapon: activeWeapon(weapons.loadout).id,
         gun: { ...activeGun(weapons.loadout) },
@@ -727,6 +891,9 @@ let last = performance.now();
 let scriptedClickHeld = false;
 let actorLight = 1;
 let lastMouseLook: MouseLookMode = 'idle';
+let lastStunLevel = 0;
+/** Arma bajada mientras se prepara una granada o se usa un botiquín (como al empezar a sacarla). */
+const GEAR_LOWERED_DRAW = 0.15;
 const cameraDir = new Vector3();
 
 renderer.setAnimationLoop((now) => {
@@ -759,6 +926,9 @@ renderer.setAnimationLoop((now) => {
   const loadout = weapons.loadout;
   const weapon = activeWeapon(loadout);
   let shotsThisFrame = 0;
+  const status = living ? self.status : [];
+  const stunned = findStatus(status, 'stunned');
+  const interference = findStatus(status, 'interference') !== undefined;
   if (!playing) {
     // Menú (o esperando aparecer): la cámara gira sola por la bodega.
     updateMenuCamera();
@@ -781,17 +951,25 @@ renderer.setAnimationLoop((now) => {
     const fov = MathUtils.lerp(CAMERA_FOV, weapon.aimFovDeg, aim);
     const lookScale = Math.tan(MathUtils.degToRad(fov / 2)) / Math.tan(MathUtils.degToRad(CAMERA_FOV / 2));
     const seqBefore = player.lastSeq;
-    player.update(dt, input, { speedMult: weapon.moveSpeedMult, lookScale, override: scriptedMove });
+    // Ralentizado y botiquín en uso frenan (el servidor aplica el mismo tope).
+    const moveMult = statusSpeedMult(self.status) * (gear.healing ? MEDKIT_MOVE_MULT : 1);
+    player.update(dt, input, { speedMult: weapon.moveSpeedMult * moveMult, lookScale, override: scriptedMove });
     session.sendInput(player.takeCommands());
     player.applyToCamera(camera, weapons.kick);
     frameShots.length = 0;
     const pickupId = pickUp(input.wasPressed('pickup') || scriptedPickup, now);
     scriptedPickup = false;
+    const thrown = updateGrenades(dt);
+    const medkit = useMedkit(input.wasPressed('medkit') || scriptedMedkit);
+    scriptedMedkit = false;
     const events = weapons.update(dt, input, player, () => [...dummies.targets(), ...remotePlayers.targets()], handleShot, {
       ...scriptedWeapons,
       trigger: clickTrigger ?? scriptedWeapons.trigger,
+      // Preparando una granada o usando un botiquín no se dispara ni se apunta.
+      busy: gear.preparing || gear.healing,
+      extraSpreadDeg: stunned ? STUN_SPREAD_DEG : 0,
     });
-    if (session.current.kind === 'playing') sendCombat(events, pickupId, seqBefore, now);
+    if (session.current.kind === 'playing') sendCombat(events, pickupId, seqBefore, now, thrown, medkit);
     shotsThisFrame = events.shots.length;
     // Pasos propios (sin posición, más bajos que los de los demás).
     const b = player.body;
@@ -806,6 +984,13 @@ renderer.setAnimationLoop((now) => {
     if (step) audio.footstep(step, null);
     scriptedWeapons.select = undefined;
     player.applyToCamera(camera, weapons.kick);
+    if (stunned) {
+      // Aturdido: la vista tiembla.
+      const amp = STATUS_STYLE.stunShakeRad * Math.max(0.4, stunned.strength);
+      const w = elapsed * STATUS_STYLE.stunShakeHz * Math.PI * 2;
+      camera.rotation.x += Math.sin(w) * amp;
+      camera.rotation.y += Math.sin(w * 1.7 + 1) * amp;
+    }
     if (camera.fov !== fov) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
@@ -817,12 +1002,26 @@ renderer.setAnimationLoop((now) => {
       camera.updateProjectionMatrix();
     }
   }
+  if (!(living && mode === 'player')) {
+    // Muerto, en el menú o con la cámara libre: no se prepara ninguna granada.
+    gear.preparing = false;
+    grenadeView.previewThrow(null, 'frag');
+  }
   camera.getWorldDirection(cameraDir);
   audio.setListener(camera);
+  // Aturdido: el sonido se apaga y queda un zumbido (se desvanece en el último segundo).
+  const stunLevel = stunned ? Math.min(1, stunned.remainingS) : 0;
+  if (Math.abs(stunLevel - lastStunLevel) > 0.02 || (stunLevel === 0 && lastStunLevel !== 0)) {
+    audio.setStun(stunLevel);
+    lastStunLevel = stunLevel;
+  }
   scoreboard.show(playing && input.isDown('scoreboard'));
 
-  // Gafas de visión nocturna y encandilamiento (los demás ven el visor verde).
-  const nv = goggles.update(dt, playing && (input.wasPressed('nightVision') || scriptedNvToggle), camera.position, cameraDir);
+  // Gafas de visión nocturna y encandilamiento (los demás ven el visor verde). La interferencia
+  // (pulso EMP) las apaga y no deja volver a prenderlas.
+  const nvPressed = playing && (input.wasPressed('nightVision') || scriptedNvToggle);
+  if (nvPressed && interference) hud.showHint('INTERFERENCIA · GAFAS BLOQUEADAS', 1.5);
+  const nv = goggles.update(dt, interference ? goggles.state.on : nvPressed, camera.position, cameraDir);
   scriptedNvToggle = false;
   if (playing && goggles.state.on !== lastSentNv) {
     lastSentNv = goggles.state.on;
@@ -839,6 +1038,7 @@ renderer.setAnimationLoop((now) => {
   killFeed.update(dt);
   lighting.update(dt, goggles.level);
   effects.update(dt);
+  grenadeView.update(dt, now);
 
   // Arma en primera persona.
   const gunDef = activeWeapon(loadout);
@@ -850,7 +1050,8 @@ renderer.setAnimationLoop((now) => {
     aim: loadout.aim,
     scoped,
     reload: loadout.reloadS > 0 ? 1 - loadout.reloadS / gunDef.reloadS : -1,
-    draw: loadout.switchS > 0 ? 1 - loadout.switchS / WEAPON_SWITCH_S : -1,
+    // Preparando una granada o curándose, el arma baja.
+    draw: gear.preparing || gear.healing ? GEAR_LOWERED_DRAW : loadout.switchS > 0 ? 1 - loadout.switchS / WEAPON_SWITCH_S : -1,
     shots: shotsThisFrame,
     empty: activeGun(loadout).mag === 0,
     bob: player.bob,
@@ -873,6 +1074,7 @@ renderer.setAnimationLoop((now) => {
         speedMS: player.horizontalSpeed,
         onGround: player.body.onGround || player.body.onLadder,
         crouching: player.body.crouching,
+        extraDeg: stunned ? STUN_SPREAD_DEG : 0,
       }),
       fovDeg: camera.fov,
       scoped: living && mode === 'player' && scoped,
@@ -883,10 +1085,26 @@ renderer.setAnimationLoop((now) => {
       brightBehindCrosshair: goggles.lookingAtLight(camera.position, cameraDir, CROSSHAIR_PROBE_M),
       respawnS: playing && !alive() ? self.respawnS : null,
       protectedS: playing ? self.protectedS : 0,
-      pickup: living && mode === 'player' ? floorDrops.prompt(player.body, weapons.loadout.primary?.weapon ?? null) : null,
+      pickup: living && mode === 'player' ? floorDrops.prompt(player.body, weapons.loadout.primary?.weapon ?? null, currentGear()) : null,
+      crosshairOff: interference,
     },
     camera,
     dummies.labels(),
+  );
+  statusHud.update(
+    dt,
+    {
+      alive: living && mode === 'player',
+      grenades: gear.grenades,
+      selected: gear.selected,
+      preparing: gear.preparing,
+      medkits: gear.medkits,
+      healingS: gear.healingS,
+      status,
+      smoke: living ? grenadeView.smokeAt(camera.position) : 0,
+      warnings: living ? grenadeView.warnings(player.body) : [],
+    },
+    camera,
   );
 
   world.update(camera.position, cameraDir, elapsed);

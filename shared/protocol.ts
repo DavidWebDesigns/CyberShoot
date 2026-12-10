@@ -6,7 +6,9 @@ import { isLootKind, type FloorItem } from './pickup';
 import type { PlayerBody } from './physics';
 import { COMMAND_BUTTONS_MASK, PITCH_LIMIT_RAD, SPEED_MULT_MIN, wrapAngle, type InputCommand } from './playerCommand';
 import { isRoomCode } from './roomCode';
-import { WEAPONS, type WeaponId, type WeaponSlot } from './weapons';
+import { STATUS_IDS, type StatusId } from './status';
+import { GRENADE_IDS, isGrenadeId, isWeaponId, WEAPONS, type GrenadeId, type WeaponId, type WeaponSlot } from './weapons';
+import type { GrenadeBody } from './grenades';
 
 // Mensajes cliente ↔ servidor. Por ahora JSON; binario después si hace falta.
 // Todo lo que llega por la red se valida aquí antes de usarse: nunca confiar en el otro lado.
@@ -29,6 +31,11 @@ const MAX_SPREAD_DEG = 45;
 const MAX_SHOT_ENDS = 16;
 /** Drops que se aceptan en una lista `drops` (activos + soltados: sobra). */
 const MAX_DROPS = 512;
+/** Tope de granadas y estados que se aceptan en un snapshot (más que el máximo que se puede tener). */
+const MAX_SNAPSHOT_GRENADES = 8;
+const MAX_SNAPSHOT_STATUSES = 16;
+/** Tope de la edad de una granada o de una explosión que llega (s). */
+const MAX_EVENT_AGE_S = 60;
 
 // ── Cliente → servidor ──────────────────────────────────────────────
 
@@ -117,10 +124,40 @@ export interface PickupMessage {
   id: number;
 }
 
-/** Lo que hace el jugador con sus armas: van en orden, intercalados con sus comandos. */
-export type CombatMessage = FireMessage | ReloadMessage | SwitchWeaponMessage | PickupMessage;
+/**
+ * Lanzar una granada (soltar Q): el servidor la saca del inventario y la simula desde los ojos del
+ * comando `seq` (los que dice el cliente, si están cerca), hacia donde apuntaba la mira.
+ */
+export interface ThrowMessage {
+  t: 'throw';
+  seq: number;
+  kind: GrenadeId;
+  origin: [number, number, number];
+  yaw: number;
+  pitch: number;
+  /** Lanzamiento corto y suave (clic derecho mientras se preparaba). */
+  soft: boolean;
+}
 
-export type ClientMessage = PingMessage | CreateRoomMessage | JoinRoomMessage | LeaveRoomMessage | InputMessage | NightVisionMessage | CombatMessage;
+/** Empezar a usar un botiquín (H): tarda MEDKIT_USE_S; el daño lo interrumpe y no se gasta. */
+export interface MedkitMessage {
+  t: 'medkit';
+  seq: number;
+}
+
+/** Lo que hace el jugador con sus armas: van en orden, intercalados con sus comandos. */
+export type CombatMessage = FireMessage | ReloadMessage | SwitchWeaponMessage | PickupMessage | ThrowMessage | MedkitMessage;
+
+/**
+ * Herramienta de prueba (consola del navegador, `cybershoot.give`): recibir una granada o un
+ * botiquín sin buscarlo en el mapa. El servidor solo la acepta en salas de práctica.
+ */
+export interface DevGiveMessage {
+  t: 'devGive';
+  kind: GrenadeId | 'medkit';
+}
+
+export type ClientMessage = PingMessage | CreateRoomMessage | JoinRoomMessage | LeaveRoomMessage | InputMessage | NightVisionMessage | CombatMessage | DevGiveMessage;
 
 // ── Servidor → cliente ──────────────────────────────────────────────
 
@@ -183,6 +220,14 @@ export const PlayerFlag = {
   protected: 128,
   /** Camina con Shift: sus pasos no suenan. */
   walking: 256,
+  /** Quemado: deja una estela de brasas. */
+  burning: 512,
+  /** Ralentizado: cubierto de cubitos de hielo. */
+  slowed: 1024,
+  /** Revelado para quien recibe el snapshot: se ve a través de las paredes (sensor). */
+  revealed: 2048,
+  /** Usando un botiquín. */
+  healing: 4096,
 } as const;
 
 /** Lo que un cliente necesita de otro jugador para dibujarlo. */
@@ -197,6 +242,14 @@ export interface RemotePlayerState {
   flags: number;
 }
 
+/** Un estado alterado como lo ve su dueño (shared/status.ts). */
+export interface StatusView {
+  id: StatusId;
+  remainingS: number;
+  /** Intensidad (ralentizado: velocidad que queda). */
+  strength: number;
+}
+
 /** Vida y estado del jugador propio (los decide el servidor). */
 export interface SelfState {
   hp: number;
@@ -205,6 +258,13 @@ export interface SelfState {
   respawnS: number;
   /** Segundos de protección que le quedan al reaparecer (0 = ninguna). */
   protectedS: number;
+  /** Granadas que lleva, en el orden en que las recogió. */
+  grenades: GrenadeId[];
+  /** Botiquines guardados. */
+  medkits: number;
+  /** Usando un botiquín: segundos que faltan (0 = no lo está usando). */
+  healingS: number;
+  status: StatusView[];
 }
 
 /** Estado del mundo en un tick, armado para cada cliente. */
@@ -311,7 +371,41 @@ export interface ScoreMessage {
   players: ScoreEntry[];
 }
 
-/** A todos: lo que hay en el piso (armas y cajas de munición), entero, cada vez que cambia y al entrar. */
+/**
+ * A todos: una granada en vuelo (alguien la lanzó, o al entrar a la sala las que ya volaban). El
+ * cliente la simula desde aquí con la misma física que el servidor (shared/grenades.ts).
+ */
+export interface GrenadeMessage {
+  t: 'grenade';
+  id: number;
+  kind: GrenadeId;
+  thrower: number;
+  /** Segundos desde que la lanzaron (0 = recién lanzada) y, el sensor, desde cuándo está pegado (null = no se pegó). */
+  ageS: number;
+  armedS: number | null;
+  body: GrenadeBody;
+}
+
+/**
+ * A todos: una granada explotó (o se activó: humo, charco, cada pulso del sensor). `ageS` = hace
+ * cuánto pasó (0, o al entrar a la sala: el humo, el charco o el fuego que siguen ahí).
+ */
+export interface BlastMessage {
+  t: 'blast';
+  id: number;
+  kind: GrenadeId;
+  thrower: number;
+  x: number;
+  y: number;
+  z: number;
+  /** Sensor: número de pulso (0, 1, 2); el resto, 0. */
+  pulse: number;
+  ageS: number;
+  /** Explotó bajo el agua (la venenosa se diluye, la fragmentación hace la mitad). */
+  water: boolean;
+}
+
+/** A todos: lo que hay en el piso (armas, munición, granadas y botiquines), entero, cada vez que cambia y al entrar. */
 export interface DropsMessage {
   t: 'drops';
   items: FloorItem[];
@@ -349,6 +443,8 @@ export type ServerMessage =
   | ScoreMessage
   | DropsMessage
   | LoadoutMessage
+  | GrenadeMessage
+  | BlastMessage
   | ErrorMessage;
 
 // ── Codificar ───────────────────────────────────────────────────────
@@ -377,6 +473,10 @@ export function encodeMessage(message: ClientMessage | ServerMessage): string {
         a: message.ack,
         y: message.you,
         m: [message.me.hp, message.me.dead ? 1 : 0, round2(message.me.respawnS), round2(message.me.protectedS)],
+        // Lo que lleva: [botiquines, segundos de curación, ...granadas (índice en GRENADE_IDS)].
+        g: [message.me.medkits, round2(message.me.healingS), ...message.me.grenades.map((k) => GRENADE_IDS.indexOf(k))],
+        // Estados: [índice en STATUS_IDS, segundos que quedan, intensidad].
+        s: message.me.status.map((st) => [STATUS_IDS.indexOf(st.id), round2(st.remainingS), round2(st.strength)]),
         // Los demás solo se dibujan: con milímetros alcanza.
         p: message.players.map((p) => [p.id, round3(p.x), round3(p.y), round3(p.z), round3(p.yaw), round3(p.pitch), p.flags]),
       });
@@ -399,6 +499,12 @@ export function encodeMessage(message: ClientMessage | ServerMessage): string {
       return JSON.stringify({ t: 'drops', d: message.items.map((i) => [i.id, i.kind, round2(i.x), round2(i.y), round2(i.z), i.mag, i.reserve, i.ttlS > 0 ? Math.max(1, Math.round(i.ttlS)) : 0]) });
     case 'loadout':
       return JSON.stringify({ t: 'loadout', p: message.primary ? [message.primary.weapon, message.primary.mag, message.primary.reserve] : null, a: message.active });
+    case 'grenade': {
+      // El cuerpo viaja con toda la precisión: el cliente lo simula y tiene que llegar al mismo lugar.
+      const b = message.body;
+      const flags = (b.impacted ? 1 : 0) | (b.stuck ? 2 : 0) | (b.resting ? 4 : 0) | (b.inWater ? 8 : 0);
+      return JSON.stringify({ t: 'grenade', i: message.id, k: message.kind, p: message.thrower, a: message.ageS, r: message.armedS, b: [b.x, b.y, b.z, b.vx, b.vy, b.vz, flags] });
+    }
     default:
       return JSON.stringify(message);
   }
@@ -448,6 +554,17 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const { seq, id } = data;
       return isNonNegativeInt(seq) && isNonNegativeInt(id) ? { t: 'pickup', seq, id } : null;
     }
+    case 'throw': {
+      const { seq, kind, origin, yaw, pitch, soft } = data;
+      if (!isNonNegativeInt(seq) || !isGrenadeId(kind) || !isFiniteNumber(yaw) || !isFiniteNumber(pitch) || typeof soft !== 'boolean') return null;
+      if (!Array.isArray(origin) || origin.length !== 3 || !origin.every(isFiniteNumber)) return null;
+      const [ox, oy, oz] = origin as number[];
+      return { t: 'throw', seq, kind, origin: [ox!, oy!, oz!], yaw: wrapAngle(yaw), pitch: clamp(pitch, -Math.PI / 2, Math.PI / 2), soft };
+    }
+    case 'medkit': {
+      const seq = data['seq'];
+      return isNonNegativeInt(seq) ? { t: 'medkit', seq } : null;
+    }
     case 'createRoom':
       return { t: 'createRoom' };
     case 'joinRoom': {
@@ -474,6 +591,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'nightVision': {
       const on = data['on'];
       return typeof on === 'boolean' ? { t: 'nightVision', on } : null;
+    }
+    case 'devGive': {
+      const kind = data['kind'];
+      return isGrenadeId(kind) || kind === 'medkit' ? { t: 'devGive', kind } : null;
     }
     default:
       return null;
@@ -547,7 +668,40 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (!body) return null;
       if (!Array.isArray(m) || m.length !== 4 || !m.every(isFiniteNumber)) return null;
       const [hp, dead, respawnS, protectedS] = m as number[];
-      const me: SelfState = { hp: clamp(hp!, 0, PLAYER_HP), dead: dead === 1, respawnS: Math.max(0, respawnS!), protectedS: Math.max(0, protectedS!) };
+      const me: SelfState = {
+        hp: clamp(hp!, 0, PLAYER_HP),
+        dead: dead === 1,
+        respawnS: Math.max(0, respawnS!),
+        protectedS: Math.max(0, protectedS!),
+        grenades: [],
+        medkits: 0,
+        healingS: 0,
+        status: [],
+      };
+      const gear = data['g'];
+      if (gear !== undefined) {
+        if (!Array.isArray(gear) || gear.length < 2 || gear.length > 2 + MAX_SNAPSHOT_GRENADES || !gear.every(isFiniteNumber)) return null;
+        const [medkits, healingS, ...grenades] = gear as number[];
+        if (!isNonNegativeInt(medkits)) return null;
+        me.medkits = medkits;
+        me.healingS = Math.max(0, healingS!);
+        for (const index of grenades) {
+          const kind = GRENADE_IDS[index];
+          if (!kind) return null;
+          me.grenades.push(kind);
+        }
+      }
+      const statuses = data['s'];
+      if (statuses !== undefined) {
+        if (!Array.isArray(statuses) || statuses.length > MAX_SNAPSHOT_STATUSES) return null;
+        for (const entry of statuses) {
+          if (!Array.isArray(entry) || entry.length !== 3 || !entry.every(isFiniteNumber)) return null;
+          const [index, remainingS, strength] = entry as number[];
+          const id = STATUS_IDS[index!];
+          if (!id) return null;
+          me.status.push({ id, remainingS: Math.max(0, remainingS!), strength: clamp(strength!, 0, 1) });
+        }
+      }
       const list: RemotePlayerState[] = [];
       for (const p of players) {
         if (!Array.isArray(p) || p.length !== 7) return null;
@@ -627,6 +781,32 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (!isWeaponId(weapon) || WEAPONS[weapon].slot !== 'primary' || !isNonNegativeInt(mag) || !isNonNegativeInt(reserve)) return null;
       return { t: 'loadout', primary: { weapon, mag, reserve }, active };
     }
+    case 'grenade': {
+      const { i: id, k: kind, p: thrower, a: ageS, r: armedS, b } = data;
+      if (!isNonNegativeInt(id) || !isGrenadeId(kind) || !isNonNegativeInt(thrower) || !isFiniteNumber(ageS)) return null;
+      if (armedS !== null && !isFiniteNumber(armedS)) return null;
+      if (!Array.isArray(b) || b.length !== 7 || !b.every(isFiniteNumber)) return null;
+      const [x, y, z, vx, vy, vz, flags] = b as number[];
+      const body: GrenadeBody = {
+        x: x!,
+        y: y!,
+        z: z!,
+        vx: vx!,
+        vy: vy!,
+        vz: vz!,
+        impacted: (flags! & 1) !== 0,
+        stuck: (flags! & 2) !== 0,
+        resting: (flags! & 4) !== 0,
+        inWater: (flags! & 8) !== 0,
+      };
+      return { t: 'grenade', id, kind, thrower, ageS: clamp(ageS, 0, MAX_EVENT_AGE_S), armedS: armedS === null ? null : clamp(armedS, 0, MAX_EVENT_AGE_S), body };
+    }
+    case 'blast': {
+      const { id, kind, thrower, x, y, z, pulse, ageS, water } = data;
+      if (!isNonNegativeInt(id) || !isGrenadeId(kind) || !isNonNegativeInt(thrower) || !isNonNegativeInt(pulse)) return null;
+      if (!isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(z) || !isFiniteNumber(ageS) || typeof water !== 'boolean') return null;
+      return { t: 'blast', id, kind, thrower, x, y, z, pulse, ageS: clamp(ageS, 0, MAX_EVENT_AGE_S), water };
+    }
     case 'error': {
       const { code, message } = data;
       if (typeof code !== 'string' || !isErrorCode(code) || typeof message !== 'string') return null;
@@ -658,10 +838,6 @@ const ERROR_CODES: readonly ErrorCode[] = ['roomNotFound', 'roomFull', 'badName'
 
 function isErrorCode(value: string): value is ErrorCode {
   return (ERROR_CODES as readonly string[]).includes(value);
-}
-
-function isWeaponId(value: unknown): value is WeaponId {
-  return typeof value === 'string' && Object.hasOwn(WEAPONS, value);
 }
 
 function isToken(value: unknown): value is string {
