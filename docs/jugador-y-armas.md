@@ -25,8 +25,8 @@
 - **Agacharse:** la caja baja a 1.2 m y los ojos a 1.05 m; no se puede volver a parar bajo un techo bajo.
 - Agua: movimiento al 50 %, sin salto, Ctrl para sumergirse (sin disparar).
   - En agua honda se **flota** con los ojos justo sobre la superficie; al soltar Ctrl se vuelve a flote.
-  - Desde el agua se trepa solo a una **orilla baja** (hasta 1.5 m sobre los pies: la rampa del pozo, el túnel). Para salir del canal hay **escaleras de mano**.
-- **Escaleras de mano** (torre de agua, techos de las bodegas chicas, canal): al tocarlas, W o Espacio sube y S o Ctrl baja; arriba se pasa al piso solo.
+  - Desde el agua se trepa solo a una **orilla baja** (hasta 1.5 m sobre los pies: la rampa del pozo, el túnel, las bocas de desagüe, el borde de los colectores del subnivel). Para salir de los canales hay **escaleras de mano**.
+- **Escaleras de mano** (torre de agua, techos de las bodegas chicas, canales, alcantarillas del subnivel): al tocarlas, W o Espacio sube y S o Ctrl baja; arriba se pasa al piso solo.
 - **Daño por caída** (`fallDamage` en `shared/combat.ts`, lo aplica el servidor): nada hasta `FALL_DAMAGE_MIN_M` (4 m); de ahí sube en línea recta hasta 100 a `FALL_DEATH_M` (12 m), redondeado hacia arriba y como mucho 99 por debajo de 12 m (8 m = 50). Desde 12 m (la torre) es mortal. Caer al agua no hace daño. Morir por caída cuenta como muerte sin asesino.
 - **Muerte y reaparición:** a 0 de vida mueres: estallido de triángulos del color de tus neones, la cámara se aparta del cuerpo y mira a quien te eliminó, y la pantalla dice quién fue, con qué arma, si fue headshot y cuánto falta. A los `RESPAWN_S` (3 s) reapareces con 100 de vida y solo la pistola (munición llena) en el punto de aparición más lejos de los vivos.
 - **Protección al reaparecer:** `SPAWN_PROTECTION_S` (2 s) de invulnerabilidad, también al entrar a la sala; se cancela si disparas. Mientras dura, los demás te ven brillar y tú ves "PROTEGIDO" en el HUD. En modos con reaparición.
@@ -140,7 +140,7 @@ Sistema genérico en `shared/status.ts`: cada jugador tiene una lista de estados
 
 ## Botiquines
 
-- **Dónde:** puntos fijos del mapa (`medkitPoints`), muchos **escondidos o en lugares de riesgo**: sótano oscuro, túnel del pozo, debajo del puente, techos, fondo de contenedores, lo alto de la torre. Al empezar la partida se activa una parte al azar (`MEDKITS_ACTIVE`).
+- **Dónde:** puntos fijos del mapa (`medkitPoints`), muchos **escondidos o en lugares de riesgo**: sótano oscuro, túnel del pozo, debajo del puente, techos, fondo de contenedores, lo alto de la torre y salas del subnivel. Al empezar la partida se activa una parte al azar (`MEDKITS_ACTIVE`).
 - **Cómo se ven:** caja low poly clara con una **cruz de neón verde azulada** (`#2FD3B0`) que late suave; flota sobre una base hexagonal como las armas, para reconocerla de lejos. (No usar la cruz roja: es un emblema protegido.)
 - **Cómo se usan:** se recogen con E (máximo **2** guardados) y se usan con **H** (celular, fase 12: botón de botiquín al lado del de granada).
   - Usarlo toma **2 s**: el arma baja, se ve una barra de progreso y no puedes disparar ni lanzar; moverte va al 50 % (la animación del personaje, `use_medkit`, llega en la fase 13). Disparar o lanzar una granada lo cancela.

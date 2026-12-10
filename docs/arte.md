@@ -40,6 +40,7 @@ Un mundo oscuro lleno de neones puede esconder a los jugadores entre tantas luce
 - **Pasillo debajo de la pasarela.**
 - **Interior de algunos contenedores** del patio de carga.
 - **Túnel de drenaje** entre el pozo y el canal.
+- **Tramos del subnivel** (laberinto de drenaje): manchones de celdas sin ninguna luz, ~30 % del laberinto; el resto tiene la luz ambiental. Las escaleras de acceso tienen lámpara y letrero **SUB** en neón ácido; las alcantarillas, un marco de chapa con una luz en la esquina.
 Las zonas oscuras son rutas opcionales con ventaja (atajos o buenos ángulos), así entrar es una decisión táctica. En el mundo cyberpunk se notan mucho más: pasas de neón a negro total.
 
 **Cómo funciona la luz:** cada voxel tiene un nivel de luz de 0 a 15, calculado al cargar el mapa propagando desde las fuentes de luz (relleno por inundación, como Minecraft), y los neones cercanos tiñen esa luz con su color. El shader multiplica el color por esa luz. En una zona oscura sin gafas solo se ven siluetas, los neones de los jugadores y los fogonazos.

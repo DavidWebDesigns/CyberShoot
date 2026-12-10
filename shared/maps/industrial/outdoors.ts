@@ -7,6 +7,9 @@ import type { Box3, MapLight } from '../mapDef';
 import {
   BRIDGE,
   CANAL,
+  CANALS,
+  CANAL_CROSSINGS,
+  CANAL_WALL,
   COMPLEX,
   CONTAINER,
   CONTAINERS,
@@ -24,6 +27,7 @@ import {
   SMALL_WAREHOUSES,
   SMALL_WAREHOUSE_HEIGHT,
   STREET_LAMPS,
+  SUB_FLOOR,
   TOWER,
   TUNNEL,
   TUNNEL_Y0,
@@ -32,15 +36,18 @@ import {
   WATER_BOTTOM,
   WATER_TOP,
   WELL,
+  canalRect,
   containerInterior,
   gravelPatch,
   hillHeight,
+  type Canal,
+  type CanalCrossing,
   type Cover,
   type Rect,
 } from './layout';
 
-// Exteriores del complejo industrial: terreno, caminos y farolas, zona de carga, canal con
-// puente y tubería, pozo con túnel oscuro, torre de agua, patio de contenedores, bodegas
+// Exteriores del complejo industrial: terreno, caminos y farolas, zona de carga, canales con
+// puentes y pasarelas, pozo con túnel oscuro, torre de agua, patio de contenedores, bodegas
 // pequeñas, subestación, cerca perimetral y cobertura dispersa en el terreno abierto.
 
 // ── Luces y zonas oscuras de los exteriores ────────────────────────
@@ -69,7 +76,10 @@ export function outdoorDarkZones(): Box3[] {
 
 export function outdoorWater(): Box3[] {
   return [
-    { min: { x: CANAL.x0, y: WATER_BOTTOM, z: 0 }, max: { x: CANAL.x1, y: WATER_TOP, z: SIZE } },
+    ...CANALS.map((c): Box3 => {
+      const r = canalRect(c);
+      return { min: { x: r.x0, y: WATER_BOTTOM, z: r.z0 }, max: { x: r.x1, y: WATER_TOP, z: r.z1 } };
+    }),
     { min: { x: WELL.x - WELL.r, y: WATER_BOTTOM, z: WELL.z - WELL.r }, max: { x: WELL.x + WELL.r, y: WATER_TOP, z: WELL.z + WELL.r } },
   ];
 }
@@ -77,7 +87,12 @@ export function outdoorWater(): Box3[] {
 // ── Terreno y caminos (antes que la bodega) ────────────────────────
 
 export function buildTerrain(g: VoxelGrid): void {
-  box(g, 0, 0, 0, SIZE, G, SIZE, Block.DIRT);
+  // Capas enteras (no ocupan memoria): tierra, el piso mojado del subnivel, la roca de concreto
+  // donde se tallan sus pasillos y la capa de la superficie.
+  box(g, 0, 0, 0, SIZE, SUB_FLOOR - 1, SIZE, Block.DIRT);
+  box(g, 0, SUB_FLOOR - 1, 0, SIZE, SUB_FLOOR, SIZE, Block.FLOOR_WET);
+  box(g, 0, SUB_FLOOR, 0, SIZE, G - 1, SIZE, Block.CONCRETE_DARK);
+  box(g, 0, G - 1, 0, SIZE, G, SIZE, Block.DIRT);
   for (let cz = 0; cz < SIZE; cz += HILL_CELL) {
     for (let cx = 0; cx < SIZE; cx += HILL_CELL) {
       const h = hillHeight(cx, cz);
@@ -109,7 +124,8 @@ export function buildRoads(g: VoxelGrid): void {
 export function buildOutdoors(g: VoxelGrid): void {
   buildLoadingZone(g);
   buildFence(g);
-  buildCanal(g);
+  buildCanals(g);
+  for (const crossing of CANAL_CROSSINGS) buildCrossing(g, crossing);
   buildBridge(g);
   buildPipeBridge(g);
   buildWellAndTunnel(g);
@@ -179,19 +195,65 @@ function buildFence(g: VoxelGrid): void {
   }
 }
 
-/** Canal de concreto con agua oscura, de punta a punta del mapa, con escaleras de mano cada 40 m. */
-function buildCanal(g: VoxelGrid): void {
-  const { x0, x1 } = CANAL;
-  box(g, x0 - 2, 1, 0, x1 + 2, G, SIZE, Block.CONCRETE_MID);
-  box(g, x0, 1, 0, x1, WATER_BOTTOM, SIZE, Block.CONCRETE_DARK);
-  box(g, x0, WATER_BOTTOM, 0, x1, G + 8, SIZE, Block.AIR);
-  box(g, x0 - 2, G - 1, 0, x0, G, SIZE, Block.CONCRETE_LIGHT);
-  box(g, x1, G - 1, 0, x1 + 2, G, SIZE, Block.CONCRETE_LIGHT);
-  box(g, x0, WATER_BOTTOM, 0, x1, WATER_TOP, SIZE, Block.WATER);
-  for (let z = 40; z < SIZE; z += 80) {
-    if (Math.abs(z - (BRIDGE.z0 + BRIDGE.z1) / 2) < 60 || Math.abs(z - PIPE_BRIDGE.z0) < 20) continue;
-    box(g, x0, WATER_BOTTOM, z, x0 + 1, G, z + 1, Block.LADDER);
-    box(g, x1 - 1, WATER_BOTTOM, z, x1, G, z + 1, Block.LADDER);
+/** Caja en coordenadas del canal: `u` de través (su ancho), `v` a lo largo. */
+function canalBox(g: VoxelGrid, c: Canal, u0: number, u1: number, v0: number, v1: number, y0: number, y1: number, id: number): void {
+  if (c.axis === 'z') box(g, u0, y0, v0, u1, y1, v1, id);
+  else box(g, v0, y0, u0, v1, y1, u1, id);
+}
+
+const LADDER_SPACING = 80;
+
+/** Tramos de un canal donde no van escaleras de mano (puentes, pasarelas y cruces con otros canales). */
+function ladderBlocked(c: Canal, v: number): boolean {
+  if (c.id === 'principal' && (Math.abs(v - (BRIDGE.z0 + BRIDGE.z1) / 2) < 60 || Math.abs(v - PIPE_BRIDGE.z0) < 20)) return true;
+  if (CANAL_CROSSINGS.some((x) => x.canal === c && v >= x.v0 - 20 && v < x.v1 + 20)) return true;
+  return CANALS.some((other) => other.axis !== c.axis && v >= other.a0 - CANAL_WALL - 4 && v < other.a1 + CANAL_WALL + 4);
+}
+
+/**
+ * Canales de concreto con agua oscura, de punta a punta del mapa, con escaleras de mano cada 40 m
+ * a cada lado. Se arman por pasos para todos a la vez, así en los cruces se juntan las aguas.
+ */
+function buildCanals(g: VoxelGrid): void {
+  for (const c of CANALS) canalBox(g, c, c.a0 - CANAL_WALL, c.a1 + CANAL_WALL, 0, SIZE, 1, G, Block.CONCRETE_MID);
+  for (const c of CANALS) {
+    canalBox(g, c, c.a0 - CANAL_WALL, c.a0, 0, SIZE, G - 1, G, Block.CONCRETE_LIGHT);
+    canalBox(g, c, c.a1, c.a1 + CANAL_WALL, 0, SIZE, G - 1, G, Block.CONCRETE_LIGHT);
+  }
+  for (const c of CANALS) {
+    canalBox(g, c, c.a0, c.a1, 0, SIZE, 1, WATER_BOTTOM, Block.CONCRETE_DARK);
+    canalBox(g, c, c.a0, c.a1, 0, SIZE, WATER_BOTTOM, G + 8, Block.AIR);
+  }
+  for (const c of CANALS) canalBox(g, c, c.a0, c.a1, 0, SIZE, WATER_BOTTOM, WATER_TOP, Block.WATER);
+  for (const c of CANALS) {
+    for (let v = LADDER_SPACING / 2; v < SIZE; v += LADDER_SPACING) {
+      if (ladderBlocked(c, v)) continue;
+      canalBox(g, c, c.a0, c.a0 + 1, v, v + 1, WATER_BOTTOM, G, Block.LADDER);
+      canalBox(g, c, c.a1 - 1, c.a1, v, v + 1, WATER_BOTTOM, G, Block.LADDER);
+    }
+  }
+}
+
+/**
+ * Cruce sobre un canal nuevo, a ras del suelo: puente de camino (asfalto, pilar al medio, barandas
+ * con neón) o pasarela peatonal de chapa con barandas. Abajo queda 1.5–2 m sobre el agua.
+ */
+function buildCrossing(g: VoxelGrid, x: CanalCrossing): void {
+  const c = x.canal;
+  const u0 = c.a0 - CANAL_WALL;
+  const u1 = c.a1 + CANAL_WALL;
+  if (x.kind === 'road') {
+    canalBox(g, c, u0, u1, x.v0, x.v1, G - 2, G - 1, Block.CONCRETE_MID);
+    canalBox(g, c, u0, u1, x.v0, x.v1, G - 1, G, Block.ASPHALT);
+    const mid = (c.a0 + c.a1) >> 1;
+    canalBox(g, c, mid - 1, mid + 1, x.v0 + 2, x.v1 - 2, 1, G - 2, Block.CONCRETE_MID);
+    for (const v of [x.v0, x.v1 - 1]) {
+      canalBox(g, c, u0, u1, v, v + 1, G, G + 1, Block.RAILING);
+      canalBox(g, c, u0, u1, v, v + 1, G + 1, G + 2, Block.NEON_TURQUOISE);
+    }
+  } else {
+    canalBox(g, c, u0, u1, x.v0, x.v1, G - 1, G, Block.METAL_PLATE);
+    for (const v of [x.v0, x.v1 - 1]) canalBox(g, c, u0, u1, v, v + 1, G, G + 2, Block.RAILING);
   }
 }
 

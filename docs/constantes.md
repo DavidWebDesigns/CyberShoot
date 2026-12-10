@@ -45,7 +45,9 @@ Límites del servidor (no son de gameplay; viven en `server/config.ts`): 500 sal
 | `VIEW_DISTANCE_M` / `VIEW_DISTANCE_LOW_M` | 200 (PC) / 100 (Móvil, preset Bajo) |
 | `WAREHOUSE_CORE_SIZE_M` (núcleo de la bodega, modos rápidos) | ~100 × 70 m |
 | `LIGHT_LEVEL_MAX` (nivel de luz por voxel) | 0–15 |
-| Suelo del mapa 1 (`groundLevel`) | y = 12 voxeles (6 m): el agua y el túnel quedan por debajo |
+| Suelo del mapa 1 (`groundLevel`) | y = 12 voxeles (6 m): el agua, el túnel y el subnivel quedan por debajo |
+| Subnivel del mapa 1 (`SUB_FLOOR` / `SUB_TOP` en `industrial/layout.ts`) | se camina en y = 4 voxeles (4 m bajo la superficie); pasillos de 3 m de alto y de ancho, galerías de 6 m; celdas de 16 m (`SUB_CELL` = 32) |
+| Agua de los canales / de los colectores del subnivel | y 2–6 (2.5 m de hondo) / y 1–3 (1.5 m, a ras del piso) |
 
 ## Jugador
 | Constante | Valor |

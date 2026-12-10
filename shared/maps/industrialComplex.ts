@@ -1,8 +1,9 @@
-import { MAP_HEIGHT_VOXELS } from '../constants';
+import { DROP_MIN_DIST_SPAWN_M, MAP_HEIGHT_VOXELS, VOXEL_SIZE_M } from '../constants';
 import { Random } from '../random';
 import type { VoxelGrid } from '../voxelGrid';
-import { G, SEED, SIZE, SMALL_WAREHOUSE_HEIGHT, TOWER, WATER_TOP, WELL } from './industrial/layout';
+import { G, SEED, SIZE, SMALL_WAREHOUSE_HEIGHT, SUB_CELL, SUB_FLOOR, SUB_STAIRWELLS, TOWER, WATER_TOP, WELL, stairwellHole } from './industrial/layout';
 import { buildOutdoors, buildRoads, buildTerrain, outdoorDarkZones, outdoorLights, outdoorWater } from './industrial/outdoors';
+import { buildUnderground, subDarkZones, subLights, subMedkitPoints, subWater, subWeaponPoints } from './industrial/underground';
 import { WAREHOUSE_DARK_ZONES, buildWarehouse, warehouseLights } from './industrial/warehouse';
 import type { MapDef, PointOfInterest, SpawnPoint, Vec3 } from './mapDef';
 
@@ -10,23 +11,31 @@ import type { MapDef, PointOfInterest, SpawnPoint, Vec3 } from './mapDef';
 // (1 voxel = 0.5 m); el mapa mide 2000 × 64 × 2000. Norte = +z, este = +x.
 // Todo se genera por código con semillas fijas: cliente y servidor obtienen el mismo mapa.
 // El plano está en industrial/layout.ts; la bodega en industrial/warehouse.ts; el resto en
-// industrial/outdoors.ts.
+// industrial/outdoors.ts; el laberinto de drenaje del subnivel en industrial/underground.ts.
 
 function build(g: VoxelGrid): void {
   buildTerrain(g);
   buildRoads(g);
   buildWarehouse(g, new Random(SEED));
   buildOutdoors(g);
+  buildUnderground(g);
 }
 
-/** Lugares para la cámara libre (los 9 primeros van en las teclas 1–9). */
+const FIRST_STAIRWELL = stairwellHole(SUB_STAIRWELLS[0]!);
+/** Galería colectora de la fila 31, bajo el camino principal al oeste de la bodega. */
+const COLLECTOR_VIEW_Z = 31 * SUB_CELL + 12;
+
+/**
+ * Lugares para la cámara libre y para llevar al jugador (los 9 primeros van en las teclas 1–9).
+ * `pos.y` son los pies del jugador: bajo techo, 3.6 voxeles de lugar arriba o aparece encima.
+ */
 const POINTS_OF_INTEREST: PointOfInterest[] = [
   { id: 'bodega', label: 'Bodega (portón oeste)', pos: { x: 908, y: G + 5, z: 1000 }, lookAt: { x: 1000, y: G + 4, z: 985 } },
   { id: 'pasarela', label: 'Pasarela', pos: { x: 926, y: G + 14, z: 937 }, lookAt: { x: 1000, y: G + 8, z: 975 } },
-  { id: 'sotano', label: 'Sótano (zona oscura)', pos: { x: 1020, y: 7, z: 1055 }, lookAt: { x: 930, y: 6, z: 1055 } },
+  { id: 'sotano', label: 'Sótano (zona oscura)', pos: { x: 1020, y: 5, z: 1055 }, lookAt: { x: 930, y: 6, z: 1055 } },
   { id: 'torre', label: 'Torre de agua', pos: { x: TOWER.x + 0.5, y: TOWER.legTop + 4, z: TOWER.z - 10.5 }, lookAt: { x: 1000, y: G + 10, z: 1040 } },
   { id: 'pozo', label: 'Pozo', pos: { x: 1122, y: G + 10, z: 1028 }, lookAt: { x: 1145, y: 6, z: 1055 } },
-  { id: 'tunel', label: 'Túnel de drenaje (zona oscura)', pos: { x: 1170.5, y: 9, z: 1046 }, lookAt: { x: 1170.5, y: 9, z: 1000 } },
+  { id: 'tunel', label: 'Túnel de drenaje (zona oscura)', pos: { x: 1170.5, y: 7, z: 1046 }, lookAt: { x: 1170.5, y: 9, z: 1000 } },
   { id: 'puente', label: 'Puente y canal', pos: { x: 1150, y: G + 10, z: 950 }, lookAt: { x: 1200, y: G, z: 1000 } },
   { id: 'contenedores', label: 'Patio de contenedores', pos: { x: 940, y: G + 12, z: 1098 }, lookAt: { x: 995, y: G + 8, z: 1180 } },
   { id: 'vista', label: 'Vista aérea del complejo', pos: { x: 1000, y: 150, z: 760 }, lookAt: { x: 1010, y: G, z: 1060 } },
@@ -34,6 +43,14 @@ const POINTS_OF_INTEREST: PointOfInterest[] = [
   { id: 'oficina', label: 'Oficina', pos: { x: 1068, y: G + 5, z: 1047 }, lookAt: { x: 1092, y: G + 3, z: 1060 } },
   { id: 'pasillo-oscuro', label: 'Pasillo bajo la pasarela (zona oscura)', pos: { x: 1003, y: G + 4, z: 942 }, lookAt: { x: 1000, y: G + 3, z: 934 } },
   { id: 'exterior', label: 'Bodega desde afuera', pos: { x: 840, y: G + 40, z: 870 }, lookAt: { x: 1000, y: G + 8, z: 1000 } },
+  {
+    id: 'subnivel',
+    label: 'Subnivel: escalera de acceso',
+    pos: { x: (FIRST_STAIRWELL.x0 + FIRST_STAIRWELL.x1) / 2, y: G + 4, z: FIRST_STAIRWELL.z1 + 8 },
+    lookAt: { x: (FIRST_STAIRWELL.x0 + FIRST_STAIRWELL.x1) / 2, y: SUB_FLOOR + 2, z: FIRST_STAIRWELL.z0 },
+  },
+  { id: 'colector', label: 'Subnivel: galería colectora', pos: { x: 740, y: SUB_FLOOR + 2, z: COLLECTOR_VIEW_Z }, lookAt: { x: 860, y: SUB_FLOOR + 2, z: COLLECTOR_VIEW_Z } },
+  { id: 'canales', label: 'Cruce de canales (norte)', pos: { x: 1150, y: G + 30, z: 1540 }, lookAt: { x: 1200, y: G, z: 1612 } },
 ];
 
 /**
@@ -146,15 +163,21 @@ const MEDKIT_POINTS: Vec3[] = [
   { x: 865, y: G, z: 990 },
 ];
 
+// Subnivel: armas en una de cada 6 salas y botiquines en otras (lejos de los spawns, como el resto).
+const SPAWN_POSITIONS = SPAWNS.map((s) => s.pos);
+const SUB_MIN_DIST = DROP_MIN_DIST_SPAWN_M / VOXEL_SIZE_M + 2;
+WEAPON_SPAWN_POINTS.push(...subWeaponPoints(6, SPAWN_POSITIONS, SUB_MIN_DIST));
+MEDKIT_POINTS.push(...subMedkitPoints(8, SPAWN_POSITIONS, SUB_MIN_DIST));
+
 export const industrialComplex: MapDef = {
   id: 'industrial-complex',
   name: 'Complejo industrial',
   size: { x: SIZE, y: MAP_HEIGHT_VOXELS, z: SIZE },
   groundLevel: G,
   build,
-  lights: [...warehouseLights(), ...outdoorLights()],
-  darkZones: [...WAREHOUSE_DARK_ZONES, ...outdoorDarkZones()],
-  water: outdoorWater(),
+  lights: [...warehouseLights(), ...outdoorLights(), ...subLights()],
+  darkZones: [...WAREHOUSE_DARK_ZONES, ...outdoorDarkZones(), ...subDarkZones()],
+  water: [...outdoorWater(), ...subWater()],
   pointsOfInterest: POINTS_OF_INTEREST,
   // Letrero gigante sobre la torre de agua: sirve para orientarse desde cualquier punto.
   beaconSigns: [{ text: 'ZETA-9', pos: { x: TOWER.x + 0.5, y: MAP_HEIGHT_VOXELS + 3, z: TOWER.z + 0.5 }, tint: 'magenta' }],

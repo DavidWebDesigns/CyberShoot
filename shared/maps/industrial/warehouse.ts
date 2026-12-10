@@ -20,9 +20,9 @@ const UNDER_CATWALK = { x0: CATWALK.x0, x1: CATWALK.x1, z0: CATWALK.z0, z1: 938 
 /** Oficina en la esquina noreste; el sótano (cuarto frío) está debajo. */
 const OFFICE = { x0: 1062, x1: WH.x1 - WALL, z0: 1044, z1: WH.z1 - WALL, h: 8 } as const;
 /** Sótano: piso en y = 3, aire de y = 4 a 10; el techo es la losa del piso de la bodega (y = 11). */
-const BASEMENT_FLOOR = 3;
-const COLD_ROOM = { x0: OFFICE.x0, x1: 1096, z0: OFFICE.z0, z1: 1066 } as const;
-const BASEMENT_CORRIDOR = { x0: 910, x1: COLD_ROOM.x0, z0: 1052, z1: 1058, top: 10 } as const;
+export const BASEMENT_FLOOR = 3;
+export const COLD_ROOM = { x0: OFFICE.x0, x1: 1096, z0: OFFICE.z0, z1: 1066 } as const;
+export const BASEMENT_CORRIDOR = { x0: 910, x1: COLD_ROOM.x0, z0: 1052, z1: 1058, top: 10 } as const;
 
 // ── Luces y zonas oscuras ───────────────────────────────────────────
 
