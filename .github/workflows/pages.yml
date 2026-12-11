@@ -1,0 +1,69 @@
+# Publica la página (client/dist) en GitHub Pages en cada push a main. El juego necesita además
+# su servidor Node, publicado aparte (render.yaml): su dirección va en la variable del
+# repositorio SERVER_URL (Settings → Secrets and variables → Actions → Variables), por ejemplo
+# https://cybershoot.onrender.com. Ver docs/red-y-salas.md → Publicar.
+name: GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Revisar que esté configurado el servidor del juego
+        env:
+          SERVER_URL: ${{ vars.SERVER_URL }}
+        run: |
+          if [ -z "$SERVER_URL" ]; then
+            echo "::error::Falta la variable del repositorio SERVER_URL con la dirección del servidor del juego (por ejemplo https://cybershoot.onrender.com)."
+            exit 1
+          fi
+
+      - id: pages
+        uses: actions/configure-pages@v6
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - run: npm test
+
+      - name: Compilar la página
+        run: npm run build -w @cybershoot/client
+        env:
+          # /<repositorio>/ en un sitio de proyecto; / con dominio propio.
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}/
+          VITE_SERVER_URL: ${{ vars.SERVER_URL }}
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: client/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

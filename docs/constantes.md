@@ -24,7 +24,7 @@ Todos estos valores viven en `shared/constants.ts` (y las armas en `shared/weapo
 | `INPUT_JITTER_STEPS` / `INPUT_DRAIN_TICKS` (cola larga → 1 paso extra) | más de 4 pasos durante 15 ticks seguidos |
 | `INPUT_QUEUE_MAX_STEPS` (cola máxima de comandos por jugador) | 30 (0.5 s) |
 
-Límites del servidor (no son de gameplay; viven en `server/config.ts`): 500 salas abiertas, 10 salas creadas por IP por minuto, 120 mensajes por segundo por conexión (ráfaga de 240), mensajes de 16 KB como máximo.
+Límites del servidor (no son de gameplay; viven en `server/config.ts`): 500 salas abiertas, 10 salas creadas por IP por minuto, 120 mensajes por segundo por conexión (ráfaga de 240), mensajes de 16 KB como máximo. Variables de entorno del servidor: `PORT` (3000 por defecto), `TRUST_PROXY` y `ALLOWED_ORIGINS` (páginas de otros sitios que pueden abrir el WebSocket; ver docs/red-y-salas.md → Publicar).
 
 ## Color del jugador
 | Constante | Valor |

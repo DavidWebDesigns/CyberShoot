@@ -50,7 +50,9 @@ export interface Character {
   dispose(): void;
 }
 
-const MODEL_URL = '/models/player.glb';
+// BASE_URL es '/' con el servidor del juego y '/<repo>/' en GitHub Pages (vite.config.ts).
+const MODELS_URL = `${import.meta.env.BASE_URL}models/`;
+const MODEL_URL = `${MODELS_URL}player.glb`;
 
 export class CharacterFactory {
   private constructor(
@@ -69,7 +71,7 @@ export class CharacterFactory {
       const buffer = response.ok ? await response.arrayBuffer() : null;
       // Un .glb empieza con los bytes "glTF".
       if (buffer && buffer.byteLength > 12 && new TextDecoder().decode(buffer.slice(0, 4)) === 'glTF') {
-        gltf = await new GLTFLoader().parseAsync(buffer, '/models/');
+        gltf = await new GLTFLoader().parseAsync(buffer, MODELS_URL);
         console.info(`[personajes] usando ${MODEL_URL} (${gltf.animations.length} animaciones)`);
       }
     } catch (error) {

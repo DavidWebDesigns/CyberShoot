@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import { WS_PATH } from '@cybershoot/shared/protocol';
-import { WS_MAX_PAYLOAD_BYTES, readTrustProxy } from './config';
+import { WS_MAX_PAYLOAD_BYTES, normalizeOrigin, readAllowedOrigins, readTrustProxy } from './config';
 import { handleConnection } from './connection';
 import { RoomRegistry, type RegistryOptions } from './rooms';
 
@@ -17,6 +17,12 @@ export interface AppOptions {
   log?: (message: string) => void;
   /** Usar la IP de X-Forwarded-For (detrás de un proxy). Por defecto, la variable TRUST_PROXY. */
   trustProxy?: boolean;
+  /**
+   * Orígenes de otros sitios que pueden abrir el WebSocket (la página en GitHub Pages); null =
+   * cualquiera. La página servida por este mismo servidor siempre puede. Por defecto, la
+   * variable ALLOWED_ORIGINS.
+   */
+  allowedOrigins?: readonly string[] | null;
   /** Opciones del registro de salas (para las pruebas). */
   rooms?: RegistryOptions;
 }
@@ -35,6 +41,7 @@ export interface App {
 export function createApp(options: AppOptions = {}): App {
   const log = options.log ?? ((message: string) => console.log(message));
   const trustProxy = options.trustProxy ?? readTrustProxy();
+  const allowedOrigins = options.allowedOrigins === undefined ? readAllowedOrigins() : options.allowedOrigins;
   const rooms = new RoomRegistry({ log, ...options.rooms });
   let requestHandler: RequestHandler | null = null;
 
@@ -57,6 +64,11 @@ export function createApp(options: AppOptions = {}): App {
 
   httpServer.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (pathnameOf(req) === WS_PATH) {
+      if (!originAllowed(req, allowedOrigins)) {
+        log(`[ws] rechazado: origen ${req.headers.origin ?? '?'} no está en ALLOWED_ORIGINS`);
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        return;
+      }
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
     } else if (!options.shareUpgrades) {
       socket.destroy();
@@ -102,6 +114,22 @@ function clientIp(req: IncomingMessage, trustProxy: boolean): string {
     return forwarded.split(',').at(-1)!.trim();
   }
   return req.socket.remoteAddress ?? 'desconocida';
+}
+
+/**
+ * El navegador manda Origin con la página que abre el WebSocket. Pasa si no hay lista, si no
+ * viene Origin (no es un navegador), si es la página de este mismo servidor o si está en la lista.
+ */
+function originAllowed(req: IncomingMessage, allowed: readonly string[] | null): boolean {
+  const origin = req.headers.origin;
+  if (allowed === null || origin === undefined) return true;
+  const normalized = normalizeOrigin(origin);
+  if (allowed.includes(normalized)) return true;
+  try {
+    return new URL(normalized).host === req.headers.host?.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 function pathnameOf(req: IncomingMessage): string {

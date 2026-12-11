@@ -1,0 +1,23 @@
+# Servidor del juego en Render (docs/red-y-salas.md → Publicar). Render lee este archivo al crear
+# un "Blueprint" desde el repositorio de GitHub. El mismo servicio sirve también la página, así que
+# su dirección (https://<nombre>.onrender.com) se puede jugar sola, además de la de GitHub Pages.
+services:
+  - type: web
+    name: cybershoot
+    runtime: node
+    region: virginia # US East
+    plan: free # se duerme tras ~15 min sin uso y tarda ~1 min en despertar
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      # Render pone un proxy delante: la IP real del jugador viene en X-Forwarded-For.
+      - key: TRUST_PROXY
+        value: "1"
+      # Páginas de otros sitios que pueden abrir el WebSocket, separadas por coma: la de
+      # GitHub Pages, por ejemplo https://usuario.github.io (sin la ruta del repositorio).
+      # Render la pide al crear el Blueprint.
+      - key: ALLOWED_ORIGINS
+        sync: false

@@ -1,4 +1,5 @@
-import { WS_PATH, encodeMessage, parseServerMessage, type ClientMessage, type ServerMessage } from '@cybershoot/shared/protocol';
+import { encodeMessage, parseServerMessage, type ClientMessage, type ServerMessage } from '@cybershoot/shared/protocol';
+import { serverSocketUrl } from './serverUrl';
 
 // Infraestructura de red del cliente (no son números de gameplay).
 const PING_INTERVAL_MS = 2000;
@@ -17,15 +18,16 @@ export interface ConnectionHandlers {
 }
 
 /**
- * WebSocket del juego en el mismo host y puerto que sirvió la página: mide el ping y reconecta
- * solo si se corta (la sesión vuelve a entrar a su sala con el token).
+ * WebSocket del juego: en el mismo host y puerto que sirvió la página, o en VITE_SERVER_URL si
+ * la página se publicó aparte (GitHub Pages). Mide el ping y reconecta solo si se corta (la
+ * sesión vuelve a entrar a su sala con el token).
  */
 export class ServerConnection {
   private socket: WebSocket | null = null;
   private pingTimer: number | undefined;
   private reconnectTimer: number | undefined;
   private stopped = false;
-  private readonly url = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${WS_PATH}`;
+  private readonly url = serverSocketUrl(import.meta.env.VITE_SERVER_URL, location);
   /** Último ping medido (ms), o null. */
   pingMs: number | null = null;
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { WS_PATH, encodeMessage, parseServerMessage, type ClientMessage, type ServerMessage } from '@cybershoot/shared/protocol';
 import { createApp, type App } from './app';
-import { DEFAULT_PORT, readPort } from './config';
+import { DEFAULT_PORT, readAllowedOrigins, readPort } from './config';
 
 let app: App | undefined;
 
@@ -17,9 +17,9 @@ async function startApp(): Promise<number> {
   return app.listen(0);
 }
 
-function openSocket(url: string): Promise<WebSocket> {
+function openSocket(url: string, origin?: string): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(url, origin === undefined ? {} : { origin });
     ws.once('open', () => resolve(ws));
     ws.once('error', reject);
   });
@@ -150,6 +150,38 @@ describe('salas', () => {
     expect(await c.waitFor('error')).toMatchObject({ code: 'rateLimited' });
     expect(app.rooms.size).toBe(2);
     c.ws.close();
+  });
+});
+
+describe('orígenes permitidos (página en GitHub Pages, servidor aparte)', () => {
+  async function startWithOrigins(allowedOrigins: string[] | null): Promise<string> {
+    app = createApp({ log: () => {}, allowedOrigins });
+    const port = await app.listen(0);
+    return `ws://127.0.0.1:${port}${WS_PATH}`;
+  }
+
+  it('acepta la página de la lista y la que sirve el mismo servidor, y rechaza otras', async () => {
+    const url = await startWithOrigins(['https://usuario.github.io']);
+    const pages = await openSocket(url, 'https://usuario.github.io');
+    const self = await openSocket(url, url.replace('ws:', 'http:').replace(WS_PATH, ''));
+    const sinOrigen = await openSocket(url);
+    await expect(openSocket(url, 'https://otro-sitio.example')).rejects.toThrow(/403/);
+    for (const ws of [pages, self, sinOrigen]) ws.close();
+  });
+
+  it('sin lista, cualquier origen puede (desarrollo)', async () => {
+    const url = await startWithOrigins(null);
+    const ws = await openSocket(url, 'https://otro-sitio.example');
+    ws.close();
+  });
+
+  it('lee ALLOWED_ORIGINS separada por comas, sin barra final y en minúsculas', () => {
+    expect(readAllowedOrigins({})).toBeNull();
+    expect(readAllowedOrigins({ ALLOWED_ORIGINS: ' ' })).toBeNull();
+    expect(readAllowedOrigins({ ALLOWED_ORIGINS: 'https://Usuario.github.io/, http://localhost:5173' })).toEqual([
+      'https://usuario.github.io',
+      'http://localhost:5173',
+    ]);
   });
 });
 

@@ -49,7 +49,7 @@
 
 ## Stack
 
-TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · Código compartido en `shared/` · Mensajes JSON (binario después si hace falta) · Deploy: un solo servicio Node que sirve el cliente y el WebSocket (Render, Railway o Fly.io, región US East) · Modelos: Blender → `.glb`.
+TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · Código compartido en `shared/` · Mensajes JSON (binario después si hace falta) · Deploy: la página en GitHub Pages (`.github/workflows/pages.yml`) y el servidor Node con el WebSocket en Render (`render.yaml`, región US East); el mismo servidor también puede servir la página solo (docs/red-y-salas.md → Publicar) · Modelos: Blender → `.glb`.
 
 ## Estructura del repositorio
 
@@ -57,7 +57,7 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
 /client          → Vite + Three.js (render, input, HUD, predicción)
   main.ts          → arranque del cliente
   /input           → capa de entrada común (teclado+mouse, táctil)
-  /net             → conexión WebSocket, sesión de sala (session.ts), predicción e interpolación
+  /net             → conexión WebSocket (serverUrl.ts: a qué servidor conectarse), sesión de sala (session.ts), predicción e interpolación
   /menu            → menú: nombre, color, crear sala o unirse con código
   /camera          → cámara libre (solo en desarrollo, tecla F)
   /render          → style.ts, characters.ts, shaders, efectos, arma en primera persona (gunModels.ts, viewmodel.ts), lo del piso (dropModels.ts), granadas y botiquín (grenadeModels.ts)
@@ -75,7 +75,7 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   dev.ts           → `npm run dev`: Vite como middleware, con HMR en el mismo puerto
   main.ts          → `npm start`: sirve client/dist (producción)
   connection.ts    → una conexión WebSocket: valida los mensajes y los pasa a su sala
-  config.ts        → límites del servidor (salas, mensajes por segundo, proxy)
+  config.ts        → límites del servidor (salas, mensajes por segundo, proxy, orígenes permitidos)
   banner.ts        → mensaje de arranque con las direcciones
   rooms.ts         → salas en memoria
   room.ts          → una sala: jugadores, cola de comandos, combate, muertes, snapshots y flujo de la partida (fin y reinicio)
@@ -108,6 +108,8 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
 /tools/blender   → build_mannequin.py, export.py y los .blend
 /docs            → diseño detallado
 package.json     → npm workspaces
+render.yaml      → servidor del juego en Render
+.github/workflows/pages.yml → publica la página en GitHub Pages
 ```
 
 ## Fases

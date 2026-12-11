@@ -38,3 +38,22 @@ export function readPort(env: NodeJS.ProcessEnv = process.env): number {
 export function readTrustProxy(env: NodeJS.ProcessEnv = process.env): boolean {
   return env['TRUST_PROXY'] === '1' || env['TRUST_PROXY'] === 'true';
 }
+
+/**
+ * Páginas de otros sitios que pueden abrir el WebSocket del juego, separadas por coma (por
+ * ejemplo la de GitHub Pages: https://usuario.github.io). La página que sirve este mismo
+ * servidor siempre puede. Sin ALLOWED_ORIGINS, null: cualquiera puede (desarrollo).
+ */
+export function readAllowedOrigins(env: NodeJS.ProcessEnv = process.env): string[] | null {
+  const raw = env['ALLOWED_ORIGINS'];
+  if (raw === undefined || raw.trim() === '') return null;
+  return raw
+    .split(',')
+    .map((origin) => normalizeOrigin(origin))
+    .filter((origin) => origin !== '');
+}
+
+/** "https://Usuario.github.io/" → "https://usuario.github.io" (el Origin no lleva ruta). */
+export function normalizeOrigin(origin: string): string {
+  return origin.trim().replace(/\/+$/, '').toLowerCase();
+}

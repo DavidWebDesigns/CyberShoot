@@ -103,3 +103,15 @@ Dos caminos desde el menú inicial, sin cuentas ni contraseñas: solo escribes u
 - **Colores:** el servidor lleva la luminosidad del color al rango [`PLAYER_COLOR_MIN_LIGHTNESS`, `PLAYER_COLOR_MAX_LIGHTNESS`] y, si es casi igual al de otro jugador de la sala (distancia < `PLAYER_COLOR_MIN_DISTANCE`), gira el tono de a `PLAYER_COLOR_HUE_STEP_DEG` hasta separarlo y avisa (`colorAdjusted`).
 - **Límites del servidor** (`server/config.ts`, no son de gameplay): `MAX_ROOMS` 500 salas abiertas, `ROOMS_PER_IP_PER_MINUTE` 10, `MESSAGES_PER_SECOND` 120 por conexión (ráfaga de `MESSAGE_BURST` 240) y mensajes de 16 KB como máximo. Detrás de un proxy (Render, Railway, Fly.io) se define `TRUST_PROXY=1` para tomar la IP de `X-Forwarded-For`.
 - **Ping:** el cliente manda `ping` cada 2 s y muestra el resultado; en el siguiente `ping` le cuenta al servidor el último que midió (`rttMs`), que es el que sale en el marcador. Si se corta, reintenta conectar cada 2 s y vuelve a entrar a la sala con su token.
+
+## Publicar
+
+Hay dos formas, y las dos usan el mismo código:
+
+- **Todo en un servicio Node** (Render, Railway o Fly.io, región US East): `npm ci && npm run build` y `npm start`. El servidor sirve la página y el WebSocket en la misma dirección. No hace falta configurar nada más que `TRUST_PROXY=1`.
+- **La página en GitHub Pages y el servidor aparte** (lo que se usa hoy). Pages solo sirve archivos, así que el servidor del juego corre en Render (`render.yaml`) y la página se compila apuntando a él:
+  - **Cliente.** `VITE_SERVER_URL` (al compilar) es la dirección del servidor, por ejemplo `https://cybershoot.onrender.com`; el cliente abre `wss://…/ws` ahí (`client/net/serverUrl.ts`). Sin ella, usa el mismo host de la página. `BASE_PATH` es la ruta del sitio en Pages (`/<repositorio>/`); Vite la usa como `base` y los modelos se buscan en `${BASE_URL}models/`. El link de la sala usa la ruta de la página, así que funciona igual en `https://usuario.github.io/<repositorio>/#K7XQ2M`.
+  - **Servidor.** `ALLOWED_ORIGINS` lista las páginas de otros sitios que pueden abrir el WebSocket, separadas por coma (la de Pages: `https://usuario.github.io`, sin la ruta). La página que sirve el mismo servidor siempre puede; un origen que no está en la lista recibe 403. Sin la variable, cualquiera puede (desarrollo).
+  - **GitHub.** `.github/workflows/pages.yml` corre en cada push a `main`: revisa tipos, corre las pruebas, compila la página con `BASE_PATH` y `VITE_SERVER_URL` (de la variable del repositorio `SERVER_URL`) y la publica. Falla con un aviso si falta `SERVER_URL`. En el repositorio, Pages tiene que estar con la fuente "GitHub Actions".
+  - **Orden la primera vez:** subir el repositorio a GitHub → crear el Blueprint en Render desde el repositorio (pide `ALLOWED_ORIGINS`) → poner su dirección en la variable `SERVER_URL` → activar Pages con "GitHub Actions" → volver a correr el workflow.
+  - El plan gratis de Render se duerme tras ~15 min sin uso: la primera conexión tarda hasta un minuto y la página muestra "conectando…" mientras tanto.
