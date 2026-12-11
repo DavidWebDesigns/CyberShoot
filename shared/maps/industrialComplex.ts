@@ -5,7 +5,7 @@ import { G, SEED, SIZE, SMALL_WAREHOUSE_HEIGHT, SUB_CELL, SUB_FLOOR, SUB_STAIRWE
 import { buildOutdoors, buildRoads, buildTerrain, outdoorDarkZones, outdoorLights, outdoorWater } from './industrial/outdoors';
 import { buildUnderground, subDarkZones, subLights, subMedkitPoints, subWater, subWeaponPoints } from './industrial/underground';
 import { WAREHOUSE_BOT_WAYPOINTS } from './industrial/botGraph';
-import { WAREHOUSE_DARK_ZONES, WAREHOUSE_FFA_SPAWNS, WAREHOUSE_PLAY_AREA, buildWarehouse, warehouseLights } from './industrial/warehouse';
+import { WAREHOUSE_DARK_ZONES, WAREHOUSE_FFA_SPAWNS, WAREHOUSE_HILL_ZONES, WAREHOUSE_PLAY_AREA, buildWarehouse, warehouseLights } from './industrial/warehouse';
 import type { MapDef, PointOfInterest, SpawnPoint, Vec3 } from './mapDef';
 
 // Mapa 1: complejo industrial cyberpunk de 1 km² (docs/mapa.md). Coordenadas en voxeles
@@ -194,4 +194,5 @@ export const industrialComplex: MapDef = {
   ],
   playAreas: { warehouse: WAREHOUSE_PLAY_AREA },
   botWaypoints: WAREHOUSE_BOT_WAYPOINTS,
+  hillZones: WAREHOUSE_HILL_ZONES,
 };

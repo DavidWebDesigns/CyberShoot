@@ -87,6 +87,9 @@ const NODES: Record<string, readonly [number, number, number]> = {
   O1: [1065, G, 1047],
   O2: [1064, G, 1058],
   O3: [1064, G, 1064],
+  // Dentro de la oficina, por el pasillo entre los escritorios (zona de la colina "oficina").
+  O4: [1070, G, 1053],
+  O5: [1081, G, 1053],
   // Cuarto frío, pasillo del sótano y escalera del noroeste.
   B1: [1084, BASEMENT, 1064],
   B2: [1084, BASEMENT, 1060],
@@ -125,6 +128,8 @@ const LINKS: readonly (readonly [string, string])[] = [
   ['A4d', 'N4'],
   // Oficina, cuarto frío, sótano y vuelta por la escalera del noroeste.
   ...chain('A4e', 'O1', 'O2', 'O3', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'W10'),
+  ...chain('O1', 'O4', 'O5'),
+  ['O2', 'O4'],
 ];
 
 function chain(...names: string[]): [string, string][] {

@@ -11,10 +11,15 @@ export interface PlayerStats {
   damage: number;
   /** Bajas con disparo a la cabeza. */
   headshots: number;
+  /**
+   * Rey de la Colina: segundos dentro de la zona mientras sumaba (solo, o con su equipo y sin
+   * enemigos). Sin equipos, sus puntos. Viaja en el marcador en segundos enteros.
+   */
+  hillS: number;
 }
 
 export function createStats(): PlayerStats {
-  return { kills: 0, deaths: 0, assists: 0, damage: 0, headshots: 0 };
+  return { kills: 0, deaths: 0, assists: 0, damage: 0, headshots: 0, hillS: 0 };
 }
 
 /** Lo que cada uno le hizo a un jugador en su vida actual (para las asistencias). */

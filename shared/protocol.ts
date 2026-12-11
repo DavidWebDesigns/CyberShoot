@@ -37,6 +37,8 @@ const MAX_SNAPSHOT_GRENADES = 8;
 const MAX_SNAPSHOT_STATUSES = 16;
 /** Tope de la edad de una granada o de una explosión que llega (s). */
 const MAX_EVENT_AGE_S = 60;
+/** Índices de zona de la colina que se aceptan en un `match` (el mapa tiene muchas menos). */
+const MAX_HILL_ZONES = 64;
 
 // ── Cliente → servidor ──────────────────────────────────────────────
 
@@ -220,19 +222,37 @@ export interface LobbyMessage {
 
 /** Resultado de una partida terminada. */
 export interface MatchResult {
-  /** 'score' = alguien llegó a las bajas para ganar; 'time' = se acabó el tiempo. */
+  /** 'score' = alguien llegó a los puntos para ganar (bajas o puntos de la colina); 'time' = se acabó el tiempo. */
   reason: 'score' | 'time';
   /** Ganador sin equipos (id del jugador; 0 = empate o nadie). */
   winner: number;
   /** Equipo ganador (null = sin equipos o empate). */
   winnerTeam: TeamId | null;
-  /** MVP: más bajas; a igualdad, más daño (0 = nadie). */
+  /** MVP: más bajas (en Rey de la Colina, más tiempo en la colina); a igualdad, más daño (0 = nadie). */
   mvp: number;
 }
 
 /**
+ * La zona de Rey de la Colina (docs/modos.md): cuál está activa, cuál sigue y quién la controla.
+ * Los índices son de `hillZones` del mapa.
+ */
+export interface HillState {
+  zone: number;
+  next: number;
+  /** Segundos hasta que la zona se mueve a `next` (el cliente los cuenta desde que llegó). */
+  moveInS: number;
+  /** Por equipos: el equipo que suma (null = nadie). Sin equipos, null. */
+  holderTeam: TeamId | null;
+  /** Sin equipos: el jugador que suma (0 = nadie). Por equipos, 0. */
+  holderId: number;
+  /** Enemigos de dos bandos dentro: nadie suma. */
+  contested: boolean;
+}
+
+/**
  * A todos: el estado de la partida (docs/modos.md). Llega al entrar, al empezar y al terminar
- * cada partida y cada vez que cambian los puntos de los equipos.
+ * cada partida, cada vez que cambian los puntos de los equipos y, en Rey de la Colina, cada vez
+ * que la zona cambia de dueño o de lugar.
  */
 export interface MatchMessage {
   t: 'match';
@@ -240,10 +260,12 @@ export interface MatchMessage {
   phase: 'playing' | 'ended';
   /** Jugando: segundos que le quedan a la partida (0 = sin límite). Terminada: para la próxima. */
   timeLeftS: number;
-  /** Bajas para ganar (0 = sin fin). */
+  /** Puntos para ganar: bajas o puntos de la colina (0 = sin fin). */
   scoreLimit: number;
-  /** Bajas de cada equipo [azul, naranja], o null sin equipos. */
+  /** Puntos de cada equipo [azul, naranja] (bajas o puntos de la colina), o null sin equipos. */
   teamScores: [number, number] | null;
+  /** Rey de la Colina: la zona; null en los demás modos. */
+  hill: HillState | null;
   /** Terminada: quién ganó y el MVP. */
   result: MatchResult | null;
 }
@@ -404,6 +426,8 @@ export interface ScoreEntry {
   damage: number;
   /** Bajas con disparo a la cabeza. */
   headshots: number;
+  /** Rey de la Colina: segundos enteros en la zona sumando (sin equipos, son sus puntos). */
+  hillS: number;
   pingMs: number;
 }
 
@@ -535,7 +559,7 @@ export function encodeMessage(message: ClientMessage | ServerMessage): string {
     case 'score':
       return JSON.stringify({
         t: 'score',
-        p: message.players.map((p) => [p.id, p.kills, p.deaths, p.assists, p.damage, p.headshots, Math.round(p.pingMs)]),
+        p: message.players.map((p) => [p.id, p.kills, p.deaths, p.assists, p.damage, p.headshots, Math.round(p.pingMs), p.hillS]),
       });
     case 'drops':
       // Cada drop: [id, tipo, x, y, z, cargador, reserva, segundos que le quedan]; centímetros alcanzan.
@@ -800,11 +824,11 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (!Array.isArray(players)) return null;
       const list: ScoreEntry[] = [];
       for (const p of players) {
-        if (!Array.isArray(p) || p.length !== 7) return null;
-        const [id, kills, deaths, assists, damage, headshots, pingMs] = p as unknown[];
+        if (!Array.isArray(p) || p.length !== 8) return null;
+        const [id, kills, deaths, assists, damage, headshots, pingMs, hillS] = p as unknown[];
         if (!isNonNegativeInt(id) || !Number.isSafeInteger(kills) || !isNonNegativeInt(deaths) || !isNonNegativeInt(assists)) return null;
-        if (!isNonNegativeInt(damage) || !isNonNegativeInt(headshots) || !isNonNegativeInt(pingMs)) return null;
-        list.push({ id, kills: kills as number, deaths, assists, damage, headshots, pingMs });
+        if (!isNonNegativeInt(damage) || !isNonNegativeInt(headshots) || !isNonNegativeInt(pingMs) || !isNonNegativeInt(hillS)) return null;
+        list.push({ id, kills: kills as number, deaths, assists, damage, headshots, hillS, pingMs });
       }
       return { t: 'score', players: list };
     }
@@ -857,12 +881,20 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return { t: 'blast', id, kind, thrower, x, y, z, pulse, ageS: clamp(ageS, 0, MAX_EVENT_AGE_S), water };
     }
     case 'match': {
-      const { mode, phase, timeLeftS, scoreLimit, teamScores, result } = data;
+      const { mode, phase, timeLeftS, scoreLimit, teamScores, hill, result } = data;
       if (!isModeId(mode) || (phase !== 'playing' && phase !== 'ended') || !isFiniteNumber(timeLeftS) || !isNonNegativeInt(scoreLimit)) return null;
       let scores: [number, number] | null = null;
       if (teamScores !== null) {
         if (!Array.isArray(teamScores) || teamScores.length !== 2 || !teamScores.every((v) => Number.isSafeInteger(v))) return null;
         scores = [teamScores[0] as number, teamScores[1] as number];
+      }
+      let hillState: HillState | null = null;
+      if (hill !== null) {
+        if (typeof hill !== 'object' || hill === undefined) return null;
+        const { zone, next, moveInS, holderTeam, holderId, contested } = hill as Record<string, unknown>;
+        if (!isNonNegativeInt(zone) || zone >= MAX_HILL_ZONES || !isNonNegativeInt(next) || next >= MAX_HILL_ZONES || !isFiniteNumber(moveInS)) return null;
+        if ((holderTeam !== null && !isTeamId(holderTeam)) || !isNonNegativeInt(holderId) || typeof contested !== 'boolean') return null;
+        hillState = { zone, next, moveInS: Math.max(0, moveInS), holderTeam, holderId, contested };
       }
       let parsed: MatchResult | null = null;
       if (result !== null) {
@@ -872,7 +904,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         if (winnerTeam !== null && !isTeamId(winnerTeam)) return null;
         parsed = { reason, winner, winnerTeam, mvp };
       }
-      return { t: 'match', mode, phase, timeLeftS: Math.max(0, timeLeftS), scoreLimit, teamScores: scores, result: parsed };
+      return { t: 'match', mode, phase, timeLeftS: Math.max(0, timeLeftS), scoreLimit, teamScores: scores, hill: hillState, result: parsed };
     }
     case 'error': {
       const { code, message } = data;

@@ -1,12 +1,13 @@
 import type { DamageCause } from '@cybershoot/shared/combat';
 import type { ModeInfo, TeamId } from '@cybershoot/shared/modes';
-import type { MatchResult } from '@cybershoot/shared/protocol';
+import type { HillState, MatchResult } from '@cybershoot/shared/protocol';
 import type { StatusId } from '@cybershoot/shared/status';
 import type { PlayerStats } from '../stats';
 
 // Interfaz común de los modos (docs/modos.md). La sala (server/room.ts) no sabe de reglas: le
 // pregunta al modo activo a qué equipo va cada uno, quién le puede hacer daño a quién, quién
-// reaparece, cómo cuenta cada muerte y cuándo termina la partida. Un archivo por modo.
+// reaparece y dónde, cómo cuenta cada muerte, qué pasa en la zona de la colina y cuándo termina la
+// partida. Un archivo por modo.
 
 /** Lo que un modo ve de un jugador. Las estadísticas son las del marcador (el modo las puede tocar). */
 export interface ModePlayer {
@@ -14,6 +15,20 @@ export interface ModePlayer {
   readonly team: TeamId | null;
   readonly stats: PlayerStats;
 }
+
+/** Un jugador con su cuerpo: lo que el modo mira cada tick (la zona de la colina). Pies en m. */
+export interface ModeActor extends ModePlayer {
+  readonly alive: boolean;
+  readonly body: { readonly x: number; readonly y: number; readonly z: number };
+}
+
+/** Lo que cambió en un tick y hay que avisar: el estado de la partida (`match`) o el marcador (`score`). */
+export interface ModeChanges {
+  match: boolean;
+  score: boolean;
+}
+
+export const NO_CHANGES: Readonly<ModeChanges> = { match: false, score: false };
 
 export interface GameMode {
   readonly info: ModeInfo;
@@ -30,12 +45,16 @@ export interface GameMode {
   canDamage(attacker: ModePlayer | null, victim: ModePlayer, cause: DamageCause): boolean;
   /** ¿La granada de `source` le pone `status` a `victim`? (la cegadora ciega también a los compañeros). */
   canApplyStatus(source: ModePlayer | null, victim: ModePlayer, status: StatusId): boolean;
-  /** Avanza los relojes del modo. */
-  tick(dt: number): void;
+  /** Avanza los relojes del modo; `players` = los que están en la sala (para la zona de la colina). */
+  tick(dt: number, players: readonly ModeActor[]): Readonly<ModeChanges>;
   /** Segundos que le quedan a la partida (0 = sin límite de tiempo). */
   timeLeftS(): number;
-  /** Bajas de cada equipo [azul, naranja], o null sin equipos. */
+  /** Puntos de cada equipo [azul, naranja] (bajas o puntos de la colina), o null sin equipos. */
   teamScores(): [number, number] | null;
+  /** Rey de la Colina: la zona activa, la siguiente y quién la controla; null en los demás modos. */
+  hill(): HillState | null;
+  /** ¿Se puede reaparecer en (x, z) (m)? Rey de la Colina no deja aparecer en la zona ni junto a ella. */
+  spawnAllowed(x: number, z: number): boolean;
   /** ¿Terminó la partida? `players` = los que están en la sala. */
   checkWinCondition(players: readonly ModePlayer[]): MatchResult | null;
   /** Empieza una partida nueva: relojes y puntos de equipo a cero. */
@@ -44,9 +63,10 @@ export interface GameMode {
 
 /**
  * MVP de una partida: más bajas; a igualdad, más daño; después menos muertes; después quien
- * entró primero (id más bajo). 0 si no hay nadie.
+ * entró primero (id más bajo). 0 si no hay nadie. Con `first`, antes que todo cuenta eso (Rey de
+ * la Colina: el tiempo en la colina).
  */
-export function pickMvp(players: readonly ModePlayer[]): number {
+export function pickMvp(players: readonly ModePlayer[], first?: (stats: PlayerStats) => number): number {
   let best: ModePlayer | null = null;
   for (const p of players) {
     if (!best) {
@@ -55,7 +75,28 @@ export function pickMvp(players: readonly ModePlayer[]): number {
     }
     const a = p.stats;
     const b = best.stats;
+    const fa = first ? first(a) : 0;
+    const fb = first ? first(b) : 0;
+    if (fa !== fb) {
+      if (fa > fb) best = p;
+      continue;
+    }
     if (a.kills !== b.kills ? a.kills > b.kills : a.damage !== b.damage ? a.damage > b.damage : a.deaths !== b.deaths ? a.deaths < b.deaths : p.id < best.id) best = p;
   }
   return best?.id ?? 0;
+}
+
+/** Por equipos, a qué equipo va el que entra: al que tiene menos jugadores; a igualdad, al que va perdiendo; después al azul. */
+export function balancedTeam(others: readonly ModePlayer[], scores: readonly [number, number]): TeamId {
+  const count = [0, 0];
+  for (const p of others) if (p.team !== null) count[p.team]!++;
+  if (count[0] !== count[1]) return count[0]! < count[1]! ? 0 : 1;
+  if (scores[0] !== scores[1]) return scores[0] < scores[1] ? 0 : 1;
+  return 0;
+}
+
+/** Sin equipos todos son enemigos entre sí; por equipos, los del otro equipo. Uno mismo nunca. */
+export function enemiesByTeam(teams: boolean, a: ModePlayer, b: ModePlayer): boolean {
+  if (a.id === b.id) return false;
+  return !teams || a.team === null || a.team !== b.team;
 }

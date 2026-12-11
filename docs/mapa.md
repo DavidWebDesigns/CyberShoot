@@ -25,6 +25,7 @@ interface MapDef {
   teamSpawns?: [SpawnPoint[], SpawnPoint[]]; // fase 8: base de cada equipo al empezar (azul, naranja)
   playAreas?: Record<string, PlayArea>;      // fase 8: { label, boxes: Box3[] } áreas jugables por modo
   botWaypoints?: BotWaypoint[];     // fase 8: { pos, links[] } grafo por donde caminan los bots
+  hillZones?: HillZone[];           // fase 9: { id, label, box } zonas de Rey de la Colina; la primera abre cada partida
 }
 ```
 
@@ -33,8 +34,15 @@ interface MapDef {
 - **`medkitPoints` (fase 7):** 35 puntos en el mapa 1: 23 fijos (`MEDKIT_POINTS`) y 12 en salas del subnivel (`subMedkitPoints`), muchos escondidos o en lugares de riesgo: el sótano oscuro, la pasarela y el pasillo oscuro de la bodega, el túnel de drenaje y las repisas bajo el puente, el techo de la bodega chica, lo alto de la torre de agua y entre los contenedores, la subestación y la zona de carga. Una prueba revisa que tengan piso y aire encima y que al menos 8 estén fuera de la bodega. El servidor activa `MEDKITS_ACTIVE` al azar (docs/jugador-y-armas.md → Botiquines). Las granadas no tienen puntos propios: salen en los `weaponSpawnPoints`, en un sorteo aparte del de las armas.
 - **`playAreas` (fase 8):** cada área es una lista de cajas; afuera de ellas el mundo es una pared (`shared/playArea.ts`: `BoundedWorld` envuelve la grilla y devuelve el bloque `BOUNDARY` fuera del área: sólido, opaco y para las balas). La física, las balas y las granadas del cliente y del servidor usan el mundo acotado; la grilla compartida no cambia. El área del modo sale de `MODES[modo].playArea` (`shared/modes.ts`). El mapa 1 tiene `warehouse` (abajo).
 - **`ffaSpawns` y `teamSpawns` (fase 8):** 13 puntos de Deathmatch dentro del núcleo de la bodega (esquinas, pasarela, pasillos, pasillo del sótano y cuarto frío) y, por equipos, la base azul al oeste y la naranja al este (los spawns de la bodega de cada lado). Una prueba revisa que estén dentro del área y con piso.
-- **`botWaypoints` (fase 8):** grafo de puntos (voxeles, a la altura de los pies) con enlaces de ida y vuelta, en `shared/maps/industrial/botGraph.ts`: las columnas oeste y este, el pasillo oscuro, el pasillo sur, las escaleras y la pasarela, los pasillos entre estanterías, el centro, el norte, la oficina y el sótano. Una prueba camina cada enlace con la física del juego (ida y vuelta) dentro del área.
-- Se agregan en su fase, cada uno en su documento: `zoneCenterCandidates` y `hillZones`.
+- **`botWaypoints` (fase 8):** grafo de puntos (voxeles, a la altura de los pies) con enlaces de ida y vuelta, en `shared/maps/industrial/botGraph.ts`: las columnas oeste y este, el pasillo oscuro, el pasillo sur, las escaleras y la pasarela, los pasillos entre estanterías, el centro, el norte, la oficina y el sótano. Una prueba camina cada enlace con la física del juego (ida y vuelta) dentro del área. Dentro de la oficina, dos puntos por el pasillo entre los escritorios (`O4`, `O5`) llevan a la zona de la colina de la oficina.
+- **`hillZones` (fase 9, Rey de la Colina, docs/modos.md):** cada zona es una caja (voxeles) con un id y el nombre que se ve en el HUD; estás dentro si tus pies están dentro de la caja. Todas las del mapa 1 son de 8 voxeles de alto (4 m) desde su piso, en `WAREHOUSE_HILL_ZONES` (`shared/maps/industrial/warehouse.ts`):
+  - `centro` **CENTRO** (x 990–1010, z 990–1010): el centro de la bodega; abre cada partida porque queda a la misma distancia de las dos bases.
+  - `pasarela` **PASARELA** (x 984–1012, z 932–941, sobre la losa): el tramo central de la pasarela elevada.
+  - `oficina` **OFICINA** (x 1070–1094, z 1046–1062): adentro de la oficina, entre los escritorios.
+  - `estanterias-oeste` **ESTANTERÍAS OESTE** (x 936–960, z 968–980) y `estanterias-este` **ESTANTERÍAS ESTE** (x 1030–1054, z 1020–1032): pasillos entre las estanterías.
+  - `pasillo-oscuro` **PASILLO OSCURO** (x 1046–1074, bajo la pasarela): en la oscuridad, con visión nocturna.
+  - Las pruebas (`shared/hill.test.ts`, `server/botNav.test.ts`) revisan que sean 5–6, que estén dentro del área jugable sin pisarse, que su centro tenga piso, que cada una deje al menos 8 spawns (y 2 por base de equipo) a 10 m o más, y que los bots puedan llegar a su centro.
+- Se agrega en su fase, en su documento: `zoneCenterCandidates`.
 
 Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
 

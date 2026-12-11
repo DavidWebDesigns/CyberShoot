@@ -636,6 +636,38 @@ export const PLAY_AREA_WALL_STYLE = {
 } as const;
 
 /**
+ * Zona de Rey de la Colina (docs/arte.md → Efectos): cuadro holográfico en el piso con un borde
+ * que sube un poco, y una columna de luz en el centro que llega hasta el techo (se ve desde toda
+ * la bodega). Ámbar si está libre; del color de quien suma (su equipo, o el neón del jugador sin
+ * equipos); blanca y parpadeando si está disputada. Durante el aviso, la siguiente se asoma tenue.
+ */
+export const HILL_STYLE = {
+  neutral: '#FFB400',
+  contested: '#FFFFFF',
+  /** Parpadeo de la zona disputada (veces por segundo). */
+  contestedBlinkHz: 3,
+  /** Piso: grilla cada `cellM`, líneas de `lineWidth` y borde de `borderM` (m); relleno tenue. */
+  floorOpacity: 0.55,
+  cellM: 1,
+  lineWidth: 0.05,
+  borderM: 0.3,
+  /** Borde que sube del piso alrededor de la zona (m). */
+  rimHeightM: 0.8,
+  /** Columna: radio (m), alto como mucho (m; si antes hay techo, llega al techo) y opacidad. */
+  columnRadiusM: 1.1,
+  columnMaxM: 30,
+  columnOpacity: 0.5,
+  /** Franjas que suben por la columna y el borde: una cada `scanS` segundos. */
+  scanS: 2.2,
+  /** La siguiente zona durante el aviso: así de tenue, latiendo. */
+  nextOpacity: 0.35,
+  /** Se separa del piso (m) para no pelear con él. */
+  liftM: 0.03,
+  /** HUD: la zona está arriba o abajo de uno desde esta diferencia de altura (m). */
+  hudLevelM: 2.5,
+} as const;
+
+/**
  * Sonidos generados con Web Audio (docs/hud-movil-ajustes.md → Sonido). Volúmenes 0–1.
  * Pasos: uno cada `strideM` recorridos; se oyen de lejos hasta FOOTSTEP_HEAR_RADIUS_M
  * (shared/constants.ts) y a máximo volumen dentro de `fullVolumeM`.

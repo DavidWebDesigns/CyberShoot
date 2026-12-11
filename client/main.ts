@@ -2,6 +2,7 @@ import { Color, MathUtils, PerspectiveCamera, Scene, Vector3, WebGLRenderer } fr
 import { BLOCK_OPAQUE } from '@cybershoot/shared/blocks';
 import {
   BOTS_MAX,
+  HILL_WARNING_S,
   MEDKIT_MOVE_MULT,
   PHYSICS_HZ,
   PLAYER_EYE_HEIGHT_M,
@@ -12,6 +13,7 @@ import {
   WEAPON_SWITCH_S,
 } from '@cybershoot/shared/constants';
 import { launchGrenade } from '@cybershoot/shared/grenades';
+import { hillPoints, insideHill } from '@cybershoot/shared/hill';
 import type { HitPart } from '@cybershoot/shared/hitscan';
 import { activeGun, activeWeapon, currentSpreadDeg, type LoadoutEvents } from '@cybershoot/shared/loadout';
 import { DEFAULT_MAP_ID, getMap } from '@cybershoot/shared/maps/index';
@@ -20,7 +22,16 @@ import { MODES, type ModeId, type TeamId } from '@cybershoot/shared/modes';
 import type { MoveInput } from '@cybershoot/shared/physics';
 import { ammoBoxRounds, type Gear } from '@cybershoot/shared/pickup';
 import { BoundedWorld } from '@cybershoot/shared/playArea';
-import { FACE_NORMALS, PlayerFlag, type CombatMessage, type LobbyMessage, type LobbyPlayer, type ScoreEntry, type SelfState } from '@cybershoot/shared/protocol';
+import {
+  FACE_NORMALS,
+  PlayerFlag,
+  type CombatMessage,
+  type HillState,
+  type LobbyMessage,
+  type LobbyPlayer,
+  type ScoreEntry,
+  type SelfState,
+} from '@cybershoot/shared/protocol';
 import { raycastVoxels } from '@cybershoot/shared/raycast';
 import { roomCodeFromHash } from '@cybershoot/shared/roomCode';
 import { findStatus, statusSpeedMult } from '@cybershoot/shared/status';
@@ -31,6 +42,7 @@ import { FootstepTracker } from './audio/footsteps';
 import { FreeCamera } from './camera/freeCamera';
 import { LocalGear } from './grenades/gear';
 import { GrenadeView } from './grenades/grenadeView';
+import { HillHud, hillMoveInS, type HillHolderLabel } from './hud/hillHud';
 import { Hud } from './hud/hud';
 import { KillFeed, type FeedPlayer } from './hud/killFeed';
 import { MatchEndScreen } from './hud/matchEnd';
@@ -48,6 +60,7 @@ import { LocalPlayer } from './player/localPlayer';
 import { PlayerWeapons, type ShotReport, type WeaponsOverride } from './player/weapons';
 import { ActorMaterials } from './render/actorMaterial';
 import { createBeacons } from './render/beacon';
+import { HillZoneView } from './render/hillZone';
 import { CharacterFactory } from './render/characters';
 import { DropModels } from './render/dropModels';
 import { Effects } from './render/effects';
@@ -59,12 +72,14 @@ import {
   ACTOR_LIGHT,
   AUDIO_STYLE,
   COMBAT_FEEL,
+  HILL_STYLE,
   NIGHT_THEME,
   NIGHT_VISION_THEME,
   PLAYER_DEFAULT_NEON,
   PREVIEW_STYLE,
   STATUS_STYLE,
   TEAM_COLORS,
+  TEAM_NAMES,
   UNDERWATER_STYLE,
 } from './render/style';
 import { Viewmodel } from './render/viewmodel';
@@ -162,6 +177,11 @@ console.info(`[physics] mapa de colisión listo en ${(performance.now() - collis
 const playWorld = new BoundedWorld(grid);
 const playAreaWalls = new PlayAreaWalls(grid);
 scene.add(playAreaWalls.root);
+/** Rey de la Colina: la zona activa y, durante el aviso, la siguiente (docs/modos.md). */
+const hillZones = map.hillZones ?? [];
+const hillView = new HillZoneView(grid);
+const nextHillView = new HillZoneView(grid);
+scene.add(hillView.root, nextHillView.root);
 
 // ── Jugador, armas, gafas, muñecos de prueba y cámara libre ─────────
 const input = new KeyboardMouseInput(renderer.domElement);
@@ -316,7 +336,10 @@ let match: MatchState | null = null;
 const teams = new Map<number, TeamId | null>();
 const matchHud = new MatchHud(getElement('match-hud'));
 const matchEnd = new MatchEndScreen(getElement('match-end'));
-let matchHudData: MatchHudData = { mode: 'practice', myKills: 0, leader: null, myTeam: null };
+const hillHud = new HillHud(getElement('hill-hud'));
+/** Ya se avisó que la zona actual se va a mover (se vuelve a avisar en la próxima). */
+let hillWarned = false;
+let matchHudData: MatchHudData = { mode: 'practice', myScore: 0, leader: null, myTeam: null };
 
 /** Herramientas de prueba (muñecos, tecla P, ?at=): solo en práctica libre o fuera de una sala. */
 function practiceTools(): boolean {
@@ -335,6 +358,7 @@ function setRoomMode(id: ModeId): void {
   playWorld.setArea(area);
   playAreaWalls.setArea(area);
   dummies.root.visible = practiceTools();
+  document.body.classList.toggle('hill-mode', MODES[id].objective === 'hill');
   // "Lugar" es de la herramienta de ir de un lugar a otro (P): fuera de práctica no dice nada útil.
   placeEl.hidden = !practiceTools();
   for (const el of helpEl.querySelectorAll<HTMLElement>('[data-practice]')) el.hidden = !practiceTools();
@@ -359,6 +383,7 @@ function showMatchEnd(): void {
     localId,
     myTeam: teams.get(localId) ?? null,
     teams: match.teamScores !== null,
+    objective: MODES[match.mode].objective,
   });
 }
 
@@ -384,8 +409,71 @@ function onMatch(message: MatchState): void {
       hud.showHint('¡NUEVA PARTIDA!', 2);
     }
     matchEnd.hide();
+    // Rey de la Colina: la zona se movió (o empezó otra partida): se avisa una vez.
+    if (message.hill && previous?.hill?.zone !== message.hill.zone) {
+      hillWarned = false;
+      const zone = hillZones[message.hill.zone];
+      if (zone && previous?.phase === 'playing' && previous.hill) hud.showHint(`LA ZONA SE MOVIÓ · ${zone.label}`, 2.5);
+    }
   }
   refreshScoreboard();
+}
+
+/** Quién controla la zona de la colina, como lo muestran el HUD y el dibujo. */
+function hillHolder(hill: HillState): HillHolderLabel {
+  if (hill.contested) return { text: 'DISPUTADA', color: HILL_STYLE.contested, contested: true };
+  if (hill.holderTeam !== null) {
+    const mine = teams.get(localId) === hill.holderTeam;
+    return { text: mine ? 'TU EQUIPO SUMA' : `SUMA EL EQUIPO ${TEAM_NAMES[hill.holderTeam]}`, color: TEAM_COLORS[hill.holderTeam], contested: false };
+  }
+  if (hill.holderId !== 0) {
+    if (hill.holderId === localId) return { text: 'SUMAS TÚ', color: localColor, contested: false };
+    const holder = playerInfo(hill.holderId);
+    return { text: `SUMA ${holder.name.toUpperCase()}`, color: holder.color, contested: false };
+  }
+  return { text: 'LIBRE', color: HILL_STYLE.neutral, contested: false };
+}
+
+/**
+ * Rey de la Colina, cada cuadro: dibuja la zona (del color de quien la controla, parpadeando si
+ * está disputada) y la siguiente durante el aviso, y actualiza el HUD con la flecha.
+ */
+function updateHill(current: MatchState | null, nowMs: number, timeS: number): void {
+  const hill = current?.phase === 'playing' ? current.hill : null;
+  const zone = hill ? hillZones[hill.zone] : undefined;
+  if (!current || !hill || !zone) {
+    hillView.setZone(null);
+    nextHillView.setZone(null);
+    hillHud.update(null, nowMs, hillZones, { x: 0, feetY: 0, z: 0, yaw: 0, inside: false }, { text: '', color: HILL_STYLE.neutral, contested: false });
+    return;
+  }
+  const holder = hillHolder(hill);
+  const blink = holder.contested && Math.sin(timeS * HILL_STYLE.contestedBlinkHz * Math.PI * 2) < 0 ? 0.35 : 1;
+  hillView.setZone(zone);
+  hillView.setLook(holder.color, blink);
+  hillView.update(timeS);
+  const moveIn = hillMoveInS(current, hill, nowMs);
+  const next = hillZones[hill.next];
+  if (next && hill.next !== hill.zone && moveIn <= HILL_WARNING_S) {
+    nextHillView.setZone(next);
+    nextHillView.setLook(HILL_STYLE.neutral, HILL_STYLE.nextOpacity * (0.65 + 0.35 * Math.sin(timeS * 6)));
+    nextHillView.update(timeS);
+    if (!hillWarned) {
+      hillWarned = true;
+      hud.showHint(`LA ZONA SE MUEVE EN ${Math.ceil(moveIn)} S · ${next.label}`, 2.5);
+    }
+  } else {
+    nextHillView.setZone(null);
+  }
+  const me = alive() && mode === 'player';
+  const b = player.body;
+  hillHud.update(current, nowMs, hillZones, {
+    x: camera.position.x,
+    feetY: me ? b.y : camera.position.y - PLAYER_EYE_HEIGHT_M,
+    z: camera.position.z,
+    yaw: Math.atan2(-cameraDir.x, -cameraDir.z),
+    inside: me && insideHill(zone, b.x, b.y, b.z),
+  }, holder);
 }
 
 // ── Combate en red: vida, muerte, reaparición, kill feed y marcador ─
@@ -427,7 +515,7 @@ function scoreRows(): ScoreRow[] {
   // Recién entrados que todavía no están en el último `score`.
   for (const p of lobby?.players ?? []) {
     if (!seen.has(p.id)) {
-      rows.push({ id: p.id, kills: 0, deaths: 0, assists: 0, damage: 0, headshots: 0, pingMs: 0, name: p.name, color: displayColor(p), team: p.team });
+      rows.push({ id: p.id, kills: 0, deaths: 0, assists: 0, damage: 0, headshots: 0, hillS: 0, pingMs: 0, name: p.name, color: displayColor(p), team: p.team });
     }
   }
   return rows;
@@ -435,14 +523,19 @@ function scoreRows(): ScoreRow[] {
 
 function refreshScoreboard(): void {
   const rows = scoreRows();
-  scoreboard.set(rows, localId, match?.teamScores ?? null);
-  // Arriba al centro: tus bajas y las del que va primero (sin contarte a ti).
+  const objective = MODES[roomMode].objective;
+  scoreboard.set(rows, localId, match?.teamScores ?? null, objective);
+  // Arriba al centro: tus puntos y los del que va primero (sin contarte a ti): bajas, o puntos de la colina.
+  const points = (r: ScoreRow): number => (objective === 'hill' ? hillPoints(r.hillS) : r.kills);
   const mine = rows.find((r) => r.id === localId);
-  const best = sortScore(rows.filter((r) => r.id !== localId))[0];
+  const best = sortScore(
+    rows.filter((r) => r.id !== localId),
+    objective,
+  )[0];
   matchHudData = {
     mode: roomMode,
-    myKills: mine?.kills ?? 0,
-    leader: best ? { name: best.name, kills: best.kills } : null,
+    myScore: mine ? points(mine) : 0,
+    leader: best ? { name: best.name, score: points(best) } : null,
     myTeam: teams.get(localId) ?? null,
   };
   if (matchEnded()) showMatchEnd();
@@ -1165,6 +1258,7 @@ renderer.setAnimationLoop((now) => {
   }
   scoreboard.show(playing && !frozen && input.isDown('scoreboard'));
   matchHud.update(playing ? match : null, now, matchHudData);
+  updateHill(playing && !frozen ? match : null, now, elapsed);
   if (frozen && match) matchEnd.setCountdown(matchSecondsLeft(match, now));
   playAreaWalls.update(elapsed);
 

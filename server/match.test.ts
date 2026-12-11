@@ -5,6 +5,10 @@ import {
   DM_MAX_PLAYERS,
   DM_SCORE_LIMIT,
   HEADSHOT_MULT,
+  HILL_ROTATE_S,
+  HILL_SPAWN_CLEAR_M,
+  KOTH_RESPAWN_S,
+  KOTH_SCORE_LIMIT,
   MATCH_END_SCREEN_S,
   PHYSICS_HZ,
   PLAYER_EYE_HEIGHT_M,
@@ -18,7 +22,8 @@ import {
   VOXEL_SIZE_M,
   WEAPON_SWITCH_S,
 } from '@cybershoot/shared/constants';
-import type { MapDef } from '@cybershoot/shared/maps/mapDef';
+import { hillCenter, hillDistance, insideHill } from '@cybershoot/shared/hill';
+import type { HillZone, MapDef } from '@cybershoot/shared/maps/mapDef';
 import type { ModeId } from '@cybershoot/shared/modes';
 import { insidePlayArea } from '@cybershoot/shared/playArea';
 import type { InputCommand } from '@cybershoot/shared/playerCommand';
@@ -30,7 +35,8 @@ import { Room, type PlayerLink } from './room';
 
 // Fase 8 en la sala: una partida de Deathmatch completa (bajas para ganar, fin, marcador final,
 // MVP y reinicio), el suicidio que resta, los equipos sin fuego amigo, el daño y los headshots de
-// cada arma, el área jugable y los bots de prueba (?bots=N).
+// cada arma, el área jugable y los bots de prueba (?bots=N). Fase 9: Rey de la Colina (la zona,
+// sus puntos, la rotación, dónde se reaparece, el fin de partida y los bots que van a la zona).
 
 const V = VOXEL_SIZE_M;
 const STEPS_PER_TICK = PHYSICS_HZ / TICK_RATE;
@@ -45,6 +51,7 @@ world.fill(150, FLOOR_Y, 4, 154, FLOOR_Y + 28, 8, Block.CONCRETE_DARK);
 world.fill(100, FLOOR_Y, 50, 102, FLOOR_Y + 8, 60, Block.CONCRETE_DARK);
 const AREA_X = 180;
 const spawn = (x: number, z: number, yaw: number) => ({ pos: { x, y: FLOOR_Y, z }, yaw });
+const hillZone = (id: string, x: number, z: number): HillZone => ({ id, label: id, box: { min: { x, y: FLOOR_Y, z }, max: { x: x + 10, y: FLOOR_Y + 8, z: z + 8 } } });
 const testMap: MapDef = {
   id: 'test',
   name: 'Prueba',
@@ -62,6 +69,7 @@ const testMap: MapDef = {
   playAreas: { warehouse: { label: 'Prueba', boxes: [{ min: { x: 0, y: 0, z: 0 }, max: { x: AREA_X, y: SIZE.y, z: SIZE.z } }] } },
   weaponSpawnPoints: [110, 120, 130, 140].flatMap((x) => [20, 40].map((z) => ({ x, y: FLOOR_Y, z }))),
   medkitPoints: [],
+  hillZones: [hillZone('a', 30, 28), hillZone('b', 120, 28), hillZone('c', 70, 2)],
 };
 
 class FakeLink implements PlayerLink {
@@ -472,6 +480,137 @@ describe('bots de prueba (?bots=N)', () => {
         for (const ticks of stuckSince.values()) expect(ticks).toBeLessThan(ticksFor(Math.max(...Object.values(WEAPONS).map((w) => w.reloadS)) + 1));
       }
       expect(killsSoFar() - before).toBeGreaterThanOrEqual(10);
+    });
+  });
+});
+
+describe('Rey de la Colina en la sala', () => {
+  /** Lleva al jugador al centro de la zona activa (herramienta de prueba). */
+  function toHill(room: Room, p: TestPlayer): HillZone {
+    const zone = testMap.hillZones![room.debugMatch().hill!.zone]!;
+    const c = hillCenter(zone);
+    p.teleport(c.x, c.y + 0.1, c.z);
+    return zone;
+  }
+
+  it('solo en la zona suma 1 punto por segundo: el `match` dice quién la tiene y el marcador su tiempo; con dos, disputada', () => {
+    const { room, pump } = makeRoom('kingOfTheHill', { practiceTools: true });
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    expect(a.link.last('match')).toMatchObject({ mode: 'kingOfTheHill', scoreLimit: KOTH_SCORE_LIMIT, teamScores: null, hill: { zone: 0, holderId: 0, contested: false } });
+    const zone = toHill(room, a);
+    pump(ticksFor(10), [a, b]);
+    expect(insideHill(zone, a.state.body.x, a.state.body.y, a.state.body.z)).toBe(true);
+    expect(a.state.stats.hillS).toBeGreaterThan(9);
+    expect(a.link.last('match')!.hill).toMatchObject({ zone: 0, holderId: a.id, holderTeam: null, contested: false });
+    const row = a.link.last('score')!.players.find((p) => p.id === a.id)!;
+    expect(row.hillS).toBeGreaterThanOrEqual(9);
+    expect(Number.isInteger(row.hillS)).toBe(true);
+
+    toHill(room, b);
+    const before = a.state.stats.hillS;
+    pump(ticksFor(3), [a, b]);
+    expect(a.link.last('match')!.hill).toMatchObject({ holderId: 0, contested: true });
+    expect(b.link.last('match')!.hill!.contested).toBe(true);
+    expect(a.state.stats.hillS).toBeCloseTo(before, 1);
+    expect(b.state.stats.hillS).toBe(0);
+  });
+
+  it(`la zona se mueve a la anunciada a los ${HILL_ROTATE_S} s; se reaparece a los ${KOTH_RESPAWN_S} s y lejos de la zona`, () => {
+    const { room, pump } = makeRoom('kingOfTheHill', { practiceTools: true });
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    const first = a.link.last('match')!.hill!;
+    pump(ticksFor(SPAWN_PROTECTION_S), [a, b]);
+
+    // Muere Beto: a los 3 s (lo de Deathmatch) sigue muerto, a los 5 s reaparece, fuera de la zona.
+    const gap = Math.ceil(PHYSICS_HZ / WEAPONS.pistol.fireRate / STEPS_PER_TICK) + 1;
+    a.fire(head(b));
+    pump(gap, [a, b]);
+    a.fire(head(b));
+    pump(1, [a, b]);
+    expect(b.state.alive).toBe(false);
+    pump(ticksFor(RESPAWN_S), [a, b]);
+    expect(b.state.alive).toBe(false);
+    pump(ticksFor(KOTH_RESPAWN_S - RESPAWN_S), [a, b]);
+    expect(b.state.alive).toBe(true);
+    const zone = testMap.hillZones![first.zone]!;
+    expect(hillDistance(zone, b.state.body.x, b.state.body.z)).toBeGreaterThanOrEqual(HILL_SPAWN_CLEAR_M);
+    // Ninguna baja suma puntos de la colina.
+    expect(a.state.stats.kills).toBe(1);
+    expect(a.state.stats.hillS).toBe(0);
+
+    const elapsed = room.debugMatch().elapsedS;
+    pump(ticksFor(HILL_ROTATE_S - elapsed - 1), [a, b]);
+    expect(room.debugMatch().hill!.zone).toBe(first.zone);
+    pump(ticksFor(2), [a, b]);
+    expect(room.debugMatch().hill!.zone).toBe(first.next);
+    expect(a.link.last('match')!.hill!.zone).toBe(first.next);
+  });
+
+  it(`termina al llegar a ${KOTH_SCORE_LIMIT} puntos, con el MVP por tiempo en la colina; la nueva partida vuelve a la primera zona`, { timeout: 60_000 }, () => {
+    const { room, pump } = makeRoom('kingOfTheHill', { practiceTools: true });
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    for (let s = 0; s < KOTH_SCORE_LIMIT + 10 && room.debugMatch().phase === 'playing'; s++) {
+      const zone = testMap.hillZones![room.debugMatch().hill!.zone]!;
+      if (!insideHill(zone, a.state.body.x, a.state.body.y, a.state.body.z)) toHill(room, a);
+      pump(TICK_RATE, [a, b]);
+    }
+    expect(room.debugMatch().phase).toBe('ended');
+    expect(a.link.last('match')).toMatchObject({ phase: 'ended', result: { reason: 'score', winner: a.id, winnerTeam: null, mvp: a.id } });
+    expect(a.link.last('score')!.players.find((p) => p.id === a.id)!.hillS).toBe(KOTH_SCORE_LIMIT);
+
+    pump(ticksFor(MATCH_END_SCREEN_S), [a, b]);
+    expect(room.debugMatch().phase).toBe('playing');
+    expect(a.link.last('match')).toMatchObject({ phase: 'playing', hill: { zone: 0, holderId: 0, contested: false } });
+    expect(a.state.stats.hillS).toBeLessThan(1);
+  });
+
+  it('por equipos suma el equipo que está solo en la zona (los puntos viajan en el `match`)', () => {
+    const { room, pump } = makeRoom('teamKingOfTheHill', { practiceTools: true });
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    const c = new TestPlayer(room, 'Caro', '#39FF6A');
+    const teams = room.debugMatch().teams;
+    expect([teams.get(a.id), teams.get(b.id), teams.get(c.id)]).toEqual([0, 1, 0]);
+    toHill(room, a);
+    toHill(room, c);
+    pump(ticksFor(5), [a, b, c]);
+    const match = a.link.last('match')!;
+    expect(match.hill).toMatchObject({ holderTeam: 0, holderId: 0, contested: false });
+    expect(match.teamScores![0]).toBeGreaterThanOrEqual(4);
+    expect(match.teamScores![1]).toBe(0);
+    expect(a.state.stats.hillS).toBeGreaterThan(4);
+    expect(c.state.stats.hillS).toBeGreaterThan(4);
+  });
+
+  describe('bots en la bodega del mapa 1', () => {
+    let map: LoadedMap;
+    beforeAll(() => {
+      map = loadMap('industrial-complex');
+    });
+
+    it('van a la zona, la pelean y suman puntos, también después de que se mueve', { timeout: 60_000 }, () => {
+      const { room, tick } = makeRoom('teamKingOfTheHill', { map: map.def, world: map.grid });
+      expect(room.addBots(8)).toBe(8);
+      const zonesSeen = new Set<number>();
+      const scoredIn = new Set<number>();
+      let last = [0, 0];
+      for (let i = 0; i < ticksFor(150); i++) {
+        tick();
+        const m = room.debugMatch();
+        zonesSeen.add(m.hill!.zone);
+        const scores = m.teamScores!;
+        if (scores[0] + scores[1] > last[0]! + last[1]!) scoredIn.add(m.hill!.zone);
+        last = scores;
+      }
+      const m = room.debugMatch();
+      expect(zonesSeen.size).toBeGreaterThanOrEqual(3);
+      // Sumaron en más de una zona (la siguieron al moverse).
+      expect(scoredIn.size).toBeGreaterThanOrEqual(2);
+      expect(m.teamScores![0] + m.teamScores![1]).toBeGreaterThanOrEqual(30);
+      for (let id = 1; id <= 8; id++) expect(room.debugPlayer(id)!.rejected).toEqual({});
     });
   });
 });

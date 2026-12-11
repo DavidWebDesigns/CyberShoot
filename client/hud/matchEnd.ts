@@ -2,11 +2,12 @@ import type { TeamId } from '@cybershoot/shared/modes';
 import type { MatchResult } from '@cybershoot/shared/protocol';
 import { HUD_STYLE, TEAM_COLORS, TEAM_NAMES } from '../render/style';
 import { formatClock } from './matchHud';
-import { killDeathRatio, sortScore, type ScoreRow } from './scoreboard';
+import { killDeathRatio, showHillColumns, sortScore, type Objective, type ScoreRow } from './scoreboard';
 
 // Pantalla de fin de partida (docs/modos.md → Fin de partida): quién ganó, el MVP con sus números
-// y el marcador final, con la cuenta hasta la próxima partida (empieza sola). Los nombres siempre
-// como texto (textContent), nunca como HTML.
+// y el marcador final, con la cuenta hasta la próxima partida (empieza sola). En Rey de la Colina
+// cuentan los puntos y el tiempo en la colina. Los nombres siempre como texto (textContent), nunca
+// como HTML.
 
 /** Filas que se muestran en el marcador final (las demás quedan en Tab). */
 const FINAL_ROWS = 8;
@@ -18,12 +19,15 @@ export interface MatchEndData {
   localId: number;
   myTeam: TeamId | null;
   teams: boolean;
+  /** Qué sumaba puntos: bajas o la zona de la colina. */
+  objective: Objective;
 }
 
 /** Título y color: VICTORIA, DERROTA, EMPATE o GANÓ <nombre>. */
 export function matchTitle(data: MatchEndData): { title: string; subtitle: string; color: string } {
   const { result } = data;
-  const reason = result.reason === 'score' ? `LLEGÓ A ${data.scoreLimit} BAJAS` : 'SE ACABÓ EL TIEMPO';
+  const goal = data.objective === 'hill' ? 'PUNTOS' : 'BAJAS';
+  const reason = result.reason === 'score' ? `LLEGÓ A ${data.scoreLimit} ${goal}` : 'SE ACABÓ EL TIEMPO';
   if (data.teams) {
     if (result.winnerTeam === null) return { title: 'EMPATE', subtitle: reason, color: HUD_STYLE.text };
     const team = `GANÓ EL EQUIPO ${TEAM_NAMES[result.winnerTeam]} · ${reason}`;
@@ -78,12 +82,14 @@ export class MatchEndScreen {
       name.textContent = mvp.name;
       name.style.setProperty('--c', mvp.color);
       const numbers = document.createElement('span');
-      numbers.textContent = `${mvp.kills} BAJAS · ${mvp.deaths} MUERTES · ${mvp.damage} DAÑO`;
+      const hill = data.objective === 'hill' ? `${formatClock(mvp.hillS)} EN LA COLINA · ` : '';
+      numbers.textContent = `${hill}${mvp.kills} BAJAS · ${mvp.deaths} MUERTES · ${mvp.damage} DAÑO`;
       this.mvp.replaceChildren(label, name, numbers);
     }
 
     // Por equipos, primero el ganador; dentro de cada equipo, como el marcador.
-    let rows = sortScore(data.rows);
+    showHillColumns(this.root, data.objective);
+    let rows = sortScore(data.rows, data.objective);
     if (data.teams) {
       const first = data.result.winnerTeam ?? 0;
       rows = [...rows].sort((a, b) => (a.team === first ? 0 : 1) - (b.team === first ? 0 : 1));
@@ -100,7 +106,9 @@ export class MatchEndScreen {
         name.textContent = row.name;
         name.style.setProperty('--c', row.color);
         tr.appendChild(name);
-        for (const value of [row.kills, row.deaths, killDeathRatio(row.kills, row.deaths), row.damage, row.headshots]) {
+        const values: (string | number)[] = [row.kills, row.deaths, killDeathRatio(row.kills, row.deaths), row.damage, row.headshots];
+        if (data.objective === 'hill') values.unshift(formatClock(row.hillS));
+        for (const value of values) {
           const td = document.createElement('td');
           td.textContent = String(value);
           tr.appendChild(td);

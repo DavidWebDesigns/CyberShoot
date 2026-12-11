@@ -2,7 +2,7 @@ import { SUICIDE_PENALTY } from '@cybershoot/shared/constants';
 import type { ModeInfo, TeamId } from '@cybershoot/shared/modes';
 import type { MatchResult } from '@cybershoot/shared/protocol';
 import type { StatusId } from '@cybershoot/shared/status';
-import { pickMvp, type GameMode, type ModePlayer } from './gameMode';
+import { balancedTeam, enemiesByTeam, NO_CHANGES, pickMvp, type GameMode, type ModeChanges, type ModePlayer } from './gameMode';
 
 // Deathmatch (docs/modos.md): cada uno por su cuenta, con reaparición; gana el primero en llegar
 // a las bajas del modo o el que tenga más cuando se acaba el tiempo. Con `teams` es Deathmatch por
@@ -22,12 +22,7 @@ export class Deathmatch implements GameMode {
 
   /** Por equipos: al que tiene menos jugadores; a igualdad, al que va perdiendo; después al azul. */
   onPlayerJoin(others: readonly ModePlayer[]): TeamId | null {
-    if (!this.info.teams) return null;
-    const count = [0, 0];
-    for (const p of others) if (p.team !== null) count[p.team]!++;
-    if (count[0] !== count[1]) return count[0]! < count[1]! ? 0 : 1;
-    if (this.scores[0] !== this.scores[1]) return this.scores[0] < this.scores[1] ? 0 : 1;
-    return 0;
+    return this.info.teams ? balancedTeam(others, this.scores) : null;
   }
 
   /** Una baja suma al que mató (y a su equipo); un suicidio resta SUICIDE_PENALTY (no en práctica). */
@@ -46,8 +41,7 @@ export class Deathmatch implements GameMode {
   }
 
   areEnemies(a: ModePlayer, b: ModePlayer): boolean {
-    if (a.id === b.id) return false;
-    return !this.info.teams || a.team === null || a.team !== b.team;
+    return enemiesByTeam(this.info.teams, a, b);
   }
 
   canDamage(attacker: ModePlayer | null, victim: ModePlayer): boolean {
@@ -60,8 +54,9 @@ export class Deathmatch implements GameMode {
     return this.canDamage(source, victim);
   }
 
-  tick(dt: number): void {
+  tick(dt: number): Readonly<ModeChanges> {
     this.elapsed += dt;
+    return NO_CHANGES;
   }
 
   timeLeftS(): number {
@@ -70,6 +65,14 @@ export class Deathmatch implements GameMode {
 
   teamScores(): [number, number] | null {
     return this.info.teams ? [this.scores[0], this.scores[1]] : null;
+  }
+
+  hill(): null {
+    return null;
+  }
+
+  spawnAllowed(): boolean {
+    return true;
   }
 
   checkWinCondition(players: readonly ModePlayer[]): MatchResult | null {

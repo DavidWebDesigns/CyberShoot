@@ -28,10 +28,10 @@ describe('Deathmatch', () => {
     const ana = player(1, null, { kills: 7, damage: 900 });
     const beto = player(2, null, { kills: 7, damage: 1200 });
     const caro = player(3, null, { kills: 3 });
-    dm.tick(DM_TIME_LIMIT_S - 1);
+    dm.tick(DM_TIME_LIMIT_S - 1, []);
     expect(dm.timeLeftS()).toBeCloseTo(1, 6);
     expect(dm.checkWinCondition([ana, beto, caro])).toBeNull();
-    dm.tick(1);
+    dm.tick(1, []);
     expect(dm.timeLeftS()).toBe(0);
     expect(dm.checkWinCondition([ana, beto, caro])).toEqual({ reason: 'time', winner: 0, winnerTeam: null, mvp: 2 });
     ana.stats.kills++;
@@ -53,7 +53,7 @@ describe('Deathmatch', () => {
     const beto = player(2, null, { kills: 2 });
     practice.onPlayerDeath(beto, null);
     expect(beto.stats.kills).toBe(2);
-    practice.tick(1e6);
+    practice.tick(1e6, []);
     expect(practice.checkWinCondition([player(1, null, { kills: 999 })])).toBeNull();
   });
 
@@ -113,7 +113,7 @@ describe('Deathmatch por equipos', () => {
     const blue = player(1, 0);
     const orange = player(2, 1);
     tdm.onPlayerDeath(blue, orange);
-    tdm.tick(DM_TIME_LIMIT_S);
+    tdm.tick(DM_TIME_LIMIT_S, []);
     expect(tdm.checkWinCondition([blue, orange])).toMatchObject({ reason: 'time', winnerTeam: 1 });
     tdm.onPlayerDeath(orange, blue);
     expect(tdm.checkWinCondition([blue, orange])).toMatchObject({ reason: 'time', winnerTeam: null });

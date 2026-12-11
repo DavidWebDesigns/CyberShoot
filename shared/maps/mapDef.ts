@@ -74,6 +74,18 @@ export interface BotWaypoint {
   links: readonly number[];
 }
 
+/**
+ * Una posición de la zona de Rey de la Colina (fase 9): el volumen que cuenta como "dentro" (los
+ * pies del jugador). `box.min.y` es la primera capa de aire sobre el piso de la zona: ahí se
+ * dibuja el cuadro luminoso, y su centro en el piso tiene que poder pisarse (lo revisa una prueba).
+ */
+export interface HillZone {
+  id: string;
+  /** Nombre para el HUD ("PASARELA"). */
+  label: string;
+  box: Box3;
+}
+
 export interface MapDef {
   id: string;
   name: string;
@@ -114,4 +126,9 @@ export interface MapDef {
   playAreas?: Readonly<Record<string, PlayArea>>;
   /** Fase 8: grafo de caminos de los bots (hoy cubre el núcleo de la bodega). */
   botWaypoints?: readonly BotWaypoint[];
+  /**
+   * Fase 9: las posiciones de la zona de Rey de la Colina, dentro del área del modo. La primera es
+   * donde empieza cada partida (pareja para los dos equipos); después rota entre todas.
+   */
+  hillZones?: readonly HillZone[];
 }

@@ -33,7 +33,7 @@
 - **Botiquines (fase 7):** con H el cliente manda `medkit {seq}`; el servidor empieza a curar en ese comando si tiene uno y le sirve, y termina a los `MEDKIT_USE_S` de su reloj (+50 de vida y sin estados). Un golpe directo, disparar o lanzar lo cancela sin gastarlo. El inventario (`me.grenades`, `me.medkits`, `me.healingS`) viaja en el snapshot; el cliente predice lanzar, recoger y empezar a curar, y vuelve a lo del servidor cuando este ya procesó lo predicho.
 - **Drops de granadas y botiquines:** son drops como los de la fase 6, con dos sorteos más: granadas (`GRENADE_LOOT_TABLE`, en los mismos puntos que las armas) y botiquines (en `medkitPoints`). Las granadas se recogen al pasar (si llevas menos de 3), los botiquines con E (si llevas menos de 2). Al morir, al salir o al cortarse la conexión se sueltan alrededor del jugador.
 - **Caídas:** el daño por caída lo calcula el servidor con el mismo aterrizaje de la física compartida (ver docs/jugador-y-armas.md). Morir por caída cuenta como muerte, sin asesino.
-- **Estadísticas** (`server/stats.ts`): bajas, muertes, asistencias (40+ de daño a alguien que mató otro), daño hecho y headshots (bajas con disparo a la cabeza). Viajan en `score` cuando cambian, como mucho cada `SCORE_SEND_INTERVAL_S`.
+- **Estadísticas** (`server/stats.ts`): bajas, muertes, asistencias (40+ de daño a alguien que mató otro), daño hecho, headshots (bajas con disparo a la cabeza) y, en Rey de la Colina, el tiempo en la colina (segundos en que sumaste puntos). Viajan en `score` cuando cambian, como mucho cada `SCORE_SEND_INTERVAL_S`.
 - **Sonido de pasos:** cada cliente los genera con los snapshots de los demás (un paso cada 2 m por el piso, al aterrizar de una caída), en 3D, hasta `FOOTSTEP_HEAR_RADIUS_M`. Caminar con Shift, agacharse, nadar o trepar no hace ruido.
 - **Seguridad básica:** nombres limitados a 16 caracteres y sin HTML (se muestran como texto, nunca como HTML), límite de mensajes por segundo por conexión, límite de salas creadas por IP por minuto, máximo de salas abiertas en el servidor.
 - **Servidor:** desplegar en la región más cercana a los jugadores (para Colombia, US East / Virginia o Miami si el proveedor la tiene). Mostrar el ping en el marcador.
@@ -48,7 +48,7 @@
 
 **Fase 5 (combate):**
 - Cliente → servidor: `fire {seq, tick, origin, yaw, pitch, weapon, spread, seed}`, `reload {seq}`, `switchWeapon {seq, slot}`.
-- Servidor → cliente: `hit {target, damage, head, killed}` (al tirador), `hurt {attacker, x, z, damage, hp, cause}` (a la víctima; `attacker` 0 = caída), `kill {killer, victim, cause, headshot}` (a todos; `killer` 0 = nadie), `respawn {yaw}`, `shot {shooter, weapon, from, ends[]}` (a los cercanos, compacto: cada fin de bala con su punto y si pegó en el aire, un cuerpo o una pared y qué cara) y `score {players[] {id, kills, deaths, assists, damage, headshots, pingMs}}`.
+- Servidor → cliente: `hit {target, damage, head, killed}` (al tirador), `hurt {attacker, x, z, damage, hp, cause}` (a la víctima; `attacker` 0 = caída), `kill {killer, victim, cause, headshot}` (a todos; `killer` 0 = nadie), `respawn {yaw}`, `shot {shooter, weapon, from, ends[]}` (a los cercanos, compacto: cada fin de bala con su punto y si pegó en el aire, un cuerpo o una pared y qué cara) y `score {players[] {id, kills, deaths, assists, damage, headshots, pingMs, hillS}}` (`hillS` = segundos enteros en la colina; 0 en los demás modos).
 - `createRoom` solo crea la sala; el cliente entra después con `joinRoom`, igual que quien llega por el link.
 
 **Fase 6 (drops):**
@@ -61,7 +61,7 @@
 
 **Fase 8 (modos, bots y fin de partida):**
 - Cliente → servidor: `createRoom {mode, bots}` (`mode`: `deathmatch`, `teamDeathmatch` o `practice`; `bots` 0–`BOTS_MAX`, del `?bots=N` de la página; sin ellos, práctica sin bots).
-- Servidor → cliente: `welcome {…, mode}`, `lobby {hostId, players[] {id, name, color, team, bot}}` (`team` 0 = azul, 1 = naranja, null sin equipos) y `match {mode, phase, timeLeftS, scoreLimit, teamScores, result}`: `phase` `playing` o `ended`; `timeLeftS` es lo que queda de partida (jugando) o hasta la próxima (terminada); `teamScores` [azul, naranja] o null; `result {reason: 'score' | 'time', winner, winnerTeam, mvp}` al terminar (`winner` 0 = empate o por equipos).
+- Servidor → cliente: `welcome {…, mode}`, `lobby {hostId, players[] {id, name, color, team, bot}}` (`team` 0 = azul, 1 = naranja, null sin equipos) y `match {mode, phase, timeLeftS, scoreLimit, teamScores, hill, result}`: `phase` `playing` o `ended`; `timeLeftS` es lo que queda de partida (jugando) o hasta la próxima (terminada); `teamScores` [azul, naranja] o null; `hill` en Rey de la Colina `{zone, next, moveInS, holderTeam, holderId, contested}` (índices en las `hillZones` del mapa, segundos hasta que se mueve, quién suma: equipo, jugador o nadie, y si está disputada), null en los demás modos; `result {reason: 'score' | 'time', winner, winnerTeam, mvp}` al terminar (`winner` 0 = empate o por equipos).
 - El `score`, el `match`, los snapshots y lo demás solo se mandan a las personas; los bots no tienen conexión.
 
 **Diseño completo (se suman en las fases siguientes):**

@@ -137,7 +137,7 @@ export const LADDER_CLIMB_SPEED = 4;
 
 /** Vida del jugador (sin armadura en el MVP). */
 export const PLAYER_HP = 100;
-/** Reaparición tras morir (s). Rey de la Colina usa 5. */
+/** Reaparición tras morir (s). Rey de la Colina usa KOTH_RESPAWN_S. */
 export const RESPAWN_S = 3;
 /** Invulnerable al reaparecer (s); disparar la cancela. */
 export const SPAWN_PROTECTION_S = 2;
@@ -205,6 +205,22 @@ export const DM_TIME_LIMIT_S = 600;
 /** Deathmatch por equipos: jugadores como mucho y bajas del equipo para ganar (mismo tiempo). */
 export const TDM_MAX_PLAYERS = 12;
 export const TDM_SCORE_LIMIT = 50;
+/**
+ * Rey de la Colina (todos contra todos o 5v5): jugadores como mucho (con bots), puntos para ganar
+ * (del jugador o del equipo) y tiempo de la partida (s).
+ */
+export const KOTH_MAX_PLAYERS = 10;
+export const KOTH_SCORE_LIMIT = 150;
+export const KOTH_TIME_LIMIT_S = 600;
+/** Reaparición en Rey de la Colina (s). */
+export const KOTH_RESPAWN_S = 5;
+/** Puntos por segundo dentro de la zona sin enemigos en ella. */
+export const HILL_POINTS_PER_S = 1;
+/** La zona se mueve a otra cada HILL_ROTATE_S (s); el HUD avisa HILL_WARNING_S antes (s). */
+export const HILL_ROTATE_S = 60;
+export const HILL_WARNING_S = 10;
+/** Nadie reaparece a menos de esto (m, en horizontal) de la zona activa, si queda otro punto. */
+export const HILL_SPAWN_CLEAR_M = 10;
 /** Pantalla de fin de partida (marcador final y MVP): a este tiempo empieza la siguiente (s). */
 export const MATCH_END_SCREEN_S = 15;
 /** Un suicidio (caída, granada propia) en los modos por puntos: bajas que resta. */
@@ -255,6 +271,8 @@ export const BOT_MEMORY_S = 5;
 export const BOT_HUNT_CHANCE = 0.7;
 /** Sin arma principal, van por la más cercana del piso si está a menos de esto (m). */
 export const BOT_LOOT_RADIUS_M = 30;
+/** Rey de la Colina: sin nadie a la vista, eligen ir a la zona (o quedarse en ella) con esta probabilidad. */
+export const BOT_HILL_CHANCE = 0.8;
 
 // ── Drops y recogida (server/loot.ts, shared/pickup.ts) ────────────
 // Qué sale y con qué probabilidad está en LOOT_TABLE (shared/weapons.ts).

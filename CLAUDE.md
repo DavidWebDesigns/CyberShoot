@@ -60,13 +60,13 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   /net             → conexión WebSocket (serverUrl.ts: a qué servidor conectarse), sesión de sala (session.ts), predicción e interpolación
   /menu            → menú: nombre, color, crear sala o unirse con código
   /camera          → cámara libre (solo en desarrollo, tecla F)
-  /render          → style.ts, characters.ts, shaders, efectos, arma en primera persona (gunModels.ts, viewmodel.ts), lo del piso (dropModels.ts), granadas y botiquín (grenadeModels.ts)
+  /render          → style.ts, characters.ts, shaders, efectos, arma en primera persona (gunModels.ts, viewmodel.ts), lo del piso (dropModels.ts), granadas y botiquín (grenadeModels.ts), zona de la colina con su columna de luz (hillZone.ts)
   /loot            → lo que hay en el piso (floorDrops.ts): dibujarlo, elegir qué recoger y el aviso "E · CAMBIAR"
   /player          → jugador local, armas en la mano y gafas de visión nocturna
   /grenades        → granadas y botiquines propios (gear.ts) y granadas en pantalla: vuelo, arco con radio y efectos (grenadeView.ts)
   /players         → los demás jugadores: interpolados, sus hitboxes dibujadas, sus pasos y su muerte
   /audio           → sonido con Web Audio: pasos en 3D (footsteps.ts), hitmarker, daño recibido
-  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab), statusHud.ts (granadas, botiquín, estados alterados), matchHud.ts (reloj y puntos), matchEnd.ts (fin de partida y MVP)
+  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab), statusHud.ts (granadas, botiquín, estados alterados), matchHud.ts (reloj y puntos), hillHud.ts (Rey de la Colina: flecha a la zona y a la siguiente, quién suma, rotación), matchEnd.ts (fin de partida y MVP)
   /world           → mundo voxel en chunks, zonas oscuras y paredes de grid del área jugable (playAreaWalls.ts)
   /training        → muñecos de prueba (solo para probar las armas)
   /public/models   → player.glb, viewmodel.glb, weapons.glb (de Blender)
@@ -83,7 +83,7 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   arsenal.ts       → armas de cada jugador (cadencia, munición, recarga, cambio de arma)
   grenades.ts      → granadas en vuelo, explosiones y zonas (humo, charco, fuego, sensor): daño y estados
   lagCompensation.ts → historial de posiciones para validar los disparos
-  /modes           → un archivo por modo: gameMode.ts (interfaz GameMode y MVP), deathmatch.ts (individual, por equipos y práctica), index.ts (createMode)
+  /modes           → un archivo por modo: gameMode.ts (interfaz GameMode y MVP), deathmatch.ts (individual, por equipos y práctica), kingOfTheHill.ts (Rey de la Colina, individual y por equipos), index.ts (createMode)
   bots.ts          → bots de prueba (?bots=N): lo que ven, puntería imperfecta, armas y a dónde ir
   botNav.ts        → camino por el grafo botWaypoints (A*) y cómo girar hacia un punto
   loot.ts          → drops aleatorios con semilla: sorteo por rareza, reaparición y lo soltado
@@ -100,11 +100,12 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   pickup.ts        → reglas de recoger del piso (alcance, recoger solo o con E, caja de munición, granadas, botiquines)
   identity.ts      → nombre y color del jugador (validación y separación de colores)
   roomCode.ts      → códigos de sala
-  modes.ts         → los modos para el menú y el HUD: nombre, equipos, metas y área jugable (MODES)
+  modes.ts         → los modos para el menú y el HUD: nombre, equipos, metas, objetivo, reaparición y área jugable (MODES)
+  hill.ts          → zona de la colina: quién está dentro, quién la controla, puntos y la siguiente zona
   playArea.ts      → área jugable por modo: el mundo acotado (afuera es pared)
   /maps
     industrialComplex.ts → mapa 1
-    /industrial    → layout, bodega (con su área y spawns de Deathmatch), exteriores, subnivel y botGraph.ts (grafo de los bots)
+    /industrial    → layout, bodega (con su área, spawns de Deathmatch y zonas de la colina), exteriores, subnivel y botGraph.ts (grafo de los bots)
 /tools/blender   → build_mannequin.py, export.py y los .blend
 /docs            → diseño detallado
 package.json     → npm workspaces
@@ -127,7 +128,7 @@ Una fase = una sesión de Claude Code = un commit.
 | 6 | ✅ | Pistola inicial + armas y munición con drops aleatorios + soltar todo al morir | jugador-y-armas | Recoger armas del piso y matarse con ellas |
 | 7 | ✅ | Granadas (8 tipos, primero las 4 básicas) + estados alterados + botiquines | jugador-y-armas | Lanzar cada granada, sufrir y curar cada estado |
 | 8 | ⬜ | Sistema de modos + Deathmatch (y por equipos) + bots + pantalla final | modos | Partida a 25 bajas con bots |
-| 9 | ⬜ | Rey de la Colina | modos | La zona rota y suma puntos |
+| 9 | ✅ | Rey de la Colina | modos | La zona rota y suma puntos |
 | 10 | ⬜ | Rondas + espectador: Duelo 1v1 y Eliminación 5v5 | modos | Duelo a 5 rondas y 5v5 con bots |
 | 11 | ⬜ | Último en pie: mapa completo, 24 jugadores, zona y su animación | modos, mapa | Partida completa con bots |
 | 12 | ⬜ | Celular + menú de ajustes | hud-movil-ajustes | Jugar desde un celular contra alguien en PC |

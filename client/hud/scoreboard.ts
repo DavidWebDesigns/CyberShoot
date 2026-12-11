@@ -1,11 +1,15 @@
-import type { TeamId } from '@cybershoot/shared/modes';
+import type { ModeInfo, TeamId } from '@cybershoot/shared/modes';
 import type { ScoreEntry } from '@cybershoot/shared/protocol';
 import { TEAM_COLORS, TEAM_NAMES } from '../render/style';
+import { formatClock } from './matchHud';
 
 // Marcador (docs/modos.md → Marcador): se ve mientras se mantiene Tab. Columnas comunes a todos
 // los modos: Jugador | Bajas | Muertes | Asistencias | K/D | Daño total | Headshots | Ping.
+// Rey de la Colina suma, después del nombre, "Tiempo en la colina" (y ordena por ella).
 // Las estadísticas las lleva el servidor (server/stats.ts) y llegan en el mensaje `score`. En los
-// modos por equipos se agrupa por equipo, cada uno con sus bajas del modo arriba.
+// modos por equipos se agrupa por equipo, cada uno con sus puntos del modo arriba.
+
+export type Objective = ModeInfo['objective'];
 
 export interface ScoreRow extends ScoreEntry {
   name: string;
@@ -19,9 +23,24 @@ export function killDeathRatio(kills: number, deaths: number): string {
   return (deaths === 0 ? kills : kills / deaths).toFixed(2);
 }
 
-/** Orden: más bajas primero; a igualdad, menos muertes y luego más daño. */
-export function sortScore<T extends ScoreEntry>(rows: readonly T[]): T[] {
-  return [...rows].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.damage - a.damage || a.id - b.id);
+/**
+ * Orden: más bajas primero; a igualdad, menos muertes y luego más daño. En Rey de la Colina,
+ * antes que todo, más tiempo en la colina.
+ */
+export function sortScore<T extends ScoreEntry>(rows: readonly T[], objective: Objective = 'kills'): T[] {
+  const hill = objective === 'hill';
+  return [...rows].sort((a, b) => (hill ? b.hillS - a.hillS : 0) || b.kills - a.kills || a.deaths - b.deaths || b.damage - a.damage || a.id - b.id);
+}
+
+/** "BAJAS" o "PUNTOS" (con el número), para los encabezados de equipo. */
+export function pointsLabel(points: number, objective: Objective): string {
+  if (objective === 'hill') return `${points} ${points === 1 ? 'PUNTO' : 'PUNTOS'}`;
+  return `${points} ${points === 1 ? 'BAJA' : 'BAJAS'}`;
+}
+
+/** Muestra u oculta las columnas de Rey de la Colina (`th[data-hill]`) de una tabla. */
+export function showHillColumns(table: HTMLElement, objective: Objective): void {
+  for (const th of table.querySelectorAll<HTMLElement>('[data-hill]')) th.hidden = objective !== 'hill';
 }
 
 export class Scoreboard {
@@ -30,8 +49,9 @@ export class Scoreboard {
   private dirty = true;
   private rows: ScoreRow[] = [];
   private localId = -1;
-  /** Por equipos: las bajas de cada equipo (las del modo), o null. */
+  /** Por equipos: los puntos de cada equipo (los del modo), o null. */
   private teamScores: [number, number] | null = null;
+  private objective: Objective = 'kills';
 
   constructor(private readonly root: HTMLElement) {
     const body = root.querySelector('tbody');
@@ -39,10 +59,11 @@ export class Scoreboard {
     this.body = body;
   }
 
-  set(rows: ScoreRow[], localId: number, teamScores: [number, number] | null = null): void {
+  set(rows: ScoreRow[], localId: number, teamScores: [number, number] | null = null, objective: Objective = 'kills'): void {
     this.rows = rows;
     this.localId = localId;
     this.teamScores = teamScores;
+    this.objective = objective;
     this.dirty = true;
     if (this.visible) this.render();
   }
@@ -56,7 +77,8 @@ export class Scoreboard {
 
   private render(): void {
     this.dirty = false;
-    const sorted = sortScore(this.rows);
+    showHillColumns(this.root, this.objective);
+    const sorted = sortScore(this.rows, this.objective);
     if (!this.teamScores) {
       this.body.replaceChildren(...sorted.map((row) => this.rowElement(row)));
       return;
@@ -67,9 +89,8 @@ export class Scoreboard {
       header.className = 'team-row';
       header.style.setProperty('--c', TEAM_COLORS[team]);
       const cell = document.createElement('td');
-      cell.colSpan = 8;
-      const kills = this.teamScores[team];
-      cell.textContent = `EQUIPO ${TEAM_NAMES[team]} · ${kills} ${kills === 1 ? 'BAJA' : 'BAJAS'}`;
+      cell.colSpan = this.objective === 'hill' ? 9 : 8;
+      cell.textContent = `EQUIPO ${TEAM_NAMES[team]} · ${pointsLabel(this.teamScores[team], this.objective)}`;
       header.appendChild(cell);
       children.push(header, ...sorted.filter((row) => row.team === team).map((row) => this.rowElement(row)));
     }
@@ -84,7 +105,9 @@ export class Scoreboard {
     name.textContent = row.name; // siempre como texto
     name.style.setProperty('--c', row.color);
     tr.appendChild(name);
-    for (const value of [row.kills, row.deaths, row.assists, killDeathRatio(row.kills, row.deaths), row.damage, row.headshots, `${row.pingMs} ms`]) {
+    const values: (string | number)[] = [row.kills, row.deaths, row.assists, killDeathRatio(row.kills, row.deaths), row.damage, row.headshots, `${row.pingMs} ms`];
+    if (this.objective === 'hill') values.unshift(formatClock(row.hillS));
+    for (const value of values) {
       const td = document.createElement('td');
       td.textContent = String(value);
       tr.appendChild(td);

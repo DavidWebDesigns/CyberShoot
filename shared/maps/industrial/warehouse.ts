@@ -2,7 +2,7 @@ import { Block } from '../../blocks';
 import type { Random } from '../../random';
 import type { VoxelGrid } from '../../voxelGrid';
 import { box, stairs, voxelText, walls } from '../builders';
-import type { Box3, MapLight, PlayArea, SpawnPoint } from '../mapDef';
+import type { Box3, HillZone, MapLight, PlayArea, SpawnPoint } from '../mapDef';
 import { G } from './layout';
 
 // Bodega principal del complejo industrial: el núcleo donde se juegan los modos rápidos
@@ -63,6 +63,28 @@ export const WAREHOUSE_FFA_SPAWNS: SpawnPoint[] = [
   { pos: { x: 920, y: G, z: 1062 }, yaw: EAST },
   { pos: { x: 1040, y: G, z: 1062 }, yaw: WEST },
   { pos: { x: 1092, y: G, z: 1060 }, yaw: SOUTH },
+];
+
+// ── Zonas de Rey de la Colina (fase 9) ──────────────────────────────
+
+/** Una zona de la colina: de `x0` a `x1` y de `z0` a `z1` (voxeles), desde el piso `y` y 4 m hacia arriba. */
+function hill(id: string, label: string, x0: number, z0: number, x1: number, z1: number, y: number): HillZone {
+  return { id, label, box: { min: { x: x0, y, z: z0 }, max: { x: x1, y: y + 8, z: z1 } } };
+}
+
+/**
+ * Las posiciones de la colina dentro del núcleo de la bodega (docs/modos.md → Rey de la Colina),
+ * en lugares distintos: el centro (la primera de cada partida, a la misma distancia de las dos
+ * bases), arriba en la pasarela, la oficina, un pasillo de estanterías de cada lado y el pasillo
+ * oscuro bajo la pasarela (visión nocturna). Ninguna toca a otra.
+ */
+export const WAREHOUSE_HILL_ZONES: HillZone[] = [
+  hill('centro', 'CENTRO', 990, 990, 1010, 1010, G),
+  hill('pasarela', 'PASARELA', 984, 932, 1012, 941, CATWALK.y + 1),
+  hill('oficina', 'OFICINA', 1070, 1046, 1094, 1062, G),
+  hill('estanterias-oeste', 'ESTANTERÍAS OESTE', 936, 968, 960, 980, G),
+  hill('estanterias-este', 'ESTANTERÍAS ESTE', 1030, 1020, 1054, 1032, G),
+  hill('pasillo-oscuro', 'PASILLO OSCURO', 1046, UNDER_CATWALK.z0, 1074, UNDER_CATWALK.z1, G),
 ];
 
 // ── Luces y zonas oscuras ───────────────────────────────────────────

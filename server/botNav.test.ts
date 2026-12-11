@@ -6,6 +6,8 @@ import { BoundedWorld, insidePlayArea } from '@cybershoot/shared/playArea';
 import { spawnBody } from '@cybershoot/shared/physics';
 import { applyCommand } from '@cybershoot/shared/playerCommand';
 import { VoxelGrid } from '@cybershoot/shared/voxelGrid';
+import { hillCenter } from '@cybershoot/shared/hill';
+import { clearWalk } from './bots';
 import { findPath, nearestWaypoint, steer, waypointPos, yawTo } from './botNav';
 
 // El grafo de caminos de los bots en la bodega: cada enlace se puede caminar en línea recta en
@@ -26,6 +28,11 @@ beforeAll(() => {
 function walkEdge(a: number, b: number): string | null {
   const [ax, ay, az] = waypointPos(waypoints[a]!);
   const [bx, by, bz] = waypointPos(waypoints[b]!);
+  return walk(ax, ay, az, bx, by, bz);
+}
+
+/** Camina en línea recta de un punto a otro (m) con la física compartida, como los bots. */
+function walk(ax: number, ay: number, az: number, bx: number, by: number, bz: number): string | null {
   const body = spawnBody(world, ax, ay, az);
   if (Math.abs(body.y - ay) > 0.3) return `aparece a ${body.y.toFixed(2)} m y no a ${ay.toFixed(2)} m`;
   const length = Math.hypot(bx - ax, by - ay, bz - az);
@@ -80,5 +87,22 @@ describe('grafo de caminos de los bots en la bodega', () => {
     expect(detour.at(-1)).toBe(idx('E6'));
     const [x, y, z] = waypointPos(waypoints[idx('K3')]!);
     expect(NAMES[nearestWaypoint(waypoints, x + 1, y, z)]).toBe('K3');
+  });
+
+  it('a cada zona de la colina se llega: un punto del grafo ve su centro y se camina derecho hasta él', () => {
+    for (const zone of map.hillZones!) {
+      const c = hillCenter(zone);
+      // Como BotBrain: los puntos más baratos (altura doble), el primero con el camino libre.
+      const ranked = waypoints
+        .map((w, i) => {
+          const [x, y, z] = waypointPos(w);
+          return { i, x, y, z, cost: Math.hypot(x - c.x, z - c.z) + 2 * Math.abs(y - c.y) };
+        })
+        .sort((a, b) => a.cost - b.cost)
+        .slice(0, 8);
+      const from = ranked.find((w) => clearWalk(world, c.x, c.y, c.z, w.x, w.y, w.z));
+      expect(from, zone.id).toBeDefined();
+      expect(walk(from!.x, from!.y, from!.z, c.x, c.y, c.z), `${NAMES[from!.i]} → ${zone.id}`).toBeNull();
+    }
   });
 });

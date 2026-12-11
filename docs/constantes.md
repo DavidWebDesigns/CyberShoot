@@ -72,7 +72,7 @@ Límites del servidor (no son de gameplay; viven en `server/config.ts`): 500 sal
 | `WATER_EXIT_STEP_M` (orilla a la que se trepa desde el agua) | 1.5 |
 | `LADDER_CLIMB_SPEED` (escaleras de mano) | 4 m/s |
 | `FALL_DAMAGE_MIN_M` / `FALL_DEATH_M` | 4 / 12 m (en línea recta entre ambos, redondeado hacia arriba: 8 m = 50) |
-| `RESPAWN_S` | 3 (Rey de la Colina: 5) |
+| `RESPAWN_S` | 3 (Rey de la Colina: `KOTH_RESPAWN_S` = 5) |
 | `SPAWN_PROTECTION_S` (también al entrar a la sala; disparar la corta) | 2 |
 | `SPAWN_FAR_FRACTION` (se reaparece al azar entre los puntos al menos así de lejos de los enemigos, comparado con el más lejano) | 0.75 |
 | `ASSIST_MIN_DAMAGE` (daño a una víctima que mató otro para sumar asistencia) | 40 |
@@ -163,7 +163,7 @@ Cómo se ve lo que hay en el piso (base hexagonal, anillo, flotar, girar, parpad
 |---|---|---|---|
 | Deathmatch (`DM_MAX_PLAYERS`, `DM_SCORE_LIMIT`, `DM_TIME_LIMIT_S`) | hasta 12 | 25 bajas | 10 min |
 | Deathmatch por equipos (`TDM_MAX_PLAYERS`, `TDM_SCORE_LIMIT`; mismo tiempo) | hasta 12 | 50 bajas del equipo | 10 min |
-| Rey de la Colina | hasta 10 | 150 puntos (1/s en la zona) | 10 min; zona rota cada 60 s, aviso 10 s antes |
+| Rey de la Colina, también por equipos (`KOTH_MAX_PLAYERS`, `KOTH_SCORE_LIMIT`, `KOTH_TIME_LIMIT_S`) | hasta 10 | 150 puntos (1/s en la zona) | 10 min; zona rota cada 60 s, aviso 10 s antes |
 | Duelo 1v1 | 2 | 5 rondas | rondas de 90 s |
 | Eliminación 5v5 | hasta 10 | 8 rondas (máx. 15) | rondas de 2 min, congelación 5 s |
 | Último en pie | hasta 24 | último vivo | ~13 min |
@@ -171,7 +171,18 @@ Cómo se ve lo que hay en el piso (base hexagonal, anillo, flotar, girar, parpad
 | Constante | Valor |
 |---|---|
 | `MATCH_END_SCREEN_S` (pantalla de fin de partida hasta la próxima, que empieza sola) | 15 s |
-| `SUICIDE_PENALTY` (bajas que resta morir por caída, granada propia o zona; no en práctica libre) | 1 |
+| `SUICIDE_PENALTY` (bajas que resta morir por caída, granada propia o zona; no en práctica libre ni en Rey de la Colina) | 1 |
+
+## Rey de la Colina
+| Constante | Valor |
+|---|---|
+| `KOTH_RESPAWN_S` (reaparición) | 5 s |
+| `HILL_POINTS_PER_S` (puntos por segundo dentro de la zona sin enemigos) | 1 |
+| `HILL_ROTATE_S` (la zona se mueve a la siguiente) | 60 s |
+| `HILL_WARNING_S` (aviso y siguiente zona a la vista antes de moverse) | 10 s |
+| `HILL_SPAWN_CLEAR_M` (nadie reaparece más cerca de la zona activa, ni de la siguiente durante el aviso) | 10 m |
+
+Cómo se ve la zona (colores, grilla, borde, columna de luz, parpadeo de disputada, la siguiente tenue) está en `HILL_STYLE` de `client/render/style.ts`.
 
 ## Bots de prueba (`?bots=N`)
 | Constante | Valor |
@@ -193,6 +204,7 @@ Cómo se ve lo que hay en el piso (base hexagonal, anillo, flotar, girar, parpad
 | `BOT_MEMORY_S` (recuerdan dónde vieron a alguien) | 5 s |
 | `BOT_HUNT_CHANCE` (sin nadie a la vista: van por el enemigo más cercano en vez de pasear) | 0.7 |
 | `BOT_LOOT_RADIUS_M` (buscan un arma así de cerca si solo tienen la pistola) | 30 m |
+| `BOT_HILL_CHANCE` (Rey de la Colina: cada vez que eligen adónde ir, van a la zona) | 0.8 |
 
 ## Zona de Último en pie
 | Constante | Valor |

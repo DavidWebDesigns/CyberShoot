@@ -24,7 +24,6 @@ import {
   PICKUP_SLACK_M,
   PLAYER_HP,
   RECONNECT_WINDOW_S,
-  RESPAWN_S,
   ROOM_EMPTY_TTL_S,
   SCORE_SEND_INTERVAL_S,
   SPAWN_FAR_FRACTION,
@@ -34,6 +33,7 @@ import {
   TICK_RATE,
   VOXEL_SIZE_M,
 } from '@cybershoot/shared/constants';
+import { hillCenter, wholeSeconds } from '@cybershoot/shared/hill';
 import { fireShot, soldierHitboxes, type BulletResult, type HitTarget } from '@cybershoot/shared/hitscan';
 import { normalizePlayerColor, sanitizeName, separatePlayerColor } from '@cybershoot/shared/identity';
 import type { Box3, MapDef, SpawnPoint } from '@cybershoot/shared/maps/mapDef';
@@ -50,6 +50,7 @@ import {
   type DropsMessage,
   type ErrorCode,
   type FireMessage,
+  type HillState,
   type LoadoutMessage,
   type LobbyMessage,
   type MatchMessage,
@@ -78,7 +79,7 @@ import {
 } from '@cybershoot/shared/status';
 import { GRENADE_LOOT_TABLE, isGrenadeId, spreadDeg, WEAPONS, type GrenadeId, type LootKind, type WeaponId, type WeaponSlot } from '@cybershoot/shared/weapons';
 import { Arsenal, type FireRejection } from './arsenal';
-import { BotBrain, botIdentity, type BotEnemy, type BotView } from './bots';
+import { BotBrain, botIdentity, type BotEnemy, type BotObjective, type BotView } from './bots';
 import { GrenadeSystem, type GrenadeEffects, type GrenadeTarget } from './grenades';
 import { PoseHistory, type Pose } from './lagCompensation';
 import { Loot, type LootContext, type LootItem, type LootPoint } from './loot';
@@ -287,7 +288,9 @@ export class Room {
   constructor(private readonly options: RoomOptions) {
     this.code = options.code;
     this.emptySince = options.now();
-    this.mode = createMode(options.mode ?? 'practice');
+    const seed = options.lootSeed ?? Math.floor(Math.random() * 2 ** 32);
+    this.rng = new Random(seed ^ 0x5bd1e995);
+    this.mode = createMode(options.mode ?? 'practice', options.map, () => this.rng.next());
     const info = this.mode.info;
     this.practiceTools = options.practiceTools ?? info.practiceTools;
     // Área jugable del modo (si el mapa la tiene): fuera de ella todo es pared.
@@ -299,8 +302,6 @@ export class Room {
     const spawns = area ? [...options.map.spawns, ...(options.map.ffaSpawns ?? [])] : [...options.map.spawns];
     this.spawns = spawns.filter((s) => inArea(s.pos));
     if (this.spawns.length === 0) this.spawns = [...options.map.spawns];
-    const seed = options.lootSeed ?? Math.floor(Math.random() * 2 ** 32);
-    this.rng = new Random(seed ^ 0x5bd1e995);
     this.grenades = new GrenadeSystem(this.world);
     this.loot = this.createLoot(seed);
     this.log(`[sala ${options.code}] ${info.name}, drops con semilla ${seed}`);
@@ -541,14 +542,15 @@ export class Room {
    * Dónde aparece `self` (null = alguien que está entrando) del equipo `team`. Al empezar una
    * partida por equipos (o sin enemigos vivos), en la base de su equipo. Si no, lejos de los
    * enemigos vivos: al azar entre los puntos que quedan casi tan lejos como el más lejano
-   * (SPAWN_FAR_FRACTION). Sin nadie, el siguiente de la lista.
+   * (SPAWN_FAR_FRACTION). Sin nadie, el siguiente de la lista. Nunca donde el modo no deja
+   * (Rey de la Colina: junto a la zona), salvo que no quede otro punto.
    */
   private pickSpawn(self: ServerPlayer | null, team: TeamId | null, matchStart = false): SpawnPoint {
     const me: ModePlayer = self ?? { id: -1, team, stats: createStats() };
     const enemies = [...this.players.values()].filter((p) => p !== self && p.alive && p.link && this.mode.areEnemies(me, p));
-    const base = team !== null ? this.options.map.teamSpawns?.[team] : undefined;
-    if (base && base.length > 0 && (matchStart || enemies.length === 0)) return base[this.teamSpawnTurn[team!]++ % base.length]!;
-    const spawns = this.spawns;
+    const base = team !== null ? this.allowedSpawns(this.options.map.teamSpawns?.[team] ?? []) : [];
+    if (base.length > 0 && (matchStart || enemies.length === 0)) return base[this.teamSpawnTurn[team!]++ % base.length]!;
+    const spawns = this.allowedSpawns(this.spawns);
     if (enemies.length === 0) return spawns[this.joins % spawns.length]!;
     const V = VOXEL_SIZE_M;
     const far = spawns.map((spawn) => {
@@ -559,6 +561,13 @@ export class Room {
     const best = Math.max(...far);
     const good = spawns.filter((_, i) => far[i]! >= best * SPAWN_FAR_FRACTION);
     return this.rng.pick(good);
+  }
+
+  /** Los puntos donde el modo deja aparecer ahora (si no deja en ninguno, todos). */
+  private allowedSpawns(points: readonly SpawnPoint[]): readonly SpawnPoint[] {
+    const V = VOXEL_SIZE_M;
+    const allowed = points.filter((s) => this.mode.spawnAllowed((s.pos.x + 0.5) * V, (s.pos.z + 0.5) * V));
+    return allowed.length > 0 ? allowed : points;
   }
 
   private spawnAt(spawn: SpawnPoint): PlayerBody {
@@ -665,7 +674,10 @@ export class Room {
     this.dropExpiredPlayers(now);
     if (this.phase === 'ended' && now >= this.restartAt) this.startMatch();
     if (this.phase === 'playing') {
-      this.mode.tick(TICK_MS / 1000);
+      // El modo mira dónde quedó cada uno el tick anterior (la zona de la colina).
+      const changes = this.mode.tick(TICK_MS / 1000, this.modePlayers());
+      if (changes.match) this.matchDirty = true;
+      if (changes.score) this.scoreDirty = true;
       for (const player of this.players.values()) {
         if (!player.alive && now >= player.respawnAt && this.mode.canRespawn(player)) this.respawn(player);
       }
@@ -702,7 +714,8 @@ export class Room {
     }
     const name = (id: number): string => this.players.get(id)?.name ?? '—';
     const winner = result.winnerTeam !== null ? `equipo ${result.winnerTeam === 0 ? 'azul' : 'naranja'}` : result.winner ? name(result.winner) : 'empate';
-    this.log(`[sala ${this.code}] fin de la partida (${result.reason === 'score' ? 'bajas' : 'tiempo'}): ganó ${winner}, MVP ${name(result.mvp)}`);
+    const goal = this.mode.info.objective === 'hill' ? 'puntos' : 'bajas';
+    this.log(`[sala ${this.code}] fin de la partida (${result.reason === 'score' ? goal : 'tiempo'}): ganó ${winner}, MVP ${name(result.mvp)}`);
     this.broadcastScore();
     this.broadcastMatch();
   }
@@ -740,6 +753,7 @@ export class Room {
       timeLeftS: playing ? this.mode.timeLeftS() : Math.max(0, (this.restartAt - this.options.now()) / 1000),
       scoreLimit: this.mode.info.scoreLimit,
       teamScores: this.mode.teamScores(),
+      hill: this.mode.hill(),
       result: this.result,
     };
   }
@@ -795,7 +809,19 @@ export class Room {
       },
       enemies,
       items: [...this.loot.list()].map((i) => ({ id: i.id, kind: i.kind, x: i.x, y: i.y, z: i.z })),
+      objective: this.botObjective(),
     };
+  }
+
+  /** Rey de la Colina: la zona activa, para que los bots vayan a ella (null en los demás modos). */
+  private botObjective(): BotObjective | null {
+    const hill = this.mode.hill();
+    const zone = hill ? this.options.map.hillZones?.[hill.zone] : undefined;
+    if (!hill || !zone) return null;
+    const V = VOXEL_SIZE_M;
+    const { min, max } = zone.box;
+    const center = hillCenter(zone);
+    return { id: hill.zone, x: center.x, y: center.y, z: center.z, minX: min.x * V, maxX: max.x * V, minZ: min.z * V, maxZ: max.z * V, minY: min.y * V, maxY: max.y * V };
   }
 
   /**
@@ -1176,7 +1202,7 @@ export class Room {
     victim.status = [];
     victim.healEndStep = null;
     victim.hp = 0;
-    victim.respawnAt = this.options.now() + RESPAWN_S * 1000;
+    victim.respawnAt = this.options.now() + this.mode.info.respawnS * 1000;
     victim.protectedUntil = 0;
     // Lo que tenía en cola ya no se aplica; los comandos que sigan llegando se confirman sin aplicarse.
     victim.queue = [];
@@ -1272,7 +1298,7 @@ export class Room {
     this.lastScoreTick = this.tick;
     const message: ScoreMessage = {
       t: 'score',
-      players: [...this.players.values()].filter((p) => p.link).map((p) => ({ id: p.id, ...p.stats, pingMs: p.pingMs })),
+      players: [...this.players.values()].filter((p) => p.link).map((p) => ({ id: p.id, ...p.stats, hillS: wholeSeconds(p.stats.hillS), pingMs: p.pingMs })),
     };
     for (const p of this.players.values()) if (!p.bot) p.link?.send(message);
   }
@@ -1396,7 +1422,15 @@ export class Room {
   }
 
   /** Estado de la partida (pruebas). */
-  debugMatch(): { phase: 'playing' | 'ended'; result: MatchResult | null; elapsedS: number; teamScores: [number, number] | null; teams: Map<number, TeamId | null>; bots: number } {
+  debugMatch(): {
+    phase: 'playing' | 'ended';
+    result: MatchResult | null;
+    elapsedS: number;
+    teamScores: [number, number] | null;
+    hill: HillState | null;
+    teams: Map<number, TeamId | null>;
+    bots: number;
+  } {
     const teams = new Map<number, TeamId | null>();
     for (const p of this.players.values()) teams.set(p.id, p.team);
     return {
@@ -1404,6 +1438,7 @@ export class Room {
       result: this.result,
       elapsedS: this.mode.elapsedS,
       teamScores: this.mode.teamScores(),
+      hill: this.mode.hill(),
       teams,
       bots: [...this.players.values()].filter((p) => p.bot).length,
     };
