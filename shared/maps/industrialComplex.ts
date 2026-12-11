@@ -4,7 +4,8 @@ import type { VoxelGrid } from '../voxelGrid';
 import { G, SEED, SIZE, SMALL_WAREHOUSE_HEIGHT, SUB_CELL, SUB_FLOOR, SUB_STAIRWELLS, TOWER, WATER_TOP, WELL, stairwellHole } from './industrial/layout';
 import { buildOutdoors, buildRoads, buildTerrain, outdoorDarkZones, outdoorLights, outdoorWater } from './industrial/outdoors';
 import { buildUnderground, subDarkZones, subLights, subMedkitPoints, subWater, subWeaponPoints } from './industrial/underground';
-import { WAREHOUSE_DARK_ZONES, buildWarehouse, warehouseLights } from './industrial/warehouse';
+import { WAREHOUSE_BOT_WAYPOINTS } from './industrial/botGraph';
+import { WAREHOUSE_DARK_ZONES, WAREHOUSE_FFA_SPAWNS, WAREHOUSE_PLAY_AREA, buildWarehouse, warehouseLights } from './industrial/warehouse';
 import type { MapDef, PointOfInterest, SpawnPoint, Vec3 } from './mapDef';
 
 // Mapa 1: complejo industrial cyberpunk de 1 km² (docs/mapa.md). Coordenadas en voxeles
@@ -55,7 +56,8 @@ const POINTS_OF_INTEREST: PointOfInterest[] = [
 
 /**
  * Puntos de aparición: adentro de los portones oeste y este de la bodega, cuatro en cada uno,
- * mirando hacia el centro. Los modos (fase 8) suman spawns por equipo y repartidos.
+ * mirando hacia el centro. Deathmatch (fase 8) suma los repartidos por la bodega (`ffaSpawns`); en
+ * Deathmatch por equipos, al empezar la partida cada equipo sale de un portón.
  */
 const SPAWN_ZS = [993, 997, 1003, 1007];
 const SPAWNS: SpawnPoint[] = [
@@ -184,4 +186,12 @@ export const industrialComplex: MapDef = {
   spawns: SPAWNS,
   weaponSpawnPoints: WEAPON_SPAWN_POINTS,
   medkitPoints: MEDKIT_POINTS,
+  ffaSpawns: WAREHOUSE_FFA_SPAWNS,
+  // Por equipos: azul por el portón oeste y naranja por el este (con los repartidos de ese lado).
+  teamSpawns: [
+    [...SPAWNS.filter((s) => s.pos.x < 1000), ...WAREHOUSE_FFA_SPAWNS.filter((s) => s.pos.x < 930)],
+    [...SPAWNS.filter((s) => s.pos.x > 1000), ...WAREHOUSE_FFA_SPAWNS.filter((s) => s.pos.x > 1070)],
+  ],
+  playAreas: { warehouse: WAREHOUSE_PLAY_AREA },
+  botWaypoints: WAREHOUSE_BOT_WAYPOINTS,
 };

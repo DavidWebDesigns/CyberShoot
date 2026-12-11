@@ -74,6 +74,7 @@ Límites del servidor (no son de gameplay; viven en `server/config.ts`): 500 sal
 | `FALL_DAMAGE_MIN_M` / `FALL_DEATH_M` | 4 / 12 m (en línea recta entre ambos, redondeado hacia arriba: 8 m = 50) |
 | `RESPAWN_S` | 3 (Rey de la Colina: 5) |
 | `SPAWN_PROTECTION_S` (también al entrar a la sala; disparar la corta) | 2 |
+| `SPAWN_FAR_FRACTION` (se reaparece al azar entre los puntos al menos así de lejos de los enemigos, comparado con el más lejano) | 0.75 |
 | `ASSIST_MIN_DAMAGE` (daño a una víctima que mató otro para sumar asistencia) | 40 |
 | `FOOTSTEP_HEAR_RADIUS_M` (hasta dónde se oyen los pasos de los demás) | 35 m |
 | Armas que se cargan | 2 (pistola + 1 principal) |
@@ -160,12 +161,38 @@ Cómo se ve lo que hay en el piso (base hexagonal, anillo, flotar, girar, parpad
 ## Modos
 | Modo | Jugadores | Para ganar | Tiempo |
 |---|---|---|---|
-| Deathmatch | hasta 12 | 25 bajas | 10 min |
-| Deathmatch por equipos | hasta 12 | 50 bajas del equipo | 10 min |
+| Deathmatch (`DM_MAX_PLAYERS`, `DM_SCORE_LIMIT`, `DM_TIME_LIMIT_S`) | hasta 12 | 25 bajas | 10 min |
+| Deathmatch por equipos (`TDM_MAX_PLAYERS`, `TDM_SCORE_LIMIT`; mismo tiempo) | hasta 12 | 50 bajas del equipo | 10 min |
 | Rey de la Colina | hasta 10 | 150 puntos (1/s en la zona) | 10 min; zona rota cada 60 s, aviso 10 s antes |
 | Duelo 1v1 | 2 | 5 rondas | rondas de 90 s |
 | Eliminación 5v5 | hasta 10 | 8 rondas (máx. 15) | rondas de 2 min, congelación 5 s |
 | Último en pie | hasta 24 | último vivo | ~13 min |
+
+| Constante | Valor |
+|---|---|
+| `MATCH_END_SCREEN_S` (pantalla de fin de partida hasta la próxima, que empieza sola) | 15 s |
+| `SUICIDE_PENALTY` (bajas que resta morir por caída, granada propia o zona; no en práctica libre) | 1 |
+
+## Bots de prueba (`?bots=N`)
+| Constante | Valor |
+|---|---|
+| `BOTS_MAX` (bots por sala; nunca más que los cupos del modo − 1) | 23 |
+| `BOT_SIGHT_M` / `BOT_FOV_DEG` (hasta dónde y en qué cono ven) | 60 m / 150° |
+| `BOT_PERCEPTION_S` (cada cuánto miran a su alrededor) | 0.1 s |
+| `BOT_REACTION_MIN_S` / `BOT_REACTION_MAX_S` (tiempo hasta empezar a disparar a alguien nuevo) | 0.3 / 0.6 s |
+| `BOT_AIM_ERROR_DEG` / `BOT_AIM_SETTLE_S` (error de puntería al ver a alguien, hasta / tiempo característico en que se corrige) | 6° / 0.35 s |
+| `BOT_AIM_JITTER_DEG` (temblor de la mira) | 0.8° |
+| `BOT_TURN_RATE_DEG_S` (giro máximo) | 320°/s |
+| `BOT_FIRE_CONE_DEG` (disparan solo con la mira así de cerca del blanco) | 4° |
+| `BOT_SEMI_AUTO_PAUSE_MIN_S` / `BOT_SEMI_AUTO_PAUSE_MAX_S` (entre clics con armas semiautomáticas) | 0.12 / 0.35 s |
+| `BOT_ENGAGE_MIN_M` / `BOT_ENGAGE_MAX_M` (peleando: se alejan si están más cerca, se acercan si están más lejos) | 6 / 22 m |
+| `BOT_COMBAT_MOVE` (velocidad mientras pelean, fracción de la normal) | 0.5 |
+| `BOT_STRAFE_MIN_S` / `BOT_STRAFE_MAX_S` (cada cuánto cambian de lado) | 0.5 / 1.4 s |
+| `BOT_WAYPOINT_REACH_M` (llegaron a un punto del grafo) | 0.7 m |
+| `BOT_STUCK_S` / `BOT_STUCK_M` (trabados: avanzaron menos que esto en ese tiempo → saltan; al doble, otro camino) | 0.8 s / 0.5 m |
+| `BOT_MEMORY_S` (recuerdan dónde vieron a alguien) | 5 s |
+| `BOT_HUNT_CHANCE` (sin nadie a la vista: van por el enemigo más cercano en vez de pasear) | 0.7 |
+| `BOT_LOOT_RADIUS_M` (buscan un arma así de cerca si solo tienen la pistola) | 30 m |
 
 ## Zona de Último en pie
 | Constante | Valor |
@@ -214,7 +241,7 @@ Cada tipo en `GRENADES` (`shared/weapons.ts`: mecha, radio, duración, daño, si
 | `GRENADE_MAX_LIFE_S` (se borra si nunca explota) | 12 |
 | `STUN_NEAR_M` / `STUN_FAR_M` / `STUN_MAX_S` / `STUN_MIN_S` (aturdido por fragmentación) | 2 m / 8 m / 4 s / 2 s (4 s hasta 2 m, baja a 2 s en 8 m; más lejos, nada) |
 | `PUDDLE_SPREAD_S` / `PUDDLE_MAX_DROP_M` (charco y fuego: lo que tarda en extenderse / escalón más alto por el que baja) | 1 s / 1 m |
-| Suicidio con granada propia | −1 baja (desde la fase 8, con los modos) |
+| Suicidio con granada propia | −1 baja (`SUICIDE_PENALTY`; en práctica libre no resta) |
 | Rareza de granadas en drops (`GRENADE_LOOT_TABLE`) | fragmentación 22 %, humo 13 %, cegadora 13 %, venenosa 13 %, incendiaria 12 %, criogénica 9 %, pulso 9 %, sensor 9 % |
 
 Colores, tamaños y efectos de cada granada: `GRENADE_STYLE` en `client/render/style.ts`.
@@ -247,6 +274,8 @@ Cómo se ven los estados en pantalla: `STATUS_STYLE` en `client/render/style.ts`
 | Bloom | Medio y Alto: sí · Bajo: no |
 | Lluvia | PC: sí · Móvil: no (activable) |
 | `AFK_SPECTATE_S` / `AFK_KICK_S` (salas públicas) | 60 / 120 |
+
+Colores de los equipos (`TEAM_COLORS`: azul `#1F5CFF`, naranja `#FF5A1F`), del MVP y de las paredes de grid del área jugable (`PLAY_AREA_WALL_STYLE`) están en `client/render/style.ts`.
 
 ## Gestos
 | Constante | Valor |

@@ -11,7 +11,9 @@
   - Arriba a la derecha: kill feed.
   - Arriba al centro: marcador del modo (bajas, puntos de la colina, rondas o vivos restantes) y cuenta regresiva de la zona.
   - Hoy (fase 5) la ayuda de controles va a la derecha, encima del arma, para dejar arriba el kill feed (líneas de 5 s, "asesino [ARMA] ◎ víctima" con el color de cada uno; las tuyas se destacan).
-- Marcador con Tab: panel casi opaco arriba al centro con Jugador | Bajas | Muertes | Asistencias | K/D | Daño total | Headshots | Ping, ordenado por bajas (tu fila resaltada)
+- Marcador con Tab: panel casi opaco arriba al centro con Jugador | Bajas | Muertes | Asistencias | K/D | Daño total | Headshots | Ping, ordenado por bajas (tu fila resaltada); por equipos, agrupado por equipo con las bajas de cada uno
+- **Partida (fase 8, `client/hud/matchHud.ts`):** arriba al centro, el tiempo que queda y la meta ("META 25"). Deathmatch: "TÚ 7 · 9:12 · 1° BOT NEÓN 11" (tus bajas y las del que va primero sin contarte). Por equipos: las bajas de cada equipo en su color (el tuyo brilla). En práctica libre no se muestra. Los iconos de estados alterados van debajo.
+- **Fin de partida (fase 8, `client/hud/matchEnd.ts`):** pantalla oscura con VICTORIA / DERROTA / EMPATE (o "GANÓ <nombre>") del color del ganador, el motivo, el MVP, el marcador final y la cuenta "SIGUIENTE PARTIDA EN 0:15". Mientras se ve, nada se mueve y no se abre el marcador con Tab.
 - Hitmarker + sonido al acertar (llegan con la confirmación del servidor), indicador de dirección de daño (arcos rojos alrededor de la mira que apuntan a quien disparó y se desvanecen en 1.4 s) y borde rojo según el daño
 - Al morir: pantalla con quién te eliminó, el arma, si fue headshot y la cuenta para reaparecer; sin mira ni arma en la mano. Al reaparecer, "PROTEGIDO" con los segundos que quedan.
 - Al eliminar a alguien: "ELIMINASTE A …" abajo al centro

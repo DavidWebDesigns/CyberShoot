@@ -2,7 +2,7 @@ import { Block } from '../../blocks';
 import type { Random } from '../../random';
 import type { VoxelGrid } from '../../voxelGrid';
 import { box, stairs, voxelText, walls } from '../builders';
-import type { Box3, MapLight } from '../mapDef';
+import type { Box3, MapLight, PlayArea, SpawnPoint } from '../mapDef';
 import { G } from './layout';
 
 // Bodega principal del complejo industrial: el núcleo donde se juegan los modos rápidos
@@ -23,6 +23,47 @@ const OFFICE = { x0: 1062, x1: WH.x1 - WALL, z0: 1044, z1: WH.z1 - WALL, h: 8 } 
 export const BASEMENT_FLOOR = 3;
 export const COLD_ROOM = { x0: OFFICE.x0, x1: 1096, z0: OFFICE.z0, z1: 1066 } as const;
 export const BASEMENT_CORRIDOR = { x0: 910, x1: COLD_ROOM.x0, z0: 1052, z1: 1058, top: 10 } as const;
+
+// ── Área jugable de los modos rápidos y spawns repartidos (fase 8) ──
+
+/**
+ * Núcleo de la bodega (docs/mapa.md → Áreas jugables): la bodega del piso al techo, el pasillo
+ * del sótano y el cuarto frío. Lo demás es borde: los portones y las puertas quedan cerrados por
+ * una pared de grid, y también los dos pasillos que unen el sótano con el laberinto del subnivel.
+ */
+export const WAREHOUSE_PLAY_AREA: PlayArea = {
+  label: 'Núcleo de la bodega',
+  boxes: [
+    { min: { x: WH.x0, y: G - 1, z: WH.z0 }, max: { x: WH.x1, y: G + WALL_H + 2, z: WH.z1 } },
+    { min: { x: BASEMENT_CORRIDOR.x0 - 2, y: BASEMENT_FLOOR, z: BASEMENT_CORRIDOR.z0 }, max: { x: COLD_ROOM.x0, y: G, z: BASEMENT_CORRIDOR.z1 } },
+    { min: { x: COLD_ROOM.x0, y: BASEMENT_FLOOR, z: COLD_ROOM.z0 }, max: { x: COLD_ROOM.x1, y: G, z: COLD_ROOM.z1 } },
+  ],
+};
+
+const EAST = -Math.PI / 2;
+const WEST = Math.PI / 2;
+const NORTH = Math.PI;
+const SOUTH = 0;
+
+/**
+ * Puntos de aparición repartidos por la bodega para Deathmatch (además de los de los portones):
+ * pasillos de las estanterías, la pasarela, el lado norte y la oficina. Ninguno en zona oscura.
+ */
+export const WAREHOUSE_FFA_SPAWNS: SpawnPoint[] = [
+  { pos: { x: 915, y: G, z: 947 }, yaw: EAST },
+  { pos: { x: 1085, y: G, z: 947 }, yaw: WEST },
+  { pos: { x: 920, y: G + 10, z: 936 }, yaw: EAST },
+  { pos: { x: 1080, y: G + 10, z: 936 }, yaw: WEST },
+  { pos: { x: 958, y: G, z: 974 }, yaw: EAST },
+  { pos: { x: 1042, y: G, z: 955 }, yaw: WEST },
+  { pos: { x: 958, y: G, z: 1022 }, yaw: EAST },
+  { pos: { x: 1042, y: G, z: 1042 }, yaw: WEST },
+  { pos: { x: 958, y: G, z: 1013 }, yaw: SOUTH },
+  { pos: { x: 1042, y: G, z: 986 }, yaw: NORTH },
+  { pos: { x: 920, y: G, z: 1062 }, yaw: EAST },
+  { pos: { x: 1040, y: G, z: 1062 }, yaw: WEST },
+  { pos: { x: 1092, y: G, z: 1060 }, yaw: SOUTH },
+];
 
 // ── Luces y zonas oscuras ───────────────────────────────────────────
 

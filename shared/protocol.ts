@@ -1,7 +1,8 @@
 import { isDamageCause, type DamageCause } from './combat';
-import { NAME_MAX_LENGTH, PLAYER_HP, ROOM_CODE_LENGTH } from './constants';
+import { BOTS_MAX, NAME_MAX_LENGTH, PLAYER_HP, ROOM_CODE_LENGTH } from './constants';
 import { isHexColor } from './identity';
 import type { Gun } from './loadout';
+import { isModeId, isTeamId, type ModeId, type TeamId } from './modes';
 import { isLootKind, type FloorItem } from './pickup';
 import type { PlayerBody } from './physics';
 import { COMMAND_BUTTONS_MASK, PITCH_LIMIT_RAD, SPEED_MULT_MIN, wrapAngle, type InputCommand } from './playerCommand';
@@ -51,6 +52,10 @@ export interface PingMessage {
 /** Crear una sala privada. Quien la crea después entra con `joinRoom` como cualquiera. */
 export interface CreateRoomMessage {
   t: 'createRoom';
+  /** Modo de la partida (sin modo: práctica libre). */
+  mode: ModeId;
+  /** Bots de prueba que entran con la sala (?bots=N; el servidor no pasa del máximo del modo). */
+  bots: number;
 }
 
 export interface JoinRoomMessage {
@@ -191,12 +196,19 @@ export interface WelcomeMessage {
   /** Hacia dónde mira al aparecer (rad). */
   yaw: number;
   tick: number;
+  /** Modo de la sala (fase 8). */
+  mode: ModeId;
 }
 
 export interface LobbyPlayer {
   id: number;
   name: string;
+  /** Su color elegido (en los modos por equipos se dibuja con el del equipo). */
   color: string;
+  /** Equipo en los modos por equipos, o null. */
+  team: TeamId | null;
+  /** Bot de prueba (?bots=N). */
+  bot: boolean;
 }
 
 /** Lista de jugadores de la sala; llega al entrar y cada vez que alguien entra o sale. */
@@ -204,6 +216,36 @@ export interface LobbyMessage {
   t: 'lobby';
   hostId: number;
   players: LobbyPlayer[];
+}
+
+/** Resultado de una partida terminada. */
+export interface MatchResult {
+  /** 'score' = alguien llegó a las bajas para ganar; 'time' = se acabó el tiempo. */
+  reason: 'score' | 'time';
+  /** Ganador sin equipos (id del jugador; 0 = empate o nadie). */
+  winner: number;
+  /** Equipo ganador (null = sin equipos o empate). */
+  winnerTeam: TeamId | null;
+  /** MVP: más bajas; a igualdad, más daño (0 = nadie). */
+  mvp: number;
+}
+
+/**
+ * A todos: el estado de la partida (docs/modos.md). Llega al entrar, al empezar y al terminar
+ * cada partida y cada vez que cambian los puntos de los equipos.
+ */
+export interface MatchMessage {
+  t: 'match';
+  mode: ModeId;
+  phase: 'playing' | 'ended';
+  /** Jugando: segundos que le quedan a la partida (0 = sin límite). Terminada: para la próxima. */
+  timeLeftS: number;
+  /** Bajas para ganar (0 = sin fin). */
+  scoreLimit: number;
+  /** Bajas de cada equipo [azul, naranja], o null sin equipos. */
+  teamScores: [number, number] | null;
+  /** Terminada: quién ganó y el MVP. */
+  result: MatchResult | null;
 }
 
 /** Bits de `RemotePlayerState.flags`. */
@@ -445,6 +487,7 @@ export type ServerMessage =
   | LoadoutMessage
   | GrenadeMessage
   | BlastMessage
+  | MatchMessage
   | ErrorMessage;
 
 // ── Codificar ───────────────────────────────────────────────────────
@@ -565,8 +608,12 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const seq = data['seq'];
       return isNonNegativeInt(seq) ? { t: 'medkit', seq } : null;
     }
-    case 'createRoom':
-      return { t: 'createRoom' };
+    case 'createRoom': {
+      const { mode, bots } = data;
+      if (mode !== undefined && !isModeId(mode)) return null;
+      if (bots !== undefined && !isNonNegativeInt(bots)) return null;
+      return { t: 'createRoom', mode: isModeId(mode) ? mode : 'practice', bots: isNonNegativeInt(bots) ? Math.min(bots, BOTS_MAX) : 0 };
+    }
     case 'joinRoom': {
       const { code, name, color, token } = data;
       if (typeof code !== 'string' || code.length !== ROOM_CODE_LENGTH || !isRoomCode(code)) return null;
@@ -642,12 +689,13 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return typeof code === 'string' && isRoomCode(code) ? { t: 'roomCreated', code } : null;
     }
     case 'welcome': {
-      const { playerId, roomCode, mapId, token, name, color, colorAdjusted, resumed, yaw, tick } = data;
+      const { playerId, roomCode, mapId, token, name, color, colorAdjusted, resumed, yaw, tick, mode } = data;
       if (!isNonNegativeInt(playerId) || typeof roomCode !== 'string' || !isRoomCode(roomCode)) return null;
       if (typeof mapId !== 'string' || typeof token !== 'string' || !isToken(token)) return null;
       if (typeof name !== 'string' || typeof color !== 'string' || !isHexColor(color)) return null;
       if (typeof colorAdjusted !== 'boolean' || typeof resumed !== 'boolean' || !isFiniteNumber(yaw) || !isNonNegativeInt(tick)) return null;
-      return { t: 'welcome', playerId, roomCode, mapId, token, name, color, colorAdjusted, resumed, yaw, tick };
+      if (!isModeId(mode)) return null;
+      return { t: 'welcome', playerId, roomCode, mapId, token, name, color, colorAdjusted, resumed, yaw, tick, mode };
     }
     case 'lobby': {
       const { hostId, players } = data;
@@ -655,9 +703,10 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       const list: LobbyPlayer[] = [];
       for (const p of players) {
         if (typeof p !== 'object' || p === null) return null;
-        const { id, name, color } = p as Record<string, unknown>;
+        const { id, name, color, team, bot } = p as Record<string, unknown>;
         if (!isNonNegativeInt(id) || typeof name !== 'string' || typeof color !== 'string' || !isHexColor(color)) return null;
-        list.push({ id, name, color });
+        if ((team !== null && !isTeamId(team)) || typeof bot !== 'boolean') return null;
+        list.push({ id, name, color, team, bot });
       }
       return { t: 'lobby', hostId, players: list };
     }
@@ -806,6 +855,24 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (!isNonNegativeInt(id) || !isGrenadeId(kind) || !isNonNegativeInt(thrower) || !isNonNegativeInt(pulse)) return null;
       if (!isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(z) || !isFiniteNumber(ageS) || typeof water !== 'boolean') return null;
       return { t: 'blast', id, kind, thrower, x, y, z, pulse, ageS: clamp(ageS, 0, MAX_EVENT_AGE_S), water };
+    }
+    case 'match': {
+      const { mode, phase, timeLeftS, scoreLimit, teamScores, result } = data;
+      if (!isModeId(mode) || (phase !== 'playing' && phase !== 'ended') || !isFiniteNumber(timeLeftS) || !isNonNegativeInt(scoreLimit)) return null;
+      let scores: [number, number] | null = null;
+      if (teamScores !== null) {
+        if (!Array.isArray(teamScores) || teamScores.length !== 2 || !teamScores.every((v) => Number.isSafeInteger(v))) return null;
+        scores = [teamScores[0] as number, teamScores[1] as number];
+      }
+      let parsed: MatchResult | null = null;
+      if (result !== null) {
+        if (typeof result !== 'object' || result === undefined) return null;
+        const { reason, winner, winnerTeam, mvp } = result as Record<string, unknown>;
+        if ((reason !== 'score' && reason !== 'time') || !isNonNegativeInt(winner) || !isNonNegativeInt(mvp)) return null;
+        if (winnerTeam !== null && !isTeamId(winnerTeam)) return null;
+        parsed = { reason, winner, winnerTeam, mvp };
+      }
+      return { t: 'match', mode, phase, timeLeftS: Math.max(0, timeLeftS), scoreLimit, teamScores: scores, result: parsed };
     }
     case 'error': {
       const { code, message } = data;

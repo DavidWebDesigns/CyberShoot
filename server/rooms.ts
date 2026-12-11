@@ -1,12 +1,13 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { TOKEN_LENGTH, type ErrorCode } from '@cybershoot/shared/protocol';
 import { DEFAULT_MAP_ID } from '@cybershoot/shared/maps/index';
+import { MODES, type ModeId } from '@cybershoot/shared/modes';
 import { randomRoomCode } from '@cybershoot/shared/roomCode';
 import { MAX_ROOMS, ROOMS_PER_IP_PER_MINUTE, ROOM_SCHEDULER_MS } from './config';
 import { loadMap } from './maps';
 import { Room } from './room';
 
-// Registro de salas en memoria (Map<código, Room>). Crea salas con un código corto, aplica los
+// Registro de salas en memoria (Map<código, Room>). Crea salas con un código corto y su modo, aplica los
 // límites contra abusos (salas por IP por minuto, máximo de salas abiertas), hace correr el
 // bucle de cada sala y borra las que llevan vacías ROOM_EMPTY_TTL_S.
 
@@ -53,8 +54,8 @@ export class RoomRegistry {
     return this.rooms.get(code);
   }
 
-  /** Crea una sala privada de práctica para `ip`, si no pasa los límites. */
-  create(ip: string): CreateResult {
+  /** Crea una sala privada con el modo `mode` (y `bots` bots de prueba) para `ip`, si no pasa los límites. */
+  create(ip: string, mode: ModeId = 'practice', bots = 0): CreateResult {
     const now = this.now();
     const recent = (this.createdByIp.get(ip) ?? []).filter((t) => now - t < MINUTE_MS);
     if (recent.length >= this.roomsPerIpPerMinute) {
@@ -66,11 +67,12 @@ export class RoomRegistry {
     let code = randomRoomCode(this.random);
     while (this.rooms.has(code)) code = randomRoomCode(this.random);
     const map = loadMap(DEFAULT_MAP_ID, this.log);
-    const room = new Room({ code, map: map.def, world: map.grid, now: this.now, newToken: this.newToken, practiceTools: true, log: this.log });
+    const room = new Room({ code, map: map.def, world: map.grid, now: this.now, newToken: this.newToken, mode, log: this.log });
+    const added = room.addBots(bots);
     this.rooms.set(code, room);
     recent.push(now);
     this.createdByIp.set(ip, recent);
-    this.log(`[salas] nueva sala ${code} (${this.rooms.size} abiertas)`);
+    this.log(`[salas] nueva sala ${code}: ${MODES[mode].name}${added > 0 ? ` con ${added} bots` : ''} (${this.rooms.size} abiertas)`);
     return { ok: true, room };
   }
 

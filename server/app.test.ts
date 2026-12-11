@@ -104,7 +104,7 @@ describe('salas', () => {
     const a = new TestClient(await openSocket(url));
     const b = new TestClient(await openSocket(url));
 
-    a.send({ t: 'createRoom' });
+    a.send({ t: 'createRoom', mode: 'practice', bots: 0 });
     const { code } = await a.waitFor('roomCreated');
     a.send({ t: 'joinRoom', code, name: 'Ana', color: '#00E5FF', token: null });
     const welcomeA = await a.waitFor('welcome');
@@ -143,10 +143,10 @@ describe('salas', () => {
     const port = await app.listen(0);
     const c = new TestClient(await openSocket(`ws://127.0.0.1:${port}${WS_PATH}`));
     for (let i = 0; i < 2; i++) {
-      c.send({ t: 'createRoom' });
+      c.send({ t: 'createRoom', mode: 'practice', bots: 0 });
       await c.waitFor('roomCreated');
     }
-    c.send({ t: 'createRoom' });
+    c.send({ t: 'createRoom', mode: 'practice', bots: 0 });
     expect(await c.waitFor('error')).toMatchObject({ code: 'rateLimited' });
     expect(app.rooms.size).toBe(2);
     c.ws.close();

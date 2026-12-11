@@ -1,3 +1,4 @@
+import type { ModeId } from '@cybershoot/shared/modes';
 import type { InputCommand } from '@cybershoot/shared/playerCommand';
 import type {
   BlastMessage,
@@ -11,6 +12,7 @@ import type {
   KillMessage,
   LoadoutMessage,
   LobbyMessage,
+  MatchMessage,
   RespawnMessage,
   ScoreMessage,
   ServerMessage,
@@ -30,9 +32,15 @@ export interface Profile {
   color: string;
 }
 
+/** Lo que se pide al crear una sala: el modo y cuántos bots de prueba (?bots=N). */
+export interface RoomSetup {
+  mode: ModeId;
+  bots: number;
+}
+
 export type SessionState =
   | { kind: 'idle' }
-  | { kind: 'creating'; profile: Profile }
+  | { kind: 'creating'; profile: Profile; setup: RoomSetup }
   | { kind: 'joining'; code: string; profile: Profile }
   | { kind: 'playing'; code: string; profile: Profile; playerId: number };
 
@@ -57,6 +65,8 @@ export interface CombatEvents {
   onGrenade(grenade: GrenadeMessage): void;
   /** Una granada explotó (o el humo, el charco o el fuego que siguen activos al entrar). */
   onBlast(blast: BlastMessage): void;
+  /** Estado de la partida: reloj, puntos de los equipos, fin y MVP. */
+  onMatch(match: MatchMessage): void;
 }
 
 export interface SessionEvents extends CombatEvents {
@@ -91,10 +101,10 @@ export class GameSession {
     return this.connection.pingMs;
   }
 
-  /** Crea una sala privada y entra. */
-  create(profile: Profile): void {
-    this.state = { kind: 'creating', profile };
-    this.connection.send({ t: 'createRoom' });
+  /** Crea una sala privada con ese modo (y bots de prueba) y entra. */
+  create(profile: Profile, setup: RoomSetup): void {
+    this.state = { kind: 'creating', profile, setup };
+    this.connection.send({ t: 'createRoom', ...setup });
   }
 
   join(code: string, profile: Profile): void {
@@ -135,7 +145,7 @@ export class GameSession {
   /** Se abrió (o volvió) la conexión: retomar lo que se estaba haciendo. */
   private resume(): void {
     const s = this.state;
-    if (s.kind === 'creating') this.connection.send({ t: 'createRoom' });
+    if (s.kind === 'creating') this.connection.send({ t: 'createRoom', ...s.setup });
     else if (s.kind === 'joining' || s.kind === 'playing') this.sendJoin(s.code, s.profile);
   }
 
@@ -186,6 +196,9 @@ export class GameSession {
         break;
       case 'blast':
         if (s.kind === 'playing') this.events.onBlast(message);
+        break;
+      case 'match':
+        if (s.kind === 'playing') this.events.onMatch(message);
         break;
       case 'error':
         if (s.kind === 'idle') break;

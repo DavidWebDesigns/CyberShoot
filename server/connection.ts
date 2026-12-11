@@ -39,7 +39,7 @@ export function handleConnection(ws: WebSocket, context: ConnectionContext): voi
         if (message.rttMs !== undefined) current?.room.setPing(current.playerId, message.rttMs);
         break;
       case 'createRoom': {
-        const result = registry.create(context.ip);
+        const result = registry.create(context.ip, message.mode, message.bots);
         link.send(result.ok ? { t: 'roomCreated', code: result.room.code } : { t: 'error', code: result.code, message: result.message });
         break;
       }

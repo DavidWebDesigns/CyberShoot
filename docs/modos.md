@@ -1,27 +1,54 @@
 # Modos de juego
 
-Arquitectura: cada modo es una clase en `server/modes/` que implementa una interfaz común. El servidor de la sala no sabe de reglas; solo llama al modo activo.
+Arquitectura: cada modo es una clase en `server/modes/` que implementa una interfaz común (`server/modes/gameMode.ts`). La sala (`server/room.ts`) no sabe de reglas; solo le pregunta al modo activo. Lo que el cliente necesita saber de cada modo (nombre, descripción, si es por equipos, metas, área del mapa) está en `shared/modes.ts` (`MODES`).
 
 ```ts
 interface GameMode {
-  id: 'deathmatch' | 'teamDeathmatch' | 'kingOfTheHill' | 'team5v5' | 'duel1v1' | 'ffaLastStanding';
-  maxPlayers: number;
-  teams: boolean;
-  onPlayerJoin(p): void;
-  onPlayerDeath(victim, killer): void;
-  canRespawn(p): boolean;
-  tick(dt): void;                 // timers, zona, fin de ronda
-  checkWinCondition(): Result | null;
+  readonly info: ModeInfo;                       // shared/modes.ts: id, nombre, equipos, metas, área
+  readonly elapsedS: number;
+  onPlayerJoin(others: ModePlayer[]): TeamId | null;   // equipo del que entra (null = sin equipos)
+  onPlayerDeath(victim: ModePlayer, killer: ModePlayer | null): void;  // bajas, suicidio, puntos del equipo
+  canRespawn(p: ModePlayer): boolean;
+  areEnemies(a: ModePlayer, b: ModePlayer): boolean;
+  canDamage(attacker: ModePlayer | null, victim: ModePlayer, cause: DamageCause): boolean;  // fuego amigo
+  canApplyStatus(source: ModePlayer | null, victim: ModePlayer, status: StatusId): boolean;
+  tick(dt: number): void;                        // reloj de la partida (luego zona, rondas)
+  timeLeftS(): number;
+  teamScores(): [number, number] | null;
+  checkWinCondition(players: ModePlayer[]): MatchResult | null;
+  reset(): void;                                 // partida nueva
 }
 ```
 
-El modo se elige al crear la sala (menú inicial → "Crear partida" → elegir modo → link para compartir).
+`createMode(id)` (`server/modes/index.ts`) da la clase de cada modo. Hoy (fase 8) existen `deathmatch`, `teamDeathmatch` y `practice` (práctica libre: la misma clase sin límites, en todo el mapa, con las herramientas de prueba). Los demás se suman en su fase.
+
+El modo se elige al crear la sala (menú inicial → modo → "Crear partida" → link para compartir). El menú recuerda el último modo elegido.
+
+### Flujo de una partida (fase 8)
+1. La sala arranca jugando apenas se crea. Quien entra a mitad de partida aparece enseguida (modos con reaparición).
+2. Cada tick el modo cuenta el tiempo y la sala le pregunta si alguien ganó (`checkWinCondition`).
+3. **Fin de partida:** la sala pasa a `ended`: nadie se mueve ni dispara (los comandos se confirman pero no se aplican), las granadas y los estados se detienen y todos ven la **pantalla de fin de partida** (quién ganó, el MVP con sus bajas, muertes y daño, el marcador final y la cuenta para la próxima).
+4. **Reinicio automático** a los `MATCH_END_SCREEN_S` (15 s): estadísticas en cero, granadas y zonas borradas, drops nuevos (otra semilla) y todos reaparecen con la pistola (por equipos, en la base de su equipo).
+- **MVP:** el de más bajas; desempate por más daño, luego menos muertes.
+- El servidor manda el mensaje `match` al entrar, al empezar y al terminar, y cada vez que cambian los puntos de los equipos. El reloj lo cuenta el cliente desde el último `match`.
 
 ## Deathmatch y Deathmatch por equipos (inspirado en CoD Free-for-All / Halo Slayer)
-- Hasta 12 jugadores, cada uno por su cuenta, **con reaparición** (3 s, en el spawn más lejano de los enemigos).
-- Gana el primero en **25 bajas** o el que tenga más a los 10 minutos.
-- Reapareces con pistola + drops aleatorios del mapa activos.
-- Variante **Deathmatch por equipos** (CoD Team Deathmatch / Halo Team Slayer): misma regla, 2 equipos, primero en 50 bajas del equipo. Sale casi gratis con la opción `teams: true`.
+- Hasta 12 jugadores, cada uno por su cuenta, **con reaparición** (3 s). Se juega solo en el **núcleo de la bodega** (`playAreas.warehouse`, docs/mapa.md → Áreas jugables).
+- **Dónde reapareces:** al azar entre los puntos de aparición de Deathmatch (`ffaSpawns`) que quedan casi tan lejos de los enemigos vivos como el más lejano (al menos `SPAWN_FAR_FRACTION` = 75 % de esa distancia); así no es siempre el mismo punto.
+- Gana el primero en **25 bajas** o el que tenga más a los 10 minutos. Si a los 10 minutos hay empate arriba, es empate.
+- **Suicidio** (caída, granada propia): −1 baja (`SUICIDE_PENALTY`). En práctica libre no resta.
+- Reapareces con pistola + drops aleatorios del mapa activos (solo los puntos dentro del área).
+- Variante **Deathmatch por equipos** (CoD Team Deathmatch / Halo Team Slayer): misma regla, 2 equipos (**azul** y **naranja**), primero en **50 bajas del equipo**; a los 10 minutos gana el equipo con más, o empate. El suicidio también le resta 1 al equipo.
+  - **Equipos:** quien entra va al equipo con menos jugadores; si son iguales, al que va perdiendo. Al empezar cada partida, cada equipo aparece en su base (`teamSpawns`: azul al oeste, naranja al este).
+  - **Sin fuego amigo:** las balas atraviesan a los compañeros; las granadas no les hacen daño ni les aplican estados, salvo la cegadora, que sí ciega a los aliados. Lo propio siempre te afecta.
+  - Todos los neones de un equipo van de su color (docs/arte.md); el marcador se agrupa por equipo.
+
+### Bots de prueba (`?bots=N`, fase 8)
+Para probar los modos sin más personas: abrir el juego con `?bots=N` (por ejemplo `http://localhost:3000/?bots=7`) y crear una partida; la sala se llena con N bots (`BOTS_MAX` = 23, nunca más que los cupos del modo menos uno). Si entra una persona y la sala está llena, sale un bot (por equipos, del equipo más grande). Una sala con solo bots se borra igual que una vacía.
+- Salen en la lista y el marcador como "BOT Nombre" con un color propio. Son jugadores como cualquiera para el servidor: mandan sus comandos y disparos por el mismo camino y con la misma validación (cadencia, munición, compensación de lag).
+- **Se mueven** por el grafo `botWaypoints` del mapa (A*), van por un arma si solo tienen la pistola, persiguen al enemigo que vieron (o al más cercano, `BOT_HUNT_CHANCE`) y si no, recorren el mapa. Si se traban, saltan y luego buscan otro camino.
+- **Disparan con puntería imperfecta:** ven en un cono de `BOT_FOV_DEG` hasta `BOT_SIGHT_M` sin paredes en medio (cegados no ven), reaccionan en `BOT_REACTION_MIN_S`–`BOT_REACTION_MAX_S`, apuntan al pecho con un error de `BOT_AIM_ERROR_DEG` que se corrige en `BOT_AIM_SETTLE_S`, con temblor y un giro máximo, y disparan solo cuando la mira está a menos de `BOT_FIRE_CONE_DEG`. Se mueven de lado mientras pelean, recargan y cambian a la pistola si se quedan sin balas.
+- No lanzan granadas ni usan botiquines (fuera del MVP: "bots inteligentes").
 
 ## Rey de la Colina (inspirado en Halo King of the Hill y CoD Hardpoint)
 - Por equipos (hasta 5v5) o todos contra todos, con reaparición (5 s).
@@ -80,13 +107,14 @@ Se abre manteniendo **Tab**. Columnas comunes a todos los modos:
 
 (En PC el kill feed va arriba a la derecha; la ubicación exacta de cada elemento está en docs/hud-movil-ajustes.md.)
 
-- **Hoy (fase 5):** existe en la sala de práctica con estas columnas. K/D = bajas ÷ muertes (sin muertes, igual a las bajas). **Daño total** = el daño que de verdad quitaste (no cuenta el que sobra al matar). **Headshots** = bajas con disparo a la cabeza. **Ping** = el último que midió el cliente. Orden: más bajas, luego menos muertes, luego más daño. Morir por caída suma una muerte y ninguna baja (el −1 de los modos por puntos llega con el sistema de modos, fase 8).
+- **Hoy (fase 8):** K/D = bajas ÷ muertes (sin muertes, igual a las bajas). **Daño total** = el daño que de verdad quitaste (no cuenta el que sobra al matar). **Headshots** = bajas con disparo a la cabeza. **Ping** = el último que midió el cliente. Orden: más bajas, luego menos muertes, luego más daño. Morir por caída o por tu propia granada suma una muerte y resta una baja (en práctica libre no resta).
+- En Deathmatch por equipos: agrupado por equipo (azul arriba), con las bajas del equipo en su encabezado.
 
 - En 5v5 y 1v1: agrupado por equipo, con **rondas ganadas** arriba de cada equipo y un icono de calavera para los muertos de la ronda actual.
 - En Último en pie: ordenado por bajas, con columna de **posición** y contador de "vivos restantes".
 - Asistencia = hacer 40+ de daño a alguien que mató otro.
 - **Kill feed** (asesino, causa —arma, granada, estado, caída o zona—, víctima, icono de headshot).
-- **Pantalla de fin de partida:** marcador final + MVP de la partida (más bajas; desempate por daño).
+- **Pantalla de fin de partida (fase 8, `client/hud/matchEnd.ts`):** VICTORIA / DERROTA / EMPATE (o "GANÓ <nombre>"), por qué terminó (llegó a la meta o se acabó el tiempo), el MVP con sus números, el marcador final (hasta 8 filas, más la tuya) y "SIGUIENTE PARTIDA EN 0:15".
 - Todas las estadísticas viven en el servidor (`server/stats.ts`) y viajan en el mensaje `score`.
 
 ## Catálogo de modos (para después del MVP)

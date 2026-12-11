@@ -49,6 +49,9 @@ export const Block = {
   LAMP_COLD: 44,
   LABEL_LIGHT: 45,
   SCREEN: 46,
+  // Borde del área jugable de un modo (shared/playArea.ts): nunca se guarda en la grilla, lo
+  // devuelve el mundo acotado fuera del área. Choca y detiene las balas como una pared.
+  BOUNDARY: 47,
 } as const;
 
 export type BlockId = (typeof Block)[keyof typeof Block];

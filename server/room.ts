@@ -13,6 +13,7 @@ import {
   INPUT_RATE_TOLERANCE,
   INTEREST_RADIUS_M,
   LAG_COMP_HISTORY_S,
+  MATCH_END_SCREEN_S,
   LAG_COMP_MAX_MS,
   MEDKIT_HEAL,
   MEDKIT_MOVE_MULT,
@@ -25,8 +26,8 @@ import {
   RECONNECT_WINDOW_S,
   RESPAWN_S,
   ROOM_EMPTY_TTL_S,
-  ROOM_MAX_PLAYERS,
   SCORE_SEND_INTERVAL_S,
+  SPAWN_FAR_FRACTION,
   SPAWN_PROTECTION_S,
   STUN_SPREAD_DEG,
   TICK_MS,
@@ -35,7 +36,9 @@ import {
 } from '@cybershoot/shared/constants';
 import { fireShot, soldierHitboxes, type BulletResult, type HitTarget } from '@cybershoot/shared/hitscan';
 import { normalizePlayerColor, sanitizeName, separatePlayerColor } from '@cybershoot/shared/identity';
-import type { MapDef, SpawnPoint } from '@cybershoot/shared/maps/mapDef';
+import type { Box3, MapDef, SpawnPoint } from '@cybershoot/shared/maps/mapDef';
+import type { ModeId, TeamId } from '@cybershoot/shared/modes';
+import { BoundedWorld, insidePlayArea } from '@cybershoot/shared/playArea';
 import { eyeHeightM, spawnBody, type PlayerBody, type VoxelSource } from '@cybershoot/shared/physics';
 import type { Vec3 } from '@cybershoot/shared/grenades';
 import { ammoBoxRounds, floorBelow, inPickupRange, pickupAction } from '@cybershoot/shared/pickup';
@@ -49,6 +52,8 @@ import {
   type FireMessage,
   type LoadoutMessage,
   type LobbyMessage,
+  type MatchMessage,
+  type MatchResult,
   type MedkitMessage,
   type RemotePlayerState,
   type ScoreMessage,
@@ -58,6 +63,7 @@ import {
   type ThrowMessage,
   type WelcomeMessage,
 } from '@cybershoot/shared/protocol';
+import { Random } from '@cybershoot/shared/random';
 import { raycastVoxels } from '@cybershoot/shared/raycast';
 import {
   applyStatus,
@@ -68,12 +74,15 @@ import {
   stepStatuses,
   touchHazard,
   type StatusEffect,
+  type StatusId,
 } from '@cybershoot/shared/status';
 import { GRENADE_LOOT_TABLE, isGrenadeId, spreadDeg, WEAPONS, type GrenadeId, type LootKind, type WeaponId, type WeaponSlot } from '@cybershoot/shared/weapons';
 import { Arsenal, type FireRejection } from './arsenal';
+import { BotBrain, botIdentity, type BotEnemy, type BotView } from './bots';
 import { GrenadeSystem, type GrenadeEffects, type GrenadeTarget } from './grenades';
 import { PoseHistory, type Pose } from './lagCompensation';
 import { Loot, type LootContext, type LootItem, type LootPoint } from './loot';
+import { createMode, type GameMode, type ModePlayer } from './modes/index';
 import { createStats, recordKill, type PlayerStats } from './stats';
 
 // Una sala: sus jugadores y su propio bucle de TICK_RATE ticks por segundo (docs/red-y-salas.md).
@@ -83,8 +92,11 @@ import { createStats, recordKill, type PlayerStats } from './stats';
 // cuerpo, su vida y los jugadores cercanos. Lo que hay en el piso (drops, server/loot.ts) también
 // lo decide aquí: quién recoge qué, la munición y lo que se suelta al morir. Las granadas
 // (server/grenades.ts), los estados alterados (shared/status.ts) y los botiquines también se
-// deciden aquí: inventario, lanzamiento, daño por segundo y curación. Sin modos todavía
-// (fase 8): es una sala de práctica libre, todos contra todos y con reaparición.
+// deciden aquí: inventario, lanzamiento, daño por segundo y curación. Las reglas de la partida
+// (equipos, fuego amigo, cómo cuenta cada baja, cuándo termina) son del modo (server/modes/): al
+// terminar se muestra el marcador final MATCH_END_SCREEN_S y empieza otra partida. El modo también
+// elige el área jugable: fuera de ella el mundo es pared (shared/playArea.ts). Los bots de prueba
+// (server/bots.ts) son jugadores más: mandan comandos y disparos por el mismo camino que un cliente.
 
 /** Pasos de física por tick (60 / 30 = 2). */
 const STEPS_PER_TICK = PHYSICS_HZ / TICK_RATE;
@@ -125,8 +137,10 @@ export interface RoomOptions {
   now: () => number;
   /** Token de reconexión nuevo. */
   newToken: () => string;
-  /** Herramientas de prueba permitidas (salas de práctica): teletransporte. */
-  practiceTools: boolean;
+  /** Modo de la partida (sin modo: práctica libre). */
+  mode?: ModeId;
+  /** Herramientas de prueba (teletransporte, `devGive`); por defecto, las del modo. */
+  practiceTools?: boolean;
   /** Semilla de los drops de la partida (para repetir una partida al depurar); sin ella, al azar. */
   lootSeed?: number;
   log?: (message: string) => void;
@@ -151,6 +165,10 @@ interface ServerPlayer {
   id: number;
   name: string;
   color: string;
+  /** Equipo en los modos por equipos, o null. */
+  team: TeamId | null;
+  /** Bot de prueba: su "cliente" es un BotBrain dentro de la sala. */
+  bot: BotBrain | null;
   token: string;
   link: PlayerLink | null;
   /** Cuándo se cortó su conexión (ms), o null si está conectado. */
@@ -211,18 +229,35 @@ interface DamageOptions {
 
 export class Room {
   readonly code: string;
+  readonly mode: GameMode;
   tick = 0;
+  /** El mapa visto desde el modo: pared fuera del área jugable. */
+  private readonly world: BoundedWorld;
+  private readonly practiceTools: boolean;
+  /** Puntos de aparición dentro del área del modo. */
+  private readonly spawns: SpawnPoint[];
+  /** Azar de la sala (spawns, bots): con semilla, para repetir una partida al depurar. */
+  private readonly rng: Random;
+  /** Partida en juego, o terminada mostrando el marcador final hasta `restartAt` (ms). */
+  private phase: 'playing' | 'ended' = 'playing';
+  private restartAt = 0;
+  private result: MatchResult | null = null;
+  /** Cambió algo del estado de la partida (puntos de equipo): se avisa a todos al final del tick. */
+  private matchDirty = false;
   private readonly players = new Map<number, ServerPlayer>();
   private nextPlayerId = 1;
   private joins = 0;
+  private botsAdded = 0;
+  /** Siguiente punto de la base de cada equipo (se reparten en orden). */
+  private teamSpawnTurn: [number, number] = [0, 0];
   private hostId = 0;
   private emptySince: number;
   private nextTickAt: number | null = null;
   private readonly history = new PoseHistory(HISTORY_TICKS);
   private scoreDirty = false;
   private lastScoreTick = -Infinity;
-  /** Lo que hay en el piso: armas y cajas de munición. */
-  private readonly loot: Loot;
+  /** Lo que hay en el piso: armas y cajas de munición (uno nuevo en cada partida). */
+  private loot: Loot;
   /** Cambió lo que hay en el piso: se avisa a todos al final del tick. */
   private lootDirty = false;
   /** Granadas en vuelo, humo, charcos y fuego. */
@@ -237,11 +272,11 @@ export class Room {
       if (result && attacker && attacker !== victim) attacker.link?.send({ t: 'hit', target: targetId, damage: result.dealt, head: false, killed: result.killed });
     },
     status: (targetId, id, durationS, sourceId, strength) => {
-      const player = this.affectable(targetId);
+      const player = this.affectable(targetId, sourceId, id);
       if (player) applyStatus(player.status, id, durationS, sourceId, strength);
     },
     hazard: (targetId, id, sourceId) => {
-      const player = this.affectable(targetId);
+      const player = this.affectable(targetId, sourceId, id);
       if (player) touchHazard(player.status, id, sourceId);
     },
     broadcast: (message) => {
@@ -252,56 +287,110 @@ export class Room {
   constructor(private readonly options: RoomOptions) {
     this.code = options.code;
     this.emptySince = options.now();
-    // Drops: los puntos del mapa apoyados en el piso (en m). La sala es la partida: empieza ya.
+    this.mode = createMode(options.mode ?? 'practice');
+    const info = this.mode.info;
+    this.practiceTools = options.practiceTools ?? info.practiceTools;
+    // Área jugable del modo (si el mapa la tiene): fuera de ella todo es pared.
+    const area: readonly Box3[] | null = (info.playArea && options.map.playAreas?.[info.playArea]?.boxes) || null;
+    this.world = new BoundedWorld(options.world, area);
     const V = VOXEL_SIZE_M;
+    const inArea = (p: { x: number; y: number; z: number }): boolean => insidePlayArea(area, (p.x + 0.5) * V, (p.y + 0.5) * V, (p.z + 0.5) * V);
+    // Los modos con área suman los spawns repartidos (en práctica, solo los de siempre).
+    const spawns = area ? [...options.map.spawns, ...(options.map.ffaSpawns ?? [])] : [...options.map.spawns];
+    this.spawns = spawns.filter((s) => inArea(s.pos));
+    if (this.spawns.length === 0) this.spawns = [...options.map.spawns];
+    const seed = options.lootSeed ?? Math.floor(Math.random() * 2 ** 32);
+    this.rng = new Random(seed ^ 0x5bd1e995);
+    this.grenades = new GrenadeSystem(this.world);
+    this.loot = this.createLoot(seed);
+    this.log(`[sala ${options.code}] ${info.name}, drops con semilla ${seed}`);
+  }
+
+  /**
+   * Lo que hay en el piso de una partida: los puntos del mapa dentro del área, apoyados en el piso
+   * (en m). Empieza ya.
+   */
+  private createLoot(seed: number): Loot {
+    const V = VOXEL_SIZE_M;
+    const area = this.world.area;
     const center = (p: { x: number; y: number; z: number }): LootPoint => {
       const x = (p.x + 0.5) * V;
       const z = (p.z + 0.5) * V;
-      return { x, y: floorBelow(options.world, x, (p.y + 0.5) * V, z), z };
+      return { x, y: floorBelow(this.world, x, (p.y + 0.5) * V, z), z };
     };
-    const seed = options.lootSeed ?? Math.floor(Math.random() * 2 ** 32);
-    const weaponPoints = options.map.weaponSpawnPoints.map(center);
-    this.loot = new Loot({
+    const inside = (p: { x: number; y: number; z: number }): boolean => insidePlayArea(area, (p.x + 0.5) * V, (p.y + 0.5) * V, (p.z + 0.5) * V);
+    const weaponPoints = this.options.map.weaponSpawnPoints.filter(inside).map(center);
+    const loot = new Loot({
       seed,
       points: weaponPoints,
-      spawns: options.map.spawns.map((s) => center(s.pos)),
+      // Los drops quedan lejos de los portones (los spawns del mapa), no de los repartidos.
+      spawns: this.options.map.spawns.map((s) => center(s.pos)),
       active: DROPS_ACTIVE,
       pools: [
         // Paquetes de una granada en los mismos puntos que las armas (nunca dos cosas en un punto).
         { points: weaponPoints, active: GRENADE_DROPS_ACTIVE, table: GRENADE_LOOT_TABLE },
         // Botiquines escondidos: puntos propios y reaparición fija.
         {
-          points: options.map.medkitPoints.map(center),
+          points: this.options.map.medkitPoints.filter(inside).map(center),
           active: MEDKITS_ACTIVE,
           table: [{ kind: 'medkit', weight: 1 }],
           respawnS: [MEDKIT_RESPAWN_S, MEDKIT_RESPAWN_S],
         },
       ],
     });
-    this.grenades = new GrenadeSystem(options.world);
-    this.loot.start(this.lootContext());
-    this.log(`[sala ${options.code}] drops con semilla ${seed}`);
+    loot.start(this.lootContext());
+    return loot;
   }
 
   get mapId(): string {
     return this.options.map.id;
   }
 
-  /** Jugadores conectados ahora. */
+  /** Personas conectadas ahora (sin los bots). */
   get connectedCount(): number {
     let count = 0;
-    for (const p of this.players.values()) if (p.link) count++;
+    for (const p of this.players.values()) if (p.link && !p.bot) count++;
     return count;
   }
 
-  /** La sala lleva vacía más de ROOM_EMPTY_TTL_S: hay que borrarla. */
+  /** Personas en la sala (conectadas o esperando reconectarse). */
+  private get humanCount(): number {
+    let count = 0;
+    for (const p of this.players.values()) if (!p.bot) count++;
+    return count;
+  }
+
+  /** La sala lleva sin personas más de ROOM_EMPTY_TTL_S (los bots solos no la mantienen): hay que borrarla. */
   isExpired(now: number): boolean {
-    return this.players.size === 0 && now - this.emptySince >= ROOM_EMPTY_TTL_S * 1000;
+    return this.humanCount === 0 && now - this.emptySince >= ROOM_EMPTY_TTL_S * 1000;
+  }
+
+  /** Jugadores en la sala que cuentan para el modo (conectados, con los bots). */
+  private modePlayers(): ServerPlayer[] {
+    return [...this.players.values()].filter((p) => p.link);
   }
 
   // ── Entrar y salir ────────────────────────────────────────────────
 
   join(link: PlayerLink, request: JoinRequest): JoinResult {
+    return this.admit(link, request, null);
+  }
+
+  /**
+   * Bots de prueba (?bots=N): entran como jugadores más, dejando siempre lugar para una persona.
+   * Devuelve cuántos entraron.
+   */
+  addBots(count: number): number {
+    let added = 0;
+    for (let i = 0; i < count && this.players.size < this.mode.info.maxPlayers - 1; i++) {
+      const identity = botIdentity(this.botsAdded++);
+      const brain = new BotBrain(Math.floor(this.rng.next() * 2 ** 32));
+      if (this.admit({ send: () => {} }, { name: identity.name, color: identity.color, token: null }, brain).ok) added++;
+    }
+    return added;
+  }
+
+  private admit(link: PlayerLink, request: JoinRequest, bot: BotBrain | null): JoinResult {
     this.dropExpiredPlayers(this.options.now());
     // Reconexión: el token de un jugador desconectado hace menos de RECONNECT_WINDOW_S.
     // Si ese jugador sigue conectado (otra pestaña con el mismo token), entra uno nuevo.
@@ -319,6 +408,7 @@ export class Room {
       link.send(welcome);
       link.send(this.dropsMessage());
       for (const message of this.grenades.joinMessages()) link.send(message);
+      link.send(this.matchMessage());
       this.broadcastLobby();
       return { ok: true, playerId: previous.id, welcome };
     }
@@ -327,16 +417,21 @@ export class Room {
     if (!name) return { ok: false, code: 'badName', message: 'Escribe un nombre para entrar.' };
     const normalized = normalizePlayerColor(request.color);
     if (!normalized) return { ok: false, code: 'badColor', message: 'El color no es válido.' };
-    if (this.players.size >= ROOM_MAX_PLAYERS) return { ok: false, code: 'roomFull', message: 'La sala está llena.' };
+    // Sala llena: una persona le quita el lugar a un bot.
+    if (!bot && this.players.size >= this.mode.info.maxPlayers) this.kickBot();
+    if (this.players.size >= this.mode.info.maxPlayers) return { ok: false, code: 'roomFull', message: 'La sala está llena.' };
 
     const taken = [...this.players.values()].map((p) => p.color);
     const { color, adjusted } = separatePlayerColor(normalized, taken);
-    const spawn = this.pickSpawn(null);
+    const team = this.mode.onPlayerJoin(this.modePlayers());
+    const spawn = this.pickSpawn(null, team);
     const now = this.options.now();
     const player: ServerPlayer = {
       id: this.nextPlayerId++,
       name,
       color,
+      team,
+      bot,
       token: this.options.newToken(),
       link,
       disconnectedAt: null,
@@ -371,14 +466,26 @@ export class Room {
     };
     this.players.set(player.id, player);
     this.joins++;
-    if (!this.players.has(this.hostId)) this.hostId = player.id;
-    this.log(`[sala ${this.code}] entró ${name} (#${player.id}, ${this.players.size} en la sala)`);
+    if (!bot && !this.players.has(this.hostId)) this.hostId = player.id;
+    this.log(`[sala ${this.code}] entró ${name} (#${player.id}${team === null ? '' : `, equipo ${team === 0 ? 'azul' : 'naranja'}`}, ${this.players.size} en la sala)`);
     const welcome = this.welcome(player, adjusted, false);
-    link.send(welcome);
-    link.send(this.dropsMessage());
-    for (const message of this.grenades.joinMessages()) link.send(message);
+    if (!bot) {
+      link.send(welcome);
+      link.send(this.dropsMessage());
+      for (const message of this.grenades.joinMessages()) link.send(message);
+      link.send(this.matchMessage());
+    }
     this.broadcastLobby();
     return { ok: true, playerId: player.id, welcome };
+  }
+
+  /** Saca un bot para hacerle lugar a una persona (del equipo con más jugadores). */
+  private kickBot(): void {
+    const bots = [...this.players.values()].filter((p) => p.bot);
+    if (bots.length === 0) return;
+    const size = (team: TeamId | null): number => [...this.players.values()].filter((p) => p.team === team).length;
+    bots.sort((a, b) => size(b.team) - size(a.team) || b.id - a.id);
+    this.leave(bots[0]!.id);
   }
 
   /** Salió a propósito (volvió al menú): se va enseguida. */
@@ -406,9 +513,9 @@ export class Room {
   private remove(player: ServerPlayer): void {
     this.players.delete(player.id);
     this.log(`[sala ${this.code}] salió ${player.name} (#${player.id}, quedan ${this.players.size})`);
-    if (this.players.size === 0) this.emptySince = this.options.now();
-    // El anfitrión pasa al siguiente jugador (el que lleva más tiempo en la sala).
-    if (player.id === this.hostId) this.hostId = this.players.keys().next().value ?? 0;
+    if (!player.bot && this.humanCount === 0) this.emptySince = this.options.now();
+    // El anfitrión pasa a la siguiente persona (la que lleva más tiempo en la sala).
+    if (player.id === this.hostId) this.hostId = [...this.players.values()].find((p) => !p.bot)?.id ?? 0;
     this.broadcastLobby();
   }
 
@@ -431,30 +538,32 @@ export class Room {
   }
 
   /**
-   * El punto de aparición más lejos de los demás jugadores vivos (el siguiente de la lista si no
-   * hay nadie). `self` = quien reaparece (no cuenta).
+   * Dónde aparece `self` (null = alguien que está entrando) del equipo `team`. Al empezar una
+   * partida por equipos (o sin enemigos vivos), en la base de su equipo. Si no, lejos de los
+   * enemigos vivos: al azar entre los puntos que quedan casi tan lejos como el más lejano
+   * (SPAWN_FAR_FRACTION). Sin nadie, el siguiente de la lista.
    */
-  private pickSpawn(self: ServerPlayer | null): SpawnPoint {
-    const spawns = this.options.map.spawns;
-    const others = [...this.players.values()].filter((p) => p !== self && p.alive && p.link);
-    if (others.length === 0) return spawns[this.joins % spawns.length]!;
+  private pickSpawn(self: ServerPlayer | null, team: TeamId | null, matchStart = false): SpawnPoint {
+    const me: ModePlayer = self ?? { id: -1, team, stats: createStats() };
+    const enemies = [...this.players.values()].filter((p) => p !== self && p.alive && p.link && this.mode.areEnemies(me, p));
+    const base = team !== null ? this.options.map.teamSpawns?.[team] : undefined;
+    if (base && base.length > 0 && (matchStart || enemies.length === 0)) return base[this.teamSpawnTurn[team!]++ % base.length]!;
+    const spawns = this.spawns;
+    if (enemies.length === 0) return spawns[this.joins % spawns.length]!;
     const V = VOXEL_SIZE_M;
-    let best = spawns[0]!;
-    let bestDist = -1;
-    for (const spawn of spawns) {
+    const far = spawns.map((spawn) => {
       let nearest = Infinity;
-      for (const p of others) nearest = Math.min(nearest, Math.hypot(p.body.x - spawn.pos.x * V, p.body.z - spawn.pos.z * V));
-      if (nearest > bestDist) {
-        bestDist = nearest;
-        best = spawn;
-      }
-    }
-    return best;
+      for (const p of enemies) nearest = Math.min(nearest, Math.hypot(p.body.x - spawn.pos.x * V, p.body.z - spawn.pos.z * V));
+      return nearest;
+    });
+    const best = Math.max(...far);
+    const good = spawns.filter((_, i) => far[i]! >= best * SPAWN_FAR_FRACTION);
+    return this.rng.pick(good);
   }
 
   private spawnAt(spawn: SpawnPoint): PlayerBody {
     const V = VOXEL_SIZE_M;
-    return spawnBody(this.options.world, (spawn.pos.x + 0.5) * V, spawn.pos.y * V, (spawn.pos.z + 0.5) * V);
+    return spawnBody(this.world, (spawn.pos.x + 0.5) * V, spawn.pos.y * V, (spawn.pos.z + 0.5) * V);
   }
 
   // ── Entradas ──────────────────────────────────────────────────────
@@ -465,13 +574,14 @@ export class Room {
     for (const command of commands) {
       if (command.seq <= player.lastReceivedSeq) continue;
       player.lastReceivedSeq = command.seq;
-      // Muerto: los comandos se confirman (el cliente deja de esperarlos) pero no se aplican.
-      if (!player.alive) {
+      // Muerto (o partida terminada): los comandos se confirman (el cliente deja de esperarlos)
+      // pero no se aplican.
+      if (!player.alive || this.phase !== 'playing') {
         player.ack = command.seq;
         continue;
       }
       const accepted = { ...command };
-      if (accepted.teleport && !this.options.practiceTools) delete accepted.teleport;
+      if (accepted.teleport && !this.practiceTools) delete accepted.teleport;
       if (accepted.teleport) accepted.teleport = this.clampToMap(accepted.teleport);
       player.queue.push(accepted);
     }
@@ -486,7 +596,7 @@ export class Room {
    */
   receiveCombat(playerId: number, event: CombatMessage): void {
     const player = this.players.get(playerId);
-    if (!player?.link || !player.alive) return;
+    if (!player?.link || !player.alive || this.phase !== 'playing') return;
     // Nunca adelantado a sus comandos, siempre en orden y no muy viejo.
     if (event.seq > player.lastReceivedSeq || event.seq < player.lastEventSeq) return;
     if (event.seq < player.ack - MAX_EVENT_AGE_STEPS) return;
@@ -515,7 +625,7 @@ export class Room {
   /** Herramienta de prueba (salas de práctica): una granada o un botiquín, si hay lugar. */
   devGive(playerId: number, kind: GrenadeId | 'medkit'): void {
     const player = this.players.get(playerId);
-    if (!this.options.practiceTools || !player?.link || !player.alive) return;
+    if (!this.practiceTools || !player?.link || !player.alive) return;
     const action = pickupAction(kind, this.gear(player));
     if (action === 'medkit') player.medkits++;
     else if (action === 'grenade' && kind !== 'medkit') player.grenades.push(kind);
@@ -543,24 +653,149 @@ export class Room {
   }
 
   /**
-   * Un tick: reaparecen los que esperaban, se aplican las entradas (con sus disparos), se guarda
-   * dónde quedó cada uno (compensación de lag), y se envía el marcador si cambió y un snapshot a
-   * cada jugador conectado.
+   * Un tick: reaparecen los que esperaban, los bots deciden, se aplican las entradas (con sus
+   * disparos), se guarda dónde quedó cada uno (compensación de lag), corren las granadas, los
+   * estados y los drops, el modo dice si terminó la partida, y se envía lo que cambió y un
+   * snapshot a cada persona. Con la partida terminada nadie se mueve: solo corre la cuenta hasta
+   * la siguiente.
    */
   step(): void {
     this.tick++;
     const now = this.options.now();
     this.dropExpiredPlayers(now);
-    for (const player of this.players.values()) if (!player.alive && now >= player.respawnAt) this.respawn(player);
-    for (const player of this.players.values()) if (player.link && player.alive) this.simulate(player);
+    if (this.phase === 'ended' && now >= this.restartAt) this.startMatch();
+    if (this.phase === 'playing') {
+      this.mode.tick(TICK_MS / 1000);
+      for (const player of this.players.values()) {
+        if (!player.alive && now >= player.respawnAt && this.mode.canRespawn(player)) this.respawn(player);
+      }
+      this.thinkBots();
+      for (const player of this.players.values()) if (player.link && player.alive) this.simulate(player);
+    }
     this.recordHistory();
-    // Granadas y zonas (marcan quién pisa el charco), y después el daño de los estados.
-    this.grenades.update(STEPS_PER_TICK, this.grenadeTargets(), this.grenadeEffects);
-    this.stepStatuses();
-    if (this.loot.update(now / 1000, this.lootContext())) this.lootDirty = true;
+    if (this.phase === 'playing') {
+      // Granadas y zonas (marcan quién pisa el charco), y después el daño de los estados.
+      this.grenades.update(STEPS_PER_TICK, this.grenadeTargets(), this.grenadeEffects);
+      this.stepStatuses();
+      if (this.loot.update(now / 1000, this.lootContext())) this.lootDirty = true;
+      const result = this.mode.checkWinCondition(this.modePlayers());
+      if (result) this.endMatch(result);
+    }
     if (this.lootDirty) this.broadcastDrops();
+    if (this.matchDirty) this.broadcastMatch();
     if (this.scoreDirty && this.tick - this.lastScoreTick >= SCORE_INTERVAL_TICKS) this.broadcastScore();
-    for (const player of this.players.values()) if (player.link) player.link.send(this.snapshotFor(player, now));
+    for (const player of this.players.values()) if (player.link && !player.bot) player.link.send(this.snapshotFor(player, now));
+  }
+
+  // ── Partida ───────────────────────────────────────────────────────
+
+  /** Terminó la partida: nadie se mueve ni dispara, y a todos les llega el marcador final y el MVP. */
+  private endMatch(result: MatchResult): void {
+    this.phase = 'ended';
+    this.result = result;
+    this.restartAt = this.options.now() + MATCH_END_SCREEN_S * 1000;
+    for (const p of this.players.values()) {
+      p.queue = [];
+      p.events = [];
+      p.ack = p.lastReceivedSeq;
+      p.healEndStep = null;
+    }
+    const name = (id: number): string => this.players.get(id)?.name ?? '—';
+    const winner = result.winnerTeam !== null ? `equipo ${result.winnerTeam === 0 ? 'azul' : 'naranja'}` : result.winner ? name(result.winner) : 'empate';
+    this.log(`[sala ${this.code}] fin de la partida (${result.reason === 'score' ? 'bajas' : 'tiempo'}): ganó ${winner}, MVP ${name(result.mvp)}`);
+    this.broadcastScore();
+    this.broadcastMatch();
+  }
+
+  /**
+   * Empieza otra partida con los mismos jugadores: marcador y puntos a cero, drops nuevos (otra
+   * semilla), sin granadas en el piso, y todos aparecen de nuevo (por equipos, cada uno en su base).
+   */
+  private startMatch(): void {
+    this.phase = 'playing';
+    this.result = null;
+    this.mode.reset();
+    this.teamSpawnTurn = [0, 0];
+    this.grenades.clear();
+    const seed = Math.floor(this.rng.next() * 2 ** 32);
+    this.loot = this.createLoot(seed);
+    this.lootDirty = true;
+    this.log(`[sala ${this.code}] nueva partida, drops con semilla ${seed}`);
+    for (const p of this.players.values()) {
+      p.stats = createStats();
+      p.alive = false;
+      p.bot?.reset();
+    }
+    for (const p of this.players.values()) this.respawn(p, true);
+    this.broadcastScore();
+    this.broadcastMatch();
+  }
+
+  private matchMessage(): MatchMessage {
+    const playing = this.phase === 'playing';
+    return {
+      t: 'match',
+      mode: this.mode.info.id,
+      phase: this.phase,
+      timeLeftS: playing ? this.mode.timeLeftS() : Math.max(0, (this.restartAt - this.options.now()) / 1000),
+      scoreLimit: this.mode.info.scoreLimit,
+      teamScores: this.mode.teamScores(),
+      result: this.result,
+    };
+  }
+
+  private broadcastMatch(): void {
+    this.matchDirty = false;
+    const message = this.matchMessage();
+    for (const p of this.players.values()) if (!p.bot) p.link?.send(message);
+  }
+
+  // ── Bots ──────────────────────────────────────────────────────────
+
+  /** Cada bot mira la partida y manda sus comandos y disparos como un cliente más. */
+  private thinkBots(): void {
+    for (const p of this.players.values()) {
+      if (!p.bot || !p.link) continue;
+      const { commands, events } = p.bot.think(this.botView(p));
+      if (commands.length > 0) this.receiveInput(p.id, commands);
+      for (const event of events) this.receiveCombat(p.id, event);
+    }
+  }
+
+  /** Lo que un bot sabe de la partida: lo suyo, los enemigos que podría ver y lo que hay en el piso. */
+  private botView(bot: ServerPlayer): BotView {
+    const now = this.options.now();
+    const enemies: BotEnemy[] = [];
+    for (const p of this.players.values()) {
+      if (!p.link || !p.alive || now < p.protectedUntil || !this.mode.areEnemies(bot, p)) continue;
+      enemies.push({ id: p.id, x: p.body.x, y: p.body.y, z: p.body.z, crouching: p.body.crouching });
+    }
+    // La recarga termina sola con el tiempo del bot: si no, el bot (que no dispara mientras ve
+    // que recarga) y el servidor (que la cierra con el próximo evento) se esperan para siempre.
+    bot.arsenal.update(bot.steps / PHYSICS_HZ);
+    const { arsenal } = bot;
+    return {
+      world: this.world,
+      waypoints: this.options.map.botWaypoints ?? [],
+      timeS: this.tick / TICK_RATE,
+      tick: this.tick,
+      self: {
+        alive: bot.alive,
+        body: bot.body,
+        yaw: bot.yaw,
+        lastSeq: bot.lastReceivedSeq,
+        weapon: arsenal.gun.weapon,
+        mag: arsenal.gun.mag,
+        reserve: arsenal.gun.reserve,
+        reloading: arsenal.reloading,
+        active: arsenal.active,
+        primary: arsenal.primary ? { ...arsenal.primary } : null,
+        gear: this.gear(bot),
+        blinded: findStatus(bot.status, 'blinded') !== undefined,
+      },
+      enemies,
+      items: [...this.loot.list()].map((i) => ({ id: i.id, kind: i.kind, x: i.x, y: i.y, z: i.z })),
+    };
   }
 
   /**
@@ -584,7 +819,7 @@ export class Room {
       // Tope de velocidad del servidor: ralentizado y usando un botiquín (el cliente ya lo aplica).
       const cap = this.speedCap(player);
       if (command.speedMult > cap) command = { ...command, speedMult: cap };
-      const { body, events } = applyCommand(player.body, command, this.options.world);
+      const { body, events } = applyCommand(player.body, command, this.world);
       player.body = body;
       player.yaw = command.yaw;
       player.pitch = command.pitch;
@@ -712,7 +947,7 @@ export class Room {
    */
   private dropGear(player: ServerPlayer): void {
     if (!player.alive || !player.link) return;
-    const world = this.options.world;
+    const world = this.world;
     const b = player.body;
     const now = this.options.now() / 1000;
     const gun = player.arsenal.dropPrimary();
@@ -734,7 +969,7 @@ export class Room {
     const dx = -Math.sin(angle);
     const dz = -Math.cos(angle);
     const ray = { ox: from.x, oy: from.y, oz: from.z, dx, dy: 0, dz };
-    if (raycastVoxels(this.options.world, ray, DROP_SCATTER_M + 0.2, BLOCK_SOLID)) return from;
+    if (raycastVoxels(this.world, ray, DROP_SCATTER_M + 0.2, BLOCK_SOLID)) return from;
     return { x: from.x + dx * DROP_SCATTER_M, y: from.y, z: from.z + dz * DROP_SCATTER_M };
   }
 
@@ -753,7 +988,7 @@ export class Room {
         const dist = Math.hypot(dx, dy, dz);
         if (!(dist > 1e-6)) return true;
         const ray = { ox: from.x, oy: from.y, oz: from.z, dx: dx / dist, dy: dy / dist, dz: dz / dist };
-        return raycastVoxels(this.options.world, ray, dist, BLOCK_OPAQUE) === null;
+        return raycastVoxels(this.world, ray, dist, BLOCK_OPAQUE) === null;
       },
       held: (kind) => {
         let count = 0;
@@ -790,13 +1025,14 @@ export class Room {
     const viewTick = Math.min(Math.max(event.tick, this.tick - LAG_COMP_MAX_TICKS), this.history.latestTick);
     const targets: HitTarget[] = [];
     for (const other of this.players.values()) {
-      if (other === player || !other.link || !other.alive) continue;
+      // Sin fuego amigo: las balas atraviesan a los compañeros.
+      if (!other.link || !other.alive || !this.mode.areEnemies(player, other)) continue;
       const pose = this.history.sample(other.id, viewTick);
       if (pose?.alive) targets.push({ id: other.id, ...soldierHitboxes(pose.x, pose.y, pose.z, pose.yaw, pose.crouching) });
     }
     const [dx, dy, dz] = aimDirection(event.yaw, event.pitch);
     const ray = { ox: origin[0], oy: origin[1], oz: origin[2], dx, dy, dz };
-    const bullets = fireShot(this.options.world, { ray, weapon: def, spreadDeg: Math.max(event.spread, minSpread), seed: event.seed }, targets);
+    const bullets = fireShot(this.world, { ray, weapon: def, spreadDeg: Math.max(event.spread, minSpread), seed: event.seed }, targets);
     this.broadcastShot(player, event.weapon, origin, bullets);
 
     // Los perdigones que pegan en el mismo jugador se suman; cuenta como headshot si alguno fue a la cabeza.
@@ -850,10 +1086,14 @@ export class Room {
     cureStatuses(player.status);
   }
 
-  /** Un jugador al que una granada le puede poner un estado (vivo, conectado y sin protección). */
-  private affectable(playerId: number): ServerPlayer | null {
+  /**
+   * Un jugador al que la granada de `sourceId` le puede poner `status`: vivo, conectado, sin
+   * protección y, por equipos, enemigo (la cegadora ciega también a los compañeros).
+   */
+  private affectable(playerId: number, sourceId: number, status: StatusId): ServerPlayer | null {
     const player = this.players.get(playerId);
-    if (!player?.link || !player.alive || this.options.now() < player.protectedUntil) return null;
+    if (!player?.link || !player.alive || this.phase !== 'playing' || this.options.now() < player.protectedUntil) return null;
+    if (!this.mode.canApplyStatus(this.players.get(sourceId) ?? null, player, status)) return null;
     return player;
   }
 
@@ -894,7 +1134,7 @@ export class Room {
     if (!(dist > 1e-6)) return eye;
     const reach = Math.min(dist, FIRE_ORIGIN_TOLERANCE_M);
     const ray = { ox: eye[0], oy: eye[1], oz: eye[2], dx: dx / dist, dy: dy / dist, dz: dz / dist };
-    if (raycastVoxels(this.options.world, ray, reach, BLOCK_STOPS_BULLETS)) return eye;
+    if (raycastVoxels(this.world, ray, reach, BLOCK_STOPS_BULLETS)) return eye;
     return [eye[0] + ray.dx * reach, eye[1] + ray.dy * reach, eye[2] + ray.dz * reach];
   }
 
@@ -910,7 +1150,8 @@ export class Room {
     head: boolean,
     options: DamageOptions = {},
   ): { dealt: number; killed: boolean } | null {
-    if (!victim.alive || this.options.now() < victim.protectedUntil) return null;
+    if (!victim.alive || this.phase !== 'playing' || this.options.now() < victim.protectedUntil) return null;
+    if (!this.mode.canDamage(attacker, victim, cause)) return null;
     const dealt = Math.min(Math.round(amount), victim.hp);
     if (dealt <= 0) return null;
     victim.hp -= dealt;
@@ -951,14 +1192,20 @@ export class Room {
       statsOf: (id) => this.players.get(id)?.stats,
     });
     victim.ledger.clear();
+    // El modo cuenta la baja a su manera (bajas del equipo, un suicidio resta).
+    this.mode.onPlayerDeath(victim, by);
+    if (this.mode.info.teams) this.matchDirty = true;
     this.scoreDirty = true;
     this.log(`[sala ${this.code}] ${by ? `${by.name} eliminó a ${victim.name} (${cause}${headshot ? ', cabeza' : ''})` : `${victim.name} murió (${cause})`}`);
     for (const p of this.players.values()) p.link?.send({ t: 'kill', killer: by?.id ?? 0, victim: victim.id, cause, headshot: by !== null && headshot });
   }
 
-  /** Reaparece lejos de los demás, con vida llena, solo la pistola y protección. */
-  private respawn(player: ServerPlayer): void {
-    const spawn = this.pickSpawn(player);
+  /**
+   * Reaparece lejos de los enemigos (al empezar una partida por equipos, en su base), con vida
+   * llena, solo la pistola y protección.
+   */
+  private respawn(player: ServerPlayer, matchStart = false): void {
+    const spawn = this.pickSpawn(player, player.team, matchStart);
     player.body = this.spawnAt(spawn);
     player.yaw = spawn.yaw;
     player.pitch = 0;
@@ -974,6 +1221,7 @@ export class Room {
     player.events = [];
     player.trail = [];
     player.ledger.clear();
+    player.respawnAt = 0;
     player.link?.send({ t: 'respawn', yaw: spawn.yaw });
   }
 
@@ -1026,7 +1274,7 @@ export class Room {
       t: 'score',
       players: [...this.players.values()].filter((p) => p.link).map((p) => ({ id: p.id, ...p.stats, pingMs: p.pingMs })),
     };
-    for (const p of this.players.values()) p.link?.send(message);
+    for (const p of this.players.values()) if (!p.bot) p.link?.send(message);
   }
 
   private snapshotFor(player: ServerPlayer, now: number): ServerMessage {
@@ -1034,7 +1282,7 @@ export class Room {
     for (const other of this.players.values()) {
       if (other === player || !other.link) continue;
       // Revelado por un sensor: se le envía a quien tiene derecho a verlo aunque esté lejos.
-      const revealed = isRevealedTo(other, player);
+      const revealed = this.isRevealedTo(other, player);
       if (!revealed && Math.hypot(other.body.x - player.body.x, other.body.z - player.body.z) > INTEREST_RADIUS_M) continue;
       players.push(remoteState(other, now, revealed));
     }
@@ -1049,6 +1297,21 @@ export class Room {
       status: player.status.map((s) => ({ id: s.id, remainingS: s.remainingS, strength: s.strength })),
     };
     return { t: 'snapshot', tick: this.tick, ack: player.ack, you: player.body, me, players };
+  }
+
+  /**
+   * ¿`viewer` ve a `target` a través de las paredes? Revelado por un sensor: lo ve quien lo lanzó
+   * (y, por equipos, sus compañeros); si se reveló a sí mismo (estaba en el radio de su propio
+   * sensor), lo ven los demás.
+   */
+  private isRevealedTo(target: ServerPlayer, viewer: ServerPlayer): boolean {
+    if (!target.alive) return false;
+    const effect = findStatus(target.status, 'revealed');
+    if (!effect) return false;
+    if (effect.sourceId === target.id) return viewer !== target;
+    if (viewer.id === effect.sourceId) return true;
+    const source = this.players.get(effect.sourceId);
+    return this.mode.info.teams && source !== undefined && viewer.team !== null && viewer.team === source.team;
   }
 
   // ── Mensajes ──────────────────────────────────────────────────────
@@ -1066,6 +1329,7 @@ export class Room {
       resumed,
       yaw: player.yaw,
       tick: this.tick,
+      mode: this.mode.info.id,
     };
   }
 
@@ -1075,9 +1339,9 @@ export class Room {
     const message: LobbyMessage = {
       t: 'lobby',
       hostId: this.hostId,
-      players: [...this.players.values()].filter((p) => p.link).map((p) => ({ id: p.id, name: p.name, color: p.color })),
+      players: [...this.players.values()].filter((p) => p.link).map((p) => ({ id: p.id, name: p.name, color: p.color, team: p.team, bot: p.bot !== null })),
     };
-    for (const p of this.players.values()) p.link?.send(message);
+    for (const p of this.players.values()) if (!p.bot) p.link?.send(message);
   }
 
   private log(message: string): void {
@@ -1096,6 +1360,7 @@ export class Room {
     protected: boolean;
     stats: PlayerStats;
     mag: number;
+    reloading: boolean;
     weapon: WeaponId;
     active: WeaponSlot;
     primary: { weapon: WeaponId; mag: number; reserve: number } | null;
@@ -1118,6 +1383,7 @@ export class Room {
       protected: this.options.now() < p.protectedUntil,
       stats: { ...p.stats },
       mag: p.arsenal.gun.mag,
+      reloading: p.arsenal.reloading,
       weapon: p.arsenal.gun.weapon,
       active: p.arsenal.active,
       primary: p.arsenal.primary ? { ...p.arsenal.primary } : null,
@@ -1126,6 +1392,20 @@ export class Room {
       medkits: p.medkits,
       status: p.status.map((s) => ({ ...s })),
       healing: p.healEndStep !== null,
+    };
+  }
+
+  /** Estado de la partida (pruebas). */
+  debugMatch(): { phase: 'playing' | 'ended'; result: MatchResult | null; elapsedS: number; teamScores: [number, number] | null; teams: Map<number, TeamId | null>; bots: number } {
+    const teams = new Map<number, TeamId | null>();
+    for (const p of this.players.values()) teams.set(p.id, p.team);
+    return {
+      phase: this.phase,
+      result: this.result,
+      elapsedS: this.mode.elapsedS,
+      teamScores: this.mode.teamScores(),
+      teams,
+      bots: [...this.players.values()].filter((p) => p.bot).length,
     };
   }
 
@@ -1147,7 +1427,7 @@ export class Room {
 
   /** Pone algo en el piso a mano, apoyado bajo (x, y, z) en m (pruebas). Devuelve su id. */
   debugPlaceDrop(kind: LootKind, x: number, y: number, z: number): number {
-    const item = this.loot.place(kind, x, floorBelow(this.options.world, x, y, z), z);
+    const item = this.loot.place(kind, x, floorBelow(this.world, x, y, z), z);
     this.lootDirty = true;
     return item.id;
   }
@@ -1157,16 +1437,6 @@ export class Room {
   }
 }
 
-/**
- * ¿`viewer` ve a `target` a través de las paredes? Revelado por un sensor: lo ve quien lo lanzó; si
- * se reveló a sí mismo (estaba en el radio de su propio sensor), lo ven los demás.
- */
-function isRevealedTo(target: ServerPlayer, viewer: ServerPlayer): boolean {
-  if (!target.alive) return false;
-  const effect = findStatus(target.status, 'revealed');
-  if (!effect) return false;
-  return effect.sourceId === target.id ? viewer !== target : viewer.id === effect.sourceId;
-}
 
 function remoteState(p: ServerPlayer, now: number, revealed: boolean): RemotePlayerState {
   const b = p.body;

@@ -54,6 +54,26 @@ export interface BeaconSign {
   tint: LightTint;
 }
 
+/**
+ * Área jugable de un modo (docs/mapa.md → Áreas jugables): la unión de unas cajas. Fuera de ellas
+ * todo es pared (shared/playArea.ts), y el cliente dibuja una pared de grid donde el borde corta
+ * un paso abierto.
+ */
+export interface PlayArea {
+  label: string;
+  boxes: readonly Box3[];
+}
+
+/**
+ * Un punto del grafo por el que caminan los bots (fase 8): `pos` en voxeles como un spawn (pies
+ * apoyados en esa capa, centro del voxel) y los índices de los puntos a los que se llega
+ * caminando en línea recta (los enlaces valen en los dos sentidos; una prueba los recorre).
+ */
+export interface BotWaypoint {
+  pos: Vec3;
+  links: readonly number[];
+}
+
 export interface MapDef {
   id: string;
   name: string;
@@ -83,4 +103,15 @@ export interface MapDef {
    * servidor activa una parte al azar (MEDKITS_ACTIVE) y, al recoger uno, otro aparece en otro.
    */
   medkitPoints: readonly Vec3[];
+  /**
+   * Fase 8: puntos de aparición repartidos para los modos todos contra todos (se suman a `spawns`;
+   * el servidor usa los que quedan dentro del área del modo). Sin ellos, solo `spawns`.
+   */
+  ffaSpawns?: readonly SpawnPoint[];
+  /** Fase 8: dónde sale cada equipo al empezar una partida por equipos [azul, naranja]. */
+  teamSpawns?: readonly [readonly SpawnPoint[], readonly SpawnPoint[]];
+  /** Fase 8: áreas jugables por id (`warehouse` = el núcleo de la bodega). Sin área, todo el mapa. */
+  playAreas?: Readonly<Record<string, PlayArea>>;
+  /** Fase 8: grafo de caminos de los bots (hoy cubre el núcleo de la bodega). */
+  botWaypoints?: readonly BotWaypoint[];
 }

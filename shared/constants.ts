@@ -141,6 +141,11 @@ export const PLAYER_HP = 100;
 export const RESPAWN_S = 3;
 /** Invulnerable al reaparecer (s); disparar la cancela. */
 export const SPAWN_PROTECTION_S = 2;
+/**
+ * Dónde reaparecer: al azar entre los puntos cuyo enemigo vivo más cercano está al menos a esta
+ * fracción de la distancia del mejor punto (el más lejano de los enemigos), para no ser predecible.
+ */
+export const SPAWN_FAR_FRACTION = 0.75;
 /** Daño por caída: nada hasta FALL_DAMAGE_MIN_M, crece en línea recta y desde FALL_DEATH_M mata. */
 export const FALL_DAMAGE_MIN_M = 4;
 export const FALL_DEATH_M = 12;
@@ -190,6 +195,66 @@ export const AIM_TIME_S = 0.15;
 export const TRIGGER_BUFFER_S = 0.1;
 /** Sin disparar este tiempo (además del intervalo del arma), el patrón de retroceso vuelve a empezar (s). */
 export const RECOIL_RESET_S = 0.25;
+
+// ── Modos (docs/modos.md, server/modes/) ────────────────────────────
+
+/** Deathmatch: jugadores como mucho (con bots), bajas para ganar y tiempo de la partida (s). */
+export const DM_MAX_PLAYERS = 12;
+export const DM_SCORE_LIMIT = 25;
+export const DM_TIME_LIMIT_S = 600;
+/** Deathmatch por equipos: jugadores como mucho y bajas del equipo para ganar (mismo tiempo). */
+export const TDM_MAX_PLAYERS = 12;
+export const TDM_SCORE_LIMIT = 50;
+/** Pantalla de fin de partida (marcador final y MVP): a este tiempo empieza la siguiente (s). */
+export const MATCH_END_SCREEN_S = 15;
+/** Un suicidio (caída, granada propia) en los modos por puntos: bajas que resta. */
+export const SUICIDE_PENALTY = 1;
+
+// ── Bots de prueba (server/bots.ts) ─────────────────────────────────
+
+/** Bots que se pueden pedir con ?bots=N al crear la sala (además, nunca más que el máximo del modo). */
+export const BOTS_MAX = 23;
+/** Ven a un enemigo hasta esta distancia (m) y dentro de este ángulo de visión (grados, total). */
+export const BOT_SIGHT_M = 60;
+export const BOT_FOV_DEG = 150;
+/** Cada cuánto miran a su alrededor (s). */
+export const BOT_PERCEPTION_S = 0.1;
+/** Tiempo de reacción: desde que ven a alguien hasta el primer disparo (s, al azar entre los dos). */
+export const BOT_REACTION_MIN_S = 0.3;
+export const BOT_REACTION_MAX_S = 0.6;
+/**
+ * Puntería imperfecta: al ver a alguien la mira arranca con un error de hasta BOT_AIM_ERROR_DEG que
+ * se corrige con este tiempo característico (s), más un temblor que nunca se va (grados).
+ */
+export const BOT_AIM_ERROR_DEG = 6;
+export const BOT_AIM_SETTLE_S = 0.35;
+export const BOT_AIM_JITTER_DEG = 0.8;
+/** Giro máximo de la mira (grados por segundo). */
+export const BOT_TURN_RATE_DEG_S = 320;
+/** Disparan solo si la mira está a menos de esto del blanco (grados). */
+export const BOT_FIRE_CONE_DEG = 4;
+/** Entre dos disparos de un arma semiautomática esperan además entre estos tiempos (s). */
+export const BOT_SEMI_AUTO_PAUSE_MIN_S = 0.12;
+export const BOT_SEMI_AUTO_PAUSE_MAX_S = 0.35;
+/** En combate se acercan si están más lejos que el máximo y se alejan si están más cerca que el mínimo (m). */
+export const BOT_ENGAGE_MIN_M = 6;
+export const BOT_ENGAGE_MAX_M = 22;
+/** En combate se mueven a esta fracción de su velocidad (de costado, o para acercarse o alejarse). */
+export const BOT_COMBAT_MOVE = 0.5;
+/** En combate cambian de lado al moverse de costado cada tanto (s, al azar entre los dos). */
+export const BOT_STRAFE_MIN_S = 0.5;
+export const BOT_STRAFE_MAX_S = 1.4;
+/** Llegaron a un punto del grafo al estar a menos de esto en horizontal (m). */
+export const BOT_WAYPOINT_REACH_M = 0.7;
+/** Atascados: si en este tiempo (s) avanzan menos que BOT_STUCK_M (m), saltan; al doble, buscan otro camino. */
+export const BOT_STUCK_S = 0.8;
+export const BOT_STUCK_M = 0.5;
+/** Recuerdan dónde vieron por última vez a su blanco este tiempo (s) y van a buscarlo. */
+export const BOT_MEMORY_S = 5;
+/** Sin nadie a la vista, eligen ir hacia el enemigo más cercano con esta probabilidad (si no, a un lugar al azar). */
+export const BOT_HUNT_CHANCE = 0.7;
+/** Sin arma principal, van por la más cercana del piso si está a menos de esto (m). */
+export const BOT_LOOT_RADIUS_M = 30;
 
 // ── Drops y recogida (server/loot.ts, shared/pickup.ts) ────────────
 // Qué sale y con qué probabilidad está en LOOT_TABLE (shared/weapons.ts).

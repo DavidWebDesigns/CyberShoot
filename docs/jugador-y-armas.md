@@ -109,9 +109,9 @@ Ocho tipos, pensados para que cada uno tenga un uso táctico claro:
 - Sensor: si estás dentro de su radio cuando escanea, **tú quedas revelado para los enemigos**.
 - Humo: no hace daño, pero también te tapa la vista a ti.
 - La trayectoria en arco que se ve al apuntar muestra el **radio de efecto** en el punto de caída, para que sepas si te va a alcanzar.
-- Si mueres por tu propia granada la pantalla de muerte dice "TU PROPIA GRANADA" y cuenta como suicidio (−1 baja en los modos por puntos, desde la fase 8). Morir por caída o por la zona también cuenta como suicidio.
+- Si mueres por tu propia granada la pantalla de muerte dice "TU PROPIA GRANADA" y cuenta como suicidio (−1 baja en los modos por puntos; en práctica libre no resta). Morir por caída o por la zona también cuenta como suicidio.
 
-**Reglas por modo (fase 8):** en modos por equipos las granadas **no** dañan ni aplican estados a los compañeros, excepto la cegadora, que sí ciega a los aliados (como en Counter-Strike). Al que la lanza siempre le afecta.
+**Reglas por modo (fase 8, hechas):** en modos por equipos las granadas **no** dañan ni aplican estados a los compañeros, excepto la cegadora, que sí ciega a los aliados (como en Counter-Strike). Al que la lanza siempre le afecta. Las balas atraviesan a los compañeros (no los frenan ni les hacen daño). Lo decide el modo (`canDamage`, `canApplyStatus`).
 
 **Visual (estilo de docs/arte.md):** granadas como prismas octogonales low poly con una franja de luz del color de su tipo que parpadea más rápido en el último segundo. Explosión = esfera de wireframe que se expande + lluvia de triángulos + onda en el piso + un destello de luz. Humo = nube de cubitos grises; venenosa = charco violeta que titila y suelta vapor; incendiaria = piso en llamas; pulso = onda azul con chispas; sensor = pulsos rojos desde el sensor pegado; criogénica = estallido de hielo y escarcha en el piso. Indicador en el HUD cuando una granada va a explotar cerca de ti (hexágono con su letra y una flecha hacia ella).
 

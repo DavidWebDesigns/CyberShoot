@@ -1,0 +1,477 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { Block } from '@cybershoot/shared/blocks';
+import {
+  BOTS_MAX,
+  DM_MAX_PLAYERS,
+  DM_SCORE_LIMIT,
+  HEADSHOT_MULT,
+  MATCH_END_SCREEN_S,
+  PHYSICS_HZ,
+  PLAYER_EYE_HEIGHT_M,
+  PLAYER_HP,
+  RESPAWN_S,
+  ROOM_EMPTY_TTL_S,
+  SPAWN_PROTECTION_S,
+  SUICIDE_PENALTY,
+  TICK_MS,
+  TICK_RATE,
+  VOXEL_SIZE_M,
+  WEAPON_SWITCH_S,
+} from '@cybershoot/shared/constants';
+import type { MapDef } from '@cybershoot/shared/maps/mapDef';
+import type { ModeId } from '@cybershoot/shared/modes';
+import { insidePlayArea } from '@cybershoot/shared/playArea';
+import type { InputCommand } from '@cybershoot/shared/playerCommand';
+import type { ServerMessage } from '@cybershoot/shared/protocol';
+import { VoxelGrid } from '@cybershoot/shared/voxelGrid';
+import { damageAt, WEAPONS, type LootKind, type WeaponId } from '@cybershoot/shared/weapons';
+import { loadMap, type LoadedMap } from './maps';
+import { Room, type PlayerLink } from './room';
+
+// Fase 8 en la sala: una partida de Deathmatch completa (bajas para ganar, fin, marcador final,
+// MVP y reinicio), el suicidio que resta, los equipos sin fuego amigo, el daño y los headshots de
+// cada arma, el área jugable y los bots de prueba (?bots=N).
+
+const V = VOXEL_SIZE_M;
+const STEPS_PER_TICK = PHYSICS_HZ / TICK_RATE;
+
+// Mundo de prueba: 200 × 48 × 64 voxeles con piso (y < 4), una torre de 14 m (mata al caer) y una
+// pared. El área jugable "warehouse" deja afuera el extremo este (x ≥ 180).
+const SIZE = { x: 200, y: 48, z: 64 };
+const FLOOR_Y = 4;
+const world = new VoxelGrid(SIZE.x, SIZE.y, SIZE.z);
+world.fill(0, 0, 0, SIZE.x, FLOOR_Y, SIZE.z, Block.CONCRETE_DARK);
+world.fill(150, FLOOR_Y, 4, 154, FLOOR_Y + 28, 8, Block.CONCRETE_DARK);
+world.fill(100, FLOOR_Y, 50, 102, FLOOR_Y + 8, 60, Block.CONCRETE_DARK);
+const AREA_X = 180;
+const spawn = (x: number, z: number, yaw: number) => ({ pos: { x, y: FLOOR_Y, z }, yaw });
+const testMap: MapDef = {
+  id: 'test',
+  name: 'Prueba',
+  size: SIZE,
+  groundLevel: FLOOR_Y,
+  build: () => {},
+  lights: [],
+  darkZones: [],
+  water: [],
+  pointsOfInterest: [],
+  beaconSigns: [],
+  spawns: [spawn(20, 32, -Math.PI / 2), spawn(60, 32, Math.PI / 2), spawn(40, 10, Math.PI)],
+  ffaSpawns: [spawn(40, 50, 0), spawn(190, 32, Math.PI / 2)],
+  teamSpawns: [[spawn(20, 32, -Math.PI / 2)], [spawn(60, 32, Math.PI / 2)]],
+  playAreas: { warehouse: { label: 'Prueba', boxes: [{ min: { x: 0, y: 0, z: 0 }, max: { x: AREA_X, y: SIZE.y, z: SIZE.z } }] } },
+  weaponSpawnPoints: [110, 120, 130, 140].flatMap((x) => [20, 40].map((z) => ({ x, y: FLOOR_Y, z }))),
+  medkitPoints: [],
+};
+
+class FakeLink implements PlayerLink {
+  readonly messages: ServerMessage[] = [];
+  send(message: ServerMessage): void {
+    this.messages.push(message);
+  }
+  all<T extends ServerMessage['t']>(t: T): Extract<ServerMessage, { t: T }>[] {
+    return this.messages.filter((m) => m.t === t) as Extract<ServerMessage, { t: T }>[];
+  }
+  last<T extends ServerMessage['t']>(t: T): Extract<ServerMessage, { t: T }> | undefined {
+    return this.all(t).at(-1);
+  }
+}
+
+class TestPlayer {
+  readonly link = new FakeLink();
+  readonly id: number;
+  seq = 0;
+  seed = 0;
+
+  constructor(
+    readonly room: Room,
+    name: string,
+    color: string,
+  ) {
+    const result = room.join(this.link, { name, color, token: null });
+    if (!result.ok) throw new Error(result.message);
+    this.id = result.playerId;
+  }
+
+  get state() {
+    return this.room.debugPlayer(this.id)!;
+  }
+
+  get eye(): [number, number, number] {
+    const b = this.state.body;
+    return [b.x, b.y + PLAYER_EYE_HEIGHT_M, b.z];
+  }
+
+  send(count: number, input: Partial<InputCommand> = {}): void {
+    const commands = Array.from({ length: count }, () => ({ seq: ++this.seq, forward: 0, strafe: 0, yaw: 0, pitch: 0, buttons: 0, speedMult: 1, ...input }));
+    this.room.receiveInput(this.id, commands);
+  }
+
+  teleport(x: number, y: number, z: number): void {
+    this.send(1, { teleport: [x, y, z] });
+  }
+
+  aimAt([x, y, z]: [number, number, number]): { yaw: number; pitch: number } {
+    const [ex, ey, ez] = this.eye;
+    const dx = x - ex;
+    const dz = z - ez;
+    return { yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(y - ey, Math.hypot(dx, dz)) };
+  }
+
+  grab(kind: LootKind): void {
+    const b = this.state.body;
+    const id = this.room.debugPlaceDrop(kind, b.x, b.y + 0.1, b.z);
+    this.room.receiveCombat(this.id, { t: 'pickup', seq: this.seq, id });
+  }
+
+  reload(): void {
+    this.room.receiveCombat(this.id, { t: 'reload', seq: this.seq });
+  }
+
+  fire(target: [number, number, number], weapon: WeaponId = 'pistol'): void {
+    const aim = this.aimAt(target);
+    this.room.receiveCombat(this.id, { t: 'fire', seq: this.seq, tick: this.room.tick, origin: this.eye, yaw: aim.yaw, pitch: aim.pitch, weapon, spread: 0, seed: this.seed++ });
+  }
+}
+
+function chest(p: TestPlayer): [number, number, number] {
+  const b = p.state.body;
+  return [b.x, b.y + 1.24, b.z];
+}
+function head(p: TestPlayer): [number, number, number] {
+  const b = p.state.body;
+  return [b.x, b.y + 1.65, b.z];
+}
+
+const ticksFor = (seconds: number): number => Math.ceil((seconds * 1000) / TICK_MS) + 1;
+
+function makeRoom(mode: ModeId, options: { practiceTools?: boolean; map?: MapDef; world?: VoxelGrid } = {}) {
+  const clock = { t: 0 };
+  let tokens = 0;
+  const logs: string[] = [];
+  const room = new Room({
+    code: 'K7XQ2M',
+    map: options.map ?? testMap,
+    world: options.world ?? world,
+    now: () => clock.t,
+    newToken: () => (++tokens).toString(16).padStart(32, '0'),
+    mode,
+    practiceTools: options.practiceTools,
+    lootSeed: 1,
+    log: (m) => logs.push(m),
+  });
+  const tick = (): void => {
+    room.step();
+    clock.t += TICK_MS;
+  };
+  const pump = (ticks: number, players: TestPlayer[]): void => {
+    for (let i = 0; i < ticks; i++) {
+      for (const p of players) p.send(STEPS_PER_TICK);
+      tick();
+    }
+    for (let guard = 0; guard < 30 && players.some((p) => p.state.queued > 0); guard++) tick();
+  };
+  return { room, clock, pump, tick, logs };
+}
+
+/** Espera a que `victim` reaparezca y se le pase la protección. */
+function waitRespawn(pump: (ticks: number, players: TestPlayer[]) => void, players: TestPlayer[]): void {
+  pump(ticksFor(RESPAWN_S + SPAWN_PROTECTION_S), players);
+}
+
+describe('Deathmatch en la sala', () => {
+  it(`termina al llegar a ${DM_SCORE_LIMIT} bajas con el marcador final y el MVP; nadie se mueve; a los ${MATCH_END_SCREEN_S} s empieza otra`, () => {
+    const { room, pump } = makeRoom('deathmatch');
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    expect(a.link.last('welcome')!.mode).toBe('deathmatch');
+    expect(a.link.last('match')).toMatchObject({ mode: 'deathmatch', phase: 'playing', scoreLimit: DM_SCORE_LIMIT, teamScores: null, result: null });
+    pump(ticksFor(SPAWN_PROTECTION_S), [a, b]);
+
+    // Dos tiros de pistola a la cabeza por baja (62.5 de daño cada uno).
+    const gap = Math.ceil(PHYSICS_HZ / WEAPONS.pistol.fireRate / STEPS_PER_TICK) + 1;
+    for (let kill = 1; kill <= DM_SCORE_LIMIT; kill++) {
+      if (a.state.mag < 2) {
+        a.reload();
+        pump(ticksFor(WEAPONS.pistol.reloadS), [a, b]);
+      }
+      a.fire(head(b));
+      pump(gap, [a, b]);
+      a.fire(head(b));
+      pump(1, [a, b]);
+      expect(b.state.alive, `baja ${kill}`).toBe(false);
+      if (kill < DM_SCORE_LIMIT) {
+        expect(room.debugMatch().phase).toBe('playing');
+        waitRespawn(pump, [a, b]);
+      }
+    }
+    expect(a.state.stats).toMatchObject({ kills: DM_SCORE_LIMIT, headshots: DM_SCORE_LIMIT });
+    const end = b.link.last('match')!;
+    expect(end).toMatchObject({ phase: 'ended', result: { reason: 'score', winner: a.id, winnerTeam: null, mvp: a.id } });
+    expect(end.timeLeftS).toBeCloseTo(MATCH_END_SCREEN_S, 0);
+    expect(b.link.last('score')!.players.find((p) => p.id === a.id)!.kills).toBe(DM_SCORE_LIMIT);
+
+    // Terminada: los comandos se confirman sin mover a nadie y los disparos no cuentan.
+    const x = a.state.body.x;
+    a.send(20, { forward: 1, yaw: -Math.PI / 2 });
+    pump(5, []);
+    expect(a.state.body.x).toBe(x);
+    expect(a.link.last('snapshot')!.ack).toBe(a.seq);
+    expect(b.state.alive).toBe(false);
+
+    // Siguiente partida: todo a cero, todos vivos con la pistola, drops nuevos.
+    const dropsBefore = a.link.all('drops').length;
+    pump(ticksFor(MATCH_END_SCREEN_S), [a, b]);
+    expect(a.link.last('match')).toMatchObject({ phase: 'playing', result: null });
+    for (const p of [a, b]) {
+      expect(p.state).toMatchObject({ alive: true, hp: PLAYER_HP, weapon: 'pistol', stats: { kills: 0, deaths: 0, damage: 0 } });
+      expect(p.link.last('respawn')).toBeDefined();
+    }
+    expect(a.link.all('drops').length).toBeGreaterThan(dropsBefore);
+    expect(room.debugMatch().elapsedS).toBeLessThan(1);
+  });
+
+  it(`un suicidio por caída resta ${SUICIDE_PENALTY} baja (el marcador puede quedar negativo); en práctica libre no`, () => {
+    for (const mode of ['deathmatch', 'practice'] as const) {
+      const { room, pump } = makeRoom(mode, { practiceTools: true });
+      const a = new TestPlayer(room, 'Ana', '#00E5FF');
+      const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+      pump(ticksFor(SPAWN_PROTECTION_S), [a, b]);
+      // Torre de 14 m (x 75–77 m, z 2–4 m): camina hacia el borde y cae.
+      a.teleport(76, 20, 3);
+      pump(2, [a, b]);
+      for (let i = 0; i < 60 && a.state.alive; i++) {
+        a.send(STEPS_PER_TICK, { forward: 1, yaw: Math.PI });
+        pump(1, [b]);
+      }
+      expect(a.state.alive).toBe(false);
+      const expected = mode === 'deathmatch' ? -SUICIDE_PENALTY : 0;
+      expect(a.state.stats).toMatchObject({ kills: expected, deaths: 1 });
+      pump(ticksFor(1), [b]);
+      expect(b.link.last('score')!.players.find((p) => p.id === a.id)!.kills).toBe(expected);
+    }
+  });
+
+  it('las herramientas de prueba (teletransporte) solo en práctica libre', () => {
+    const { room, pump } = makeRoom('deathmatch');
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const x = a.state.body.x;
+    a.teleport(60, 20, 20);
+    pump(2, [a]);
+    expect(a.state.body.x).toBeCloseTo(x, 3);
+  });
+
+  it('aparecen dentro del área, lejos de los enemigos', () => {
+    const { room, pump } = makeRoom('deathmatch');
+    const players = [new TestPlayer(room, 'Ana', '#00E5FF'), new TestPlayer(room, 'Beto', '#FF2BD6'), new TestPlayer(room, 'Caro', '#B6FF00')];
+    pump(1, players);
+    const area = testMap.playAreas!.warehouse!.boxes;
+    for (const p of players) expect(insidePlayArea(area, p.state.body.x, p.state.body.y + 0.5, p.state.body.z)).toBe(true);
+    // El spawn fuera del área (x 190) nunca se usa.
+    for (const p of players) expect(p.state.body.x).toBeLessThan(AREA_X * V);
+  });
+});
+
+describe('daño y headshots de cada arma (sala de Deathmatch)', () => {
+  /** Duelo con B a `distanceM` de A por el eje x, sin protección; A con `weapon` en la mano. */
+  function duelWith(weapon: WeaponId, distanceM: number) {
+    const ctx = makeRoom('deathmatch', { practiceTools: true });
+    const a = new TestPlayer(ctx.room, 'Ana', '#00E5FF');
+    const b = new TestPlayer(ctx.room, 'Beto', '#FF2BD6');
+    a.teleport(10, 3, 16);
+    b.teleport(10 + distanceM, 3, 16);
+    ctx.pump(2, [a, b]);
+    if (weapon !== 'pistol') {
+      a.grab(weapon);
+      ctx.pump(Math.ceil((WEAPON_SWITCH_S * PHYSICS_HZ) / STEPS_PER_TICK) + 1, [a, b]);
+    }
+    ctx.pump(ticksFor(SPAWN_PROTECTION_S), [a, b]);
+    expect(a.state.weapon).toBe(weapon);
+    return { ...ctx, a, b };
+  }
+
+  for (const weapon of ['pistol', 'smg', 'rifle', 'sniper'] as const) {
+    it(`${WEAPONS[weapon].name}: al cuerpo hace su daño y a la cabeza ×${HEADSHOT_MULT} (sin pasar de la vida que queda)`, () => {
+      const def = WEAPONS[weapon];
+      const body = duelWith(weapon, 10);
+      body.a.fire(chest(body.b), weapon);
+      const expectedBody = Math.min(PLAYER_HP, damageAt(def, 10 - 0.3, false));
+      expect(body.a.link.last('hit')).toMatchObject({ target: body.b.id, head: false, damage: expectedBody });
+      expect(body.b.state.hp).toBe(PLAYER_HP - expectedBody);
+
+      const headshot = duelWith(weapon, 10);
+      headshot.a.fire(head(headshot.b), weapon);
+      const expectedHead = Math.min(PLAYER_HP, damageAt(def, 10 - 0.2, true));
+      expect(expectedHead).toBe(Math.min(PLAYER_HP, Math.round(def.damage * HEADSHOT_MULT)));
+      expect(headshot.a.link.last('hit')).toMatchObject({ target: headshot.b.id, head: true, damage: expectedHead });
+    });
+  }
+
+  it('Pistola: 4 tiros al cuerpo matan; la baja con un tiro a la cabeza cuenta como headshot', () => {
+    const { a, b, pump } = duelWith('pistol', 10);
+    const gap = Math.ceil(PHYSICS_HZ / WEAPONS.pistol.fireRate / STEPS_PER_TICK) + 1;
+    for (let i = 0; i < 3; i++) {
+      a.fire(chest(b));
+      pump(gap, [a, b]);
+    }
+    expect(b.state).toMatchObject({ alive: true, hp: PLAYER_HP - 3 * WEAPONS.pistol.damage });
+    a.fire(head(b));
+    expect(b.state.alive).toBe(false);
+    expect(a.state.stats).toMatchObject({ kills: 1, headshots: 1, damage: PLAYER_HP });
+    expect(a.link.last('kill')).toMatchObject({ killer: a.id, victim: b.id, headshot: true });
+  });
+
+  it('Francotirador: un tiro a la cabeza mata, uno al cuerpo no', () => {
+    const body = duelWith('sniper', 20);
+    body.a.fire(chest(body.b), 'sniper');
+    expect(body.b.state).toMatchObject({ alive: true, hp: PLAYER_HP - WEAPONS.sniper.damage });
+    const headshot = duelWith('sniper', 20);
+    headshot.a.fire(head(headshot.b), 'sniper');
+    expect(headshot.b.state.alive).toBe(false);
+  });
+
+  it('Escopeta: de cerca pegan varios perdigones; de lejos hace mucho menos', () => {
+    const near = duelWith('shotgun', 3);
+    near.a.fire(chest(near.b), 'shotgun');
+    const close = near.a.link.last('hit')!.damage;
+    expect(close).toBeGreaterThanOrEqual(5 * WEAPONS.shotgun.damage);
+    const far = duelWith('shotgun', 22);
+    far.a.fire(chest(far.b), 'shotgun');
+    const farDamage = far.a.link.last('hit')?.damage ?? 0;
+    expect(farDamage).toBeLessThan(close / 2);
+  });
+});
+
+describe('Deathmatch por equipos en la sala', () => {
+  it('reparte equipos parejos; sin fuego amigo (las balas atraviesan al compañero); cada baja suma al equipo', () => {
+    const { room, pump } = makeRoom('teamDeathmatch', { practiceTools: true });
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    const c = new TestPlayer(room, 'Caro', '#B6FF00');
+    expect(room.debugMatch().teams).toEqual(new Map([[a.id, 0], [b.id, 1], [c.id, 0]]));
+    expect(a.link.last('lobby')!.players.map((p) => p.team)).toEqual([0, 1, 0]);
+    // Azul: Ana y Caro; naranja: Beto. Caro queda entre Ana y Beto.
+    a.teleport(10, 3, 16);
+    c.teleport(15, 3, 16);
+    b.teleport(20, 3, 16);
+    pump(ticksFor(SPAWN_PROTECTION_S), [a, b, c]);
+
+    a.fire(chest(b));
+    expect(c.state.hp).toBe(PLAYER_HP);
+    expect(b.state.hp).toBe(PLAYER_HP - WEAPONS.pistol.damage);
+    expect(a.link.last('hit')!.target).toBe(b.id);
+
+    // Caro le dispara a Ana (compañera): nada.
+    c.fire(chest(a));
+    expect(a.state.hp).toBe(PLAYER_HP);
+
+    // Ana mata a Beto: un punto para el azul.
+    a.grab('sniper');
+    pump(Math.ceil((WEAPON_SWITCH_S * PHYSICS_HZ) / STEPS_PER_TICK) + 1, [a, b, c]);
+    a.fire(head(b), 'sniper');
+    expect(b.state.alive).toBe(false);
+    pump(1, [a, b, c]);
+    expect(c.link.last('match')!.teamScores).toEqual([1, 0]);
+  });
+});
+
+describe('área jugable', () => {
+  it('en Deathmatch el borde del área es una pared; en práctica libre se pasa', () => {
+    for (const mode of ['deathmatch', 'practice'] as const) {
+      const { pump, room } = makeRoom(mode, { practiceTools: true });
+      const a = new TestPlayer(room, 'Ana', '#00E5FF');
+      a.teleport((AREA_X - 6) * V, 3, 16);
+      pump(2, [a]);
+      for (let i = 0; i < ticksFor(3); i++) {
+        a.send(STEPS_PER_TICK, { forward: 1, yaw: -Math.PI / 2 });
+        pump(1, []);
+      }
+      if (mode === 'deathmatch') expect(a.state.body.x).toBeLessThan(AREA_X * V);
+      else expect(a.state.body.x).toBeGreaterThan(AREA_X * V + 2);
+    }
+  });
+});
+
+describe('bots de prueba (?bots=N)', () => {
+  it('entran como jugadores con "BOT" en el nombre, dejan lugar para una persona y le ceden el suyo a quien entra', () => {
+    const { room } = makeRoom('deathmatch');
+    expect(room.addBots(BOTS_MAX)).toBe(DM_MAX_PLAYERS - 1);
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const lobby = a.link.last('lobby')!;
+    expect(lobby.players).toHaveLength(DM_MAX_PLAYERS);
+    expect(lobby.hostId).toBe(a.id);
+    expect(lobby.players.filter((p) => p.bot).every((p) => p.name.startsWith('BOT '))).toBe(true);
+    expect(lobby.players.find((p) => p.id === a.id)!.bot).toBe(false);
+    // Sala llena: la persona que entra le quita el lugar a un bot.
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    expect(b.link.last('lobby')!.players).toHaveLength(DM_MAX_PLAYERS);
+    expect(room.debugMatch().bots).toBe(DM_MAX_PLAYERS - 2);
+    expect(room.connectedCount).toBe(2);
+  });
+
+  it('una sala con solo bots se borra como una vacía', () => {
+    const { room, clock } = makeRoom('deathmatch');
+    room.addBots(3);
+    expect(room.isExpired(clock.t + ROOM_EMPTY_TTL_S * 1000)).toBe(true);
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    expect(room.isExpired(clock.t + ROOM_EMPTY_TTL_S * 1000)).toBe(false);
+    room.leave(a.id);
+    expect(room.isExpired(clock.t + ROOM_EMPTY_TTL_S * 1000)).toBe(true);
+  });
+
+  describe('en la bodega del mapa 1', () => {
+    let map: LoadedMap;
+    beforeAll(() => {
+      map = loadMap('industrial-complex');
+    });
+
+    it('recorren la bodega, se matan entre ellos sin que el servidor les rechace un disparo y no salen del área', { timeout: 60_000 }, () => {
+      const { room, tick, logs } = makeRoom('deathmatch', { map: map.def, world: map.grid });
+      const bots = room.addBots(6);
+      expect(bots).toBe(6);
+      const ids = Array.from({ length: bots }, (_, i) => i + 1);
+      const start = new Map(ids.map((id) => [id, { ...room.debugPlayer(id)!.body }]));
+      const travelled = new Map(ids.map((id) => [id, 0]));
+      const area = map.def.playAreas!.warehouse!.boxes;
+      for (let i = 0; i < ticksFor(120); i++) {
+        tick();
+        for (const id of ids) {
+          const p = room.debugPlayer(id)!;
+          const last = start.get(id)!;
+          travelled.set(id, travelled.get(id)! + Math.hypot(p.body.x - last.x, p.body.z - last.z));
+          start.set(id, { ...p.body });
+          expect(insidePlayArea(area, p.body.x, p.body.y + 0.5, p.body.z)).toBe(true);
+        }
+      }
+      const kills = logs.filter((l) => l.includes(' eliminó a ')).length;
+      expect(kills).toBeGreaterThanOrEqual(5);
+      for (const id of ids) {
+        expect(room.debugPlayer(id)!.rejected).toEqual({});
+        expect(travelled.get(id)!).toBeGreaterThan(100);
+      }
+    });
+
+    it('siguen peleando minutos después: ninguno se queda recargando para siempre', { timeout: 60_000 }, () => {
+      // Antes la recarga del servidor solo terminaba con el próximo evento de armas, y el bot no
+      // manda ninguno mientras ve que recarga: a los pocos minutos ninguno disparaba.
+      const { room, tick, logs } = makeRoom('deathmatch', { map: map.def, world: map.grid });
+      room.addBots(7);
+      const killsSoFar = (): number => logs.filter((l) => l.includes(' eliminó a ')).length;
+      for (let i = 0; i < ticksFor(240); i++) tick();
+      const before = killsSoFar();
+      let stuckSince = new Map<number, number>();
+      for (let i = 0; i < ticksFor(120); i++) {
+        tick();
+        const next = new Map<number, number>();
+        for (let id = 1; id <= 7; id++) {
+          const p = room.debugPlayer(id)!;
+          if (p.alive && p.reloading) next.set(id, (stuckSince.get(id) ?? 0) + 1);
+        }
+        stuckSince = next;
+        // Ninguna recarga dura más que la más larga (más un margen).
+        for (const ticks of stuckSince.values()) expect(ticks).toBeLessThan(ticksFor(Math.max(...Object.values(WEAPONS).map((w) => w.reloadS)) + 1));
+      }
+      expect(killsSoFar() - before).toBeGreaterThanOrEqual(10);
+    });
+  });
+});

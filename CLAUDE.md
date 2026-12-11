@@ -66,8 +66,8 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   /grenades        → granadas y botiquines propios (gear.ts) y granadas en pantalla: vuelo, arco con radio y efectos (grenadeView.ts)
   /players         → los demás jugadores: interpolados, sus hitboxes dibujadas, sus pasos y su muerte
   /audio           → sonido con Web Audio: pasos en 3D (footsteps.ts), hitmarker, daño recibido
-  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab), statusHud.ts (granadas, botiquín, estados alterados)
-  /world           → mundo voxel en chunks y zonas oscuras
+  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab), statusHud.ts (granadas, botiquín, estados alterados), matchHud.ts (reloj y puntos), matchEnd.ts (fin de partida y MVP)
+  /world           → mundo voxel en chunks, zonas oscuras y paredes de grid del área jugable (playAreaWalls.ts)
   /training        → muñecos de prueba (solo para probar las armas)
   /public/models   → player.glb, viewmodel.glb, weapons.glb (de Blender)
 /server          → Node + ws (un solo puerto, 3000 o $PORT; WebSocket en /ws)
@@ -78,12 +78,14 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   config.ts        → límites del servidor (salas, mensajes por segundo, proxy)
   banner.ts        → mensaje de arranque con las direcciones
   rooms.ts         → salas en memoria
-  room.ts          → una sala: jugadores, cola de comandos, combate, muertes y snapshots
+  room.ts          → una sala: jugadores, cola de comandos, combate, muertes, snapshots y flujo de la partida (fin y reinicio)
   maps.ts          → mapa de colisión, uno por mapa, compartido por las salas
   arsenal.ts       → armas de cada jugador (cadencia, munición, recarga, cambio de arma)
   grenades.ts      → granadas en vuelo, explosiones y zonas (humo, charco, fuego, sensor): daño y estados
   lagCompensation.ts → historial de posiciones para validar los disparos
-  /modes           → un archivo por modo
+  /modes           → un archivo por modo: gameMode.ts (interfaz GameMode y MVP), deathmatch.ts (individual, por equipos y práctica), index.ts (createMode)
+  bots.ts          → bots de prueba (?bots=N): lo que ven, puntería imperfecta, armas y a dónde ir
+  botNav.ts        → camino por el grafo botWaypoints (A*) y cómo girar hacia un punto
   loot.ts          → drops aleatorios con semilla: sorteo por rareza, reaparición y lo soltado
   stats.ts         → estadísticas del marcador
 /shared          → lo que usan cliente y servidor
@@ -98,8 +100,11 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   pickup.ts        → reglas de recoger del piso (alcance, recoger solo o con E, caja de munición, granadas, botiquines)
   identity.ts      → nombre y color del jugador (validación y separación de colores)
   roomCode.ts      → códigos de sala
+  modes.ts         → los modos para el menú y el HUD: nombre, equipos, metas y área jugable (MODES)
+  playArea.ts      → área jugable por modo: el mundo acotado (afuera es pared)
   /maps
     industrialComplex.ts → mapa 1
+    /industrial    → layout, bodega (con su área y spawns de Deathmatch), exteriores, subnivel y botGraph.ts (grafo de los bots)
 /tools/blender   → build_mannequin.py, export.py y los .blend
 /docs            → diseño detallado
 package.json     → npm workspaces

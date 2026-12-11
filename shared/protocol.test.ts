@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BOTS_MAX } from './constants';
 import { createBody } from './physics';
 import { PITCH_LIMIT_RAD, type InputCommand } from './playerCommand';
 import { MAX_COMMANDS_PER_MESSAGE, encodeMessage, parseClientMessage, parseServerMessage, type ServerMessage } from './protocol';
@@ -8,6 +9,15 @@ const TOKEN = '0123456789abcdef0123456789abcdef';
 describe('parseClientMessage', () => {
   it('acepta un ping válido', () => {
     expect(parseClientMessage('{"t":"ping","sentAt":123.5}')).toEqual({ t: 'ping', sentAt: 123.5 });
+  });
+
+  it('createRoom: modo y bots (sin modo, práctica; bots recortados a BOTS_MAX); modo desconocido o bots raros se rechazan', () => {
+    expect(parseClientMessage('{"t":"createRoom"}')).toEqual({ t: 'createRoom', mode: 'practice', bots: 0 });
+    expect(parseClientMessage('{"t":"createRoom","mode":"deathmatch","bots":5}')).toEqual({ t: 'createRoom', mode: 'deathmatch', bots: 5 });
+    expect(parseClientMessage('{"t":"createRoom","mode":"teamDeathmatch","bots":999}')).toEqual({ t: 'createRoom', mode: 'teamDeathmatch', bots: BOTS_MAX });
+    for (const raw of ['{"t":"createRoom","mode":"nuke"}', '{"t":"createRoom","bots":-1}', '{"t":"createRoom","bots":1.5}']) {
+      expect(parseClientMessage(raw), raw).toBeNull();
+    }
   });
 
   it('descarta campos que no son del mensaje', () => {
@@ -81,8 +91,15 @@ describe('parseServerMessage', () => {
 
   it('welcome, lobby y error vuelven iguales', () => {
     const messages: ServerMessage[] = [
-      { t: 'welcome', playerId: 3, roomCode: 'K7XQ2M', mapId: 'industrial-complex', token: TOKEN, name: 'Ana', color: '#00E5FF', colorAdjusted: false, resumed: true, yaw: 1.5, tick: 99 },
-      { t: 'lobby', hostId: 1, players: [{ id: 1, name: 'Ana', color: '#00E5FF' }, { id: 3, name: 'Beto', color: '#FF2BD6' }] },
+      { t: 'welcome', playerId: 3, roomCode: 'K7XQ2M', mapId: 'industrial-complex', token: TOKEN, name: 'Ana', color: '#00E5FF', colorAdjusted: false, resumed: true, yaw: 1.5, tick: 99, mode: 'deathmatch' },
+      {
+        t: 'lobby',
+        hostId: 1,
+        players: [
+          { id: 1, name: 'Ana', color: '#00E5FF', team: 0, bot: false },
+          { id: 3, name: 'BOT Byte', color: '#FF2BD6', team: 1, bot: true },
+        ],
+      },
       { t: 'error', code: 'roomFull', message: 'La sala está llena' },
       { t: 'roomCreated', code: 'K7XQ2M' },
     ];
@@ -122,6 +139,17 @@ describe('parseServerMessage', () => {
     expect(parseServerMessage(JSON.stringify({ t: 'snapshot', k: 1, a: 0, y: you, p: [] }))).toBeNull();
     delete you['coyoteS'];
     expect(parseServerMessage(JSON.stringify({ t: 'snapshot', k: 1, a: 0, y: you, m: [100, 0, 0, 0], p: [] }))).toBeNull();
+  });
+
+  it('match: el estado de la partida y su resultado vuelven iguales; un modo desconocido se rechaza', () => {
+    const messages: ServerMessage[] = [
+      { t: 'match', mode: 'deathmatch', phase: 'playing', timeLeftS: 512.5, scoreLimit: 25, teamScores: null, result: null },
+      { t: 'match', mode: 'teamDeathmatch', phase: 'ended', timeLeftS: 14, scoreLimit: 50, teamScores: [50, -1], result: { reason: 'score', winner: 0, winnerTeam: 0, mvp: 3 } },
+      { t: 'match', mode: 'deathmatch', phase: 'ended', timeLeftS: 3, scoreLimit: 25, teamScores: null, result: { reason: 'time', winner: 0, winnerTeam: null, mvp: 2 } },
+    ];
+    for (const message of messages) expect(parseServerMessage(encodeMessage(message))).toEqual(message);
+    expect(parseServerMessage(JSON.stringify({ ...messages[0], mode: 'battleRoyale' }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...messages[1], teamScores: [1] }))).toBeNull();
   });
 
   it('hit, hurt, kill, respawn y score vuelven iguales', () => {

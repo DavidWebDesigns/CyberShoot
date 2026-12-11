@@ -1,18 +1,21 @@
 import { NAME_MAX_LENGTH } from '@cybershoot/shared/constants';
 import { normalizePlayerColor, sanitizeName } from '@cybershoot/shared/identity';
+import { isModeId, MODE_IDS, MODES, type ModeId } from '@cybershoot/shared/modes';
 import type { LobbyPlayer } from '@cybershoot/shared/protocol';
 import { cleanRoomCodeInput, isRoomCode } from '@cybershoot/shared/roomCode';
 import type { Profile } from '../net/session';
 import { PLAYER_DEFAULT_NEON, PLAYER_PALETTE } from '../render/style';
 
 // Menú inicial de la fase 4 (docs/red-y-salas.md → Salas, docs/personajes.md → Elegir color):
-// nombre, color de los neones (16 colores + personalizado) con vista previa 3D, "Crear partida"
-// y "Unirse con código". Dentro de una sala, la tarjeta de la sala con el link para compartir.
+// nombre, color de los neones (16 colores + personalizado) con vista previa 3D, el modo de la
+// partida (fase 8), "Crear partida" y "Unirse con código". Dentro de una sala, la tarjeta de la
+// sala con el link para compartir, el modo y quién está (los bots de prueba marcados).
 // Nombre y color se guardan en el navegador para la próxima vez. Todo nombre se muestra como
 // texto (textContent), nunca como HTML.
 
 const NAME_KEY = 'cybershoot.name';
 const COLOR_KEY = 'cybershoot.color';
+const MODE_KEY = 'cybershoot.mode';
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -21,7 +24,7 @@ function el<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 export interface MenuActions {
-  create(profile: Profile): void;
+  create(profile: Profile, mode: ModeId): void;
   join(code: string, profile: Profile): void;
   leave(): void;
 }
@@ -50,6 +53,10 @@ export class Menu {
   private readonly copyLink = el<HTMLButtonElement>('copy-link');
   private readonly shareLink = el<HTMLButtonElement>('share-link');
   private readonly roomPlayers = el('room-players');
+  private readonly roomMode = el('room-mode');
+  private readonly modePicker = el('mode-picker');
+  private readonly modeButtons: HTMLButtonElement[] = [];
+  private modeValue: ModeId;
   private readonly leaveRoom = el<HTMLButtonElement>('leave-room');
   private readonly swatches: HTMLButtonElement[] = [];
   private colorValue: string;
@@ -61,6 +68,26 @@ export class Menu {
     this.nameInput.maxLength = NAME_MAX_LENGTH;
     this.nameInput.value = localStorage.getItem(NAME_KEY) ?? '';
     this.colorValue = normalizePlayerColor(localStorage.getItem(COLOR_KEY) ?? '') ?? PLAYER_DEFAULT_NEON;
+    const savedMode = localStorage.getItem(MODE_KEY);
+    this.modeValue = isModeId(savedMode) ? savedMode : 'deathmatch';
+
+    for (const id of MODE_IDS) {
+      const info = MODES[id];
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'mode-option';
+      button.setAttribute('role', 'radio');
+      button.dataset['mode'] = id;
+      const name = document.createElement('b');
+      name.textContent = info.name.toUpperCase();
+      const description = document.createElement('span');
+      description.textContent = info.description;
+      button.append(name, description);
+      button.addEventListener('click', () => this.setMode(id));
+      this.modePicker.appendChild(button);
+      this.modeButtons.push(button);
+    }
+    this.setMode(this.modeValue);
 
     for (const color of PLAYER_PALETTE) {
       const swatch = document.createElement('button');
@@ -90,7 +117,7 @@ export class Menu {
     });
     this.createRoom.addEventListener('click', () => {
       const profile = this.takeProfile();
-      if (profile) this.actions.create(profile);
+      if (profile) this.actions.create(profile, this.modeValue);
     });
     this.enterRoom.addEventListener('click', () => {
       const profile = this.takeProfile();
@@ -124,6 +151,16 @@ export class Menu {
 
   get color(): string {
     return this.colorValue;
+  }
+
+  get mode(): ModeId {
+    return this.modeValue;
+  }
+
+  private setMode(id: ModeId): void {
+    this.modeValue = id;
+    localStorage.setItem(MODE_KEY, id);
+    for (const button of this.modeButtons) button.setAttribute('aria-checked', String(button.dataset['mode'] === id));
   }
 
   private setColor(hex: string, custom = false): void {
@@ -207,21 +244,24 @@ export class Menu {
 
   // ── Sala ─────────────────────────────────────────────────────────
 
-  showRoom(code: string): void {
+  showRoom(code: string, mode: ModeId): void {
     this.hide();
     this.roomCard.hidden = false;
     this.roomCode.textContent = code;
+    this.roomMode.textContent = MODES[mode].name.toUpperCase();
     this.roomLinkInput.value = roomLink(code);
     this.copyLink.textContent = 'COPIAR LINK';
   }
 
-  setPlayers(players: readonly LobbyPlayer[], hostId: number, localId: number): void {
+  /** Quién está en la sala; `colorOf` = el color con que se ve cada uno (el del equipo, por equipos). */
+  setPlayers(players: readonly LobbyPlayer[], hostId: number, localId: number, colorOf: (p: LobbyPlayer) => string = (p) => p.color): void {
     this.roomPlayers.replaceChildren(
       ...players.map((p) => {
         const item = document.createElement('li');
-        item.style.setProperty('--c', p.color);
+        item.style.setProperty('--c', colorOf(p));
         item.textContent = p.name;
         if (p.id === localId) item.classList.add('me');
+        if (p.bot) item.classList.add('bot');
         if (p.id === hostId) item.title = 'Anfitrión';
         // "(tú)" y la estrella son de CSS: el lector de pantalla los recibe aquí.
         item.setAttribute('aria-label', `${p.name}${p.id === localId ? ' (tú)' : ''}${p.id === hostId ? ', anfitrión' : ''}`);

@@ -34,6 +34,20 @@ describe('arsenal del servidor (anti-trampa de disparos)', () => {
     expect(a.gun.mag).toBe(def.magazine - 1);
   });
 
+  it('update termina la recarga a su tiempo sin esperar otro evento (los bots no mandan nada mientras recargan)', () => {
+    const a = new Arsenal();
+    const def = WEAPONS.pistol;
+    for (let i = 0; i < def.magazine; i++) a.fire(i, 'pistol', i);
+    const t = def.magazine;
+    expect(a.reload(t)).toBe(true);
+    a.update(t + def.reloadS / 2);
+    expect(a.reloading).toBe(true);
+    expect(a.gun.mag).toBe(0);
+    a.update(t + def.reloadS);
+    expect(a.reloading).toBe(false);
+    expect(a.gun.mag).toBe(def.magazine);
+  });
+
   it('un arma principal trae reserva; recargar la gasta; sin reserva no recarga', () => {
     const a = new Arsenal();
     a.give('shotgun', 0);

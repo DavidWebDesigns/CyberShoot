@@ -606,6 +606,33 @@ export const HUD_STYLE = {
   shield: '#7FE9FF',
   /** Aviso "E · RECOGER" (el borde va del color del arma). */
   pickup: '#E9F2FF',
+  /** Equipos de los modos por equipos (docs/arte.md): azul eléctrico y naranja, aptos para daltónicos. */
+  teamBlue: '#1F5CFF',
+  teamOrange: '#FF5A1F',
+  /** MVP y ganador en la pantalla de fin de partida. */
+  mvp: '#FFD23B',
+} as const;
+
+/**
+ * Colores de los equipos (docs/arte.md → Prioridad número uno): en los modos por equipos los neones de todos
+ * los soldados de un equipo van de su color, sin importar el que eligió cada uno. [azul, naranja].
+ */
+export const TEAM_COLORS = [HUD_STYLE.teamBlue, HUD_STYLE.teamOrange] as const;
+export const TEAM_NAMES = ['AZUL', 'NARANJA'] as const;
+
+/**
+ * Borde del área jugable (docs/mapa.md → Áreas jugables): donde el borde corta un paso abierto
+ * (portones, puertas, los pasillos al subnivel) se ve una pared de grid translúcida que se puede
+ * mirar pero no cruzar. Líneas cada `cellM`, una franja que sube cada `scanS` segundos.
+ */
+export const PLAY_AREA_WALL_STYLE = {
+  color: '#19F5E1',
+  opacity: 0.32,
+  cellM: 0.5,
+  lineWidth: 0.06,
+  scanS: 3,
+  /** Se separa así de la cara del borde (m), hacia adentro, para no pelear con la pared real. */
+  insetM: 0.01,
 } as const;
 
 /**

@@ -1,6 +1,7 @@
 import { Color, MathUtils, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
 import { BLOCK_OPAQUE } from '@cybershoot/shared/blocks';
 import {
+  BOTS_MAX,
   MEDKIT_MOVE_MULT,
   PHYSICS_HZ,
   PLAYER_EYE_HEIGHT_M,
@@ -14,10 +15,12 @@ import { launchGrenade } from '@cybershoot/shared/grenades';
 import type { HitPart } from '@cybershoot/shared/hitscan';
 import { activeGun, activeWeapon, currentSpreadDeg, type LoadoutEvents } from '@cybershoot/shared/loadout';
 import { DEFAULT_MAP_ID, getMap } from '@cybershoot/shared/maps/index';
-import type { PointOfInterest } from '@cybershoot/shared/maps/mapDef';
+import type { Box3, PointOfInterest } from '@cybershoot/shared/maps/mapDef';
+import { MODES, type ModeId, type TeamId } from '@cybershoot/shared/modes';
 import type { MoveInput } from '@cybershoot/shared/physics';
 import { ammoBoxRounds, type Gear } from '@cybershoot/shared/pickup';
-import { FACE_NORMALS, PlayerFlag, type CombatMessage, type LobbyMessage, type ScoreEntry, type SelfState } from '@cybershoot/shared/protocol';
+import { BoundedWorld } from '@cybershoot/shared/playArea';
+import { FACE_NORMALS, PlayerFlag, type CombatMessage, type LobbyMessage, type LobbyPlayer, type ScoreEntry, type SelfState } from '@cybershoot/shared/protocol';
 import { raycastVoxels } from '@cybershoot/shared/raycast';
 import { roomCodeFromHash } from '@cybershoot/shared/roomCode';
 import { findStatus, statusSpeedMult } from '@cybershoot/shared/status';
@@ -30,14 +33,16 @@ import { LocalGear } from './grenades/gear';
 import { GrenadeView } from './grenades/grenadeView';
 import { Hud } from './hud/hud';
 import { KillFeed, type FeedPlayer } from './hud/killFeed';
-import { Scoreboard, type ScoreRow } from './hud/scoreboard';
+import { MatchEndScreen } from './hud/matchEnd';
+import { MatchHud, matchSecondsLeft, type MatchHudData, type MatchState } from './hud/matchHud';
+import { Scoreboard, sortScore, type ScoreRow } from './hud/scoreboard';
 import { StatusHud } from './hud/statusHud';
 import { KeyboardMouseInput, type MouseLookMode } from './input/keyboardMouse';
 import { FloorDrops } from './loot/floorDrops';
 import { Menu } from './menu/menu';
 import type { ConnectionStatus } from './net/connection';
 import { GameSession } from './net/session';
-import { RemotePlayers } from './players/remotePlayers';
+import { RemotePlayers, remoteTargetId } from './players/remotePlayers';
 import { Goggles } from './player/goggles';
 import { LocalPlayer } from './player/localPlayer';
 import { PlayerWeapons, type ShotReport, type WeaponsOverride } from './player/weapons';
@@ -59,12 +64,14 @@ import {
   PLAYER_DEFAULT_NEON,
   PREVIEW_STYLE,
   STATUS_STYLE,
+  TEAM_COLORS,
   UNDERWATER_STYLE,
 } from './render/style';
 import { Viewmodel } from './render/viewmodel';
 import { createWorldMaterials } from './render/worldMaterial';
 import { TrainingDummies } from './training/dummies';
 import { inDarkZone } from './world/darkness';
+import { PlayAreaWalls } from './world/playAreaWalls';
 import { VoxelWorld } from './world/world';
 
 function getElement(id: string): HTMLElement {
@@ -147,6 +154,14 @@ const collisionStart = performance.now();
 const grid = new VoxelGrid(map.size.x, map.size.y, map.size.z);
 map.build(grid);
 console.info(`[physics] mapa de colisión listo en ${(performance.now() - collisionStart).toFixed(0)} ms`);
+/**
+ * El mapa tal como lo ve el jugador en la sala: en los modos con área jugable (Deathmatch: el
+ * núcleo de la bodega) afuera es una pared, igual que en el servidor (shared/playArea.ts). Las
+ * gafas y los muñecos siguen usando el mapa entero.
+ */
+const playWorld = new BoundedWorld(grid);
+const playAreaWalls = new PlayAreaWalls(grid);
+scene.add(playAreaWalls.root);
 
 // ── Jugador, armas, gafas, muñecos de prueba y cámara libre ─────────
 const input = new KeyboardMouseInput(renderer.domElement);
@@ -156,7 +171,7 @@ const audio = new GameAudio();
 const killFeed = new KillFeed(getElement('kill-feed'));
 const scoreboard = new Scoreboard(getElement('scoreboard'));
 const localSteps = new FootstepTracker(AUDIO_STYLE.footstep.strideM, AUDIO_STYLE.landing.minFallM);
-const weapons = new PlayerWeapons(grid);
+const weapons = new PlayerWeapons(playWorld);
 const goggles = new Goggles(map, grid);
 const dummies = new TrainingDummies(map, grid, actorMaterials);
 scene.add(dummies.root);
@@ -166,7 +181,7 @@ const floorDrops = new FloorDrops(dropModels, map);
 scene.add(floorDrops.root);
 /** Granadas y botiquines propios, las granadas en vuelo con sus efectos, y el HUD de estados alterados. */
 const gear = new LocalGear();
-const grenadeView = new GrenadeView(grid, dropModels, effects, lighting);
+const grenadeView = new GrenadeView(playWorld, dropModels, effects, lighting);
 scene.add(grenadeView.root);
 const statusHud = new StatusHud();
 
@@ -180,7 +195,7 @@ let placeIndex = Math.max(
   places.findIndex((p) => p.id === new URLSearchParams(location.search).get('at')),
 );
 const startPoi = places[placeIndex]!;
-const player = new LocalPlayer(grid, voxelsToMeters(startPoi.pos));
+const player = new LocalPlayer(playWorld, voxelsToMeters(startPoi.pos));
 player.lookAt(voxelsToMeters(startPoi.lookAt));
 
 /** 'player' = primera persona con física; 'fly' = cámara libre (solo en desarrollo, tecla F). */
@@ -287,8 +302,91 @@ let resumed = false;
 let localId = -1;
 let lobby: LobbyMessage | null = null;
 let lastSentNv = false;
-/** ?at=lugar: al aparecer, ir a ese lugar del mapa (herramienta de prueba). */
+/** ?at=lugar: al aparecer, ir a ese lugar del mapa (herramienta de prueba, solo en práctica libre). */
 const startAt = new URLSearchParams(location.search).get('at');
+/** ?bots=N: la sala que se crea se llena con N bots de prueba (docs/red-y-salas.md → Bots). */
+const botsParam = Math.max(0, Math.min(BOTS_MAX, Number.parseInt(new URLSearchParams(location.search).get('bots') ?? '', 10) || 0));
+
+// ── Modo y partida: área jugable, equipos, reloj, fin y MVP (docs/modos.md) ─
+/** Modo de la sala en la que se está (práctica libre fuera de una sala). */
+let roomMode: ModeId = 'practice';
+/** Último estado de la partida que mandó el servidor. */
+let match: MatchState | null = null;
+/** Equipo de cada jugador (null = sin equipos). */
+const teams = new Map<number, TeamId | null>();
+const matchHud = new MatchHud(getElement('match-hud'));
+const matchEnd = new MatchEndScreen(getElement('match-end'));
+let matchHudData: MatchHudData = { mode: 'practice', myKills: 0, leader: null, myTeam: null };
+
+/** Herramientas de prueba (muñecos, tecla P, ?at=): solo en práctica libre o fuera de una sala. */
+function practiceTools(): boolean {
+  return MODES[roomMode].practiceTools;
+}
+
+/** El área jugable del modo (null = el mapa entero). */
+function modeArea(id: ModeId): readonly Box3[] | null {
+  const key = MODES[id].playArea;
+  return key ? (map.playAreas?.[key]?.boxes ?? null) : null;
+}
+
+function setRoomMode(id: ModeId): void {
+  roomMode = id;
+  const area = modeArea(id);
+  playWorld.setArea(area);
+  playAreaWalls.setArea(area);
+  dummies.root.visible = practiceTools();
+  // "Lugar" es de la herramienta de ir de un lugar a otro (P): fuera de práctica no dice nada útil.
+  placeEl.hidden = !practiceTools();
+  for (const el of helpEl.querySelectorAll<HTMLElement>('[data-practice]')) el.hidden = !practiceTools();
+}
+
+/** Color con que se ve un jugador: por equipos, el del equipo (docs/arte.md → Equipos). */
+function displayColor(p: LobbyPlayer): string {
+  return p.team === null ? p.color : TEAM_COLORS[p.team];
+}
+
+/** Hay partida terminada en pantalla: nadie se mueve hasta la próxima. */
+function matchEnded(): boolean {
+  return match?.phase === 'ended';
+}
+
+function showMatchEnd(): void {
+  if (!match || match.phase !== 'ended' || !match.result) return;
+  matchEnd.show({
+    result: match.result,
+    scoreLimit: match.scoreLimit,
+    rows: scoreRows(),
+    localId,
+    myTeam: teams.get(localId) ?? null,
+    teams: match.teamScores !== null,
+  });
+}
+
+function onMatch(message: MatchState): void {
+  const previous = match;
+  match = message;
+  // Con la pantalla final se esconde lo que es para jugar (ayuda, mira, avisos).
+  document.body.classList.toggle('match-ended', message.phase === 'ended');
+  if (message.phase === 'ended') {
+    if (previous?.phase !== 'ended') {
+      hud.showDeath(null);
+      gear.preparing = false;
+      if (message.result?.winner === localId || (message.result?.winnerTeam !== null && message.result?.winnerTeam === teams.get(localId))) audio.hitmarker('kill');
+    }
+    showMatchEnd();
+  } else {
+    if (previous?.phase === 'ended') {
+      // Partida nueva: el servidor ya limpió las granadas y el kill feed empieza de cero. Las
+      // armas vuelven a la pistola al reaparecer (llega `respawn`).
+      matchEnd.hide();
+      grenadeView.clear();
+      killFeed.clear();
+      hud.showHint('¡NUEVA PARTIDA!', 2);
+    }
+    matchEnd.hide();
+  }
+  refreshScoreboard();
+}
 
 // ── Combate en red: vida, muerte, reaparición, kill feed y marcador ─
 const ALIVE: SelfState = { hp: PLAYER_HP, dead: false, respawnS: 0, protectedS: 0, grenades: [], medkits: 0, healingS: 0, status: [] };
@@ -318,18 +416,47 @@ function playerInfo(id: number): FeedPlayer {
   return names.get(id) ?? { name: `#${id}`, color: PLAYER_DEFAULT_NEON };
 }
 
-function refreshScoreboard(): void {
+/** Filas del marcador: los del último `score` y los recién entrados (de los que están en la sala). */
+function scoreRows(): ScoreRow[] {
   const rows: ScoreRow[] = [];
   const seen = new Set<number>();
   for (const entry of score) {
-    rows.push({ ...entry, ...playerInfo(entry.id) });
+    rows.push({ ...entry, ...playerInfo(entry.id), team: teams.get(entry.id) ?? null });
     seen.add(entry.id);
   }
   // Recién entrados que todavía no están en el último `score`.
   for (const p of lobby?.players ?? []) {
-    if (!seen.has(p.id)) rows.push({ id: p.id, kills: 0, deaths: 0, assists: 0, damage: 0, headshots: 0, pingMs: 0, name: p.name, color: p.color });
+    if (!seen.has(p.id)) {
+      rows.push({ id: p.id, kills: 0, deaths: 0, assists: 0, damage: 0, headshots: 0, pingMs: 0, name: p.name, color: displayColor(p), team: p.team });
+    }
   }
-  scoreboard.set(rows, localId);
+  return rows;
+}
+
+function refreshScoreboard(): void {
+  const rows = scoreRows();
+  scoreboard.set(rows, localId, match?.teamScores ?? null);
+  // Arriba al centro: tus bajas y las del que va primero (sin contarte a ti).
+  const mine = rows.find((r) => r.id === localId);
+  const best = sortScore(rows.filter((r) => r.id !== localId))[0];
+  matchHudData = {
+    mode: roomMode,
+    myKills: mine?.kills ?? 0,
+    leader: best ? { name: best.name, kills: best.kills } : null,
+    myTeam: teams.get(localId) ?? null,
+  };
+  if (matchEnded()) showMatchEnd();
+}
+
+/** Blancos de otros jugadores para los disparos propios: las balas atraviesan a los compañeros. */
+function enemyTargets(): ReturnType<RemotePlayers['targets']> {
+  const mine = teams.get(localId) ?? null;
+  const targets = remotePlayers.targets();
+  if (mine === null) return targets;
+  return targets.filter((t) => {
+    const id = lobby?.players.find((p) => remoteTargetId(p.id) === t.id)?.id;
+    return id === undefined || teams.get(id) !== mine;
+  });
 }
 
 /** Murió (lo dijo el snapshot): estallido, la cámara se aparta y el arma desaparece. */
@@ -484,9 +611,9 @@ function useMedkit(pressed: boolean): boolean {
 
 // El menú va antes que la sesión: la conexión avisa su estado apenas se crea.
 const menu = new Menu({
-  create: (profile) => {
-    menu.setBusy('Creando la sala…');
-    session.create(profile);
+  create: (profile, mode) => {
+    menu.setBusy(botsParam > 0 ? `Creando la sala con ${botsParam} bots…` : 'Creando la sala…');
+    session.create(profile, { mode, bots: botsParam });
   },
   join: (code, profile) => {
     menu.setBusy(`Entrando a la sala ${code}…`);
@@ -509,6 +636,9 @@ const session = new GameSession({
     localId = welcome.playerId;
     localColor = welcome.color;
     resumed = welcome.resumed;
+    setRoomMode(welcome.mode);
+    match = null;
+    matchEnd.hide();
     spawnYaw = welcome.yaw;
     awaitingSpawn = true;
     player.resetNetwork();
@@ -517,17 +647,23 @@ const session = new GameSession({
     weapons.reset();
     resetCombat();
     grenadeView.clear();
-    menu.showRoom(welcome.roomCode);
+    menu.showRoom(welcome.roomCode, welcome.mode);
     history.replaceState(null, '', `${location.pathname}${location.search}#${welcome.roomCode}`);
     lastSentNv = false;
     if (goggles.state.on) session.sendNightVision(true);
     if (welcome.colorAdjusted) hud.showHint('TU COLOR SE AJUSTÓ: OTRO JUGADOR TENÍA UNO PARECIDO', 4);
   },
   onLobby: (message) => {
-    lobby = message;
-    for (const p of message.players) names.set(p.id, { name: p.name, color: p.color });
-    remotePlayers.onLobby(message);
-    menu.setPlayers(message.players, message.hostId, localId);
+    // Por equipos, cada uno se ve (y sale en el kill feed y el marcador) del color de su equipo.
+    const shown: LobbyMessage = { ...message, players: message.players.map((p) => ({ ...p, color: displayColor(p) })) };
+    lobby = shown;
+    for (const p of shown.players) {
+      names.set(p.id, { name: p.name, color: p.color });
+      teams.set(p.id, p.team);
+      if (p.id === localId) localColor = p.color;
+    }
+    remotePlayers.onLobby(shown);
+    menu.setPlayers(shown.players, message.hostId, localId);
     refreshScoreboard();
   },
   onSnapshot: (snapshot, arrivedAtMs) => {
@@ -536,7 +672,7 @@ const session = new GameSession({
       // Al volver tras un corte se conserva hacia dónde se miraba.
       player.setBody(snapshot.you, resumed ? player.yaw : spawnYaw, resumed ? player.pitch : 0);
       awaitingSpawn = false;
-      if (!resumed && startAt) cybershootGoTo(startAt);
+      if (!resumed && startAt && practiceTools()) cybershootGoTo(startAt);
       if (snapshot.me.dead) hud.showDeath({ killer: null, cause: null, headshot: false });
     } else if (respawnPending && !snapshot.me.dead) {
       // Reapareció: el cuerpo nuevo, la pistola y nada pendiente de antes de morir.
@@ -608,6 +744,7 @@ const session = new GameSession({
     score = message.players;
     refreshScoreboard();
   },
+  onMatch: (message) => onMatch({ ...message, receivedAtMs: performance.now() }),
   onGrenade: (message) => {
     grenadeView.onGrenade(message, localId);
   },
@@ -651,6 +788,11 @@ function leaveToMenu(): void {
   awaitingSpawn = false;
   localId = -1;
   lobby = null;
+  match = null;
+  teams.clear();
+  matchEnd.hide();
+  document.body.classList.remove('match-ended');
+  setRoomMode('practice');
   resetCombat();
   remotePlayers.clear();
   floorDrops.clear();
@@ -905,8 +1047,10 @@ renderer.setAnimationLoop((now) => {
   renderer.info.reset();
 
   const playing = inGame();
-  const living = playing && alive();
-  if (living && input.wasPressed('nextPlace')) {
+  /** Partida terminada: la pantalla final y nadie se mueve hasta la próxima. */
+  const frozen = playing && matchEnded();
+  const living = playing && alive() && !frozen;
+  if (living && practiceTools() && input.wasPressed('nextPlace')) {
     placeIndex = (placeIndex + 1) % places.length;
     goTo(places[placeIndex]!);
   }
@@ -937,6 +1081,10 @@ renderer.setAnimationLoop((now) => {
       camera.updateProjectionMatrix();
     }
     input.consumeLook();
+  } else if (frozen) {
+    // Fin de partida: la cámara queda donde estaba (muerto, en la cámara de muerte).
+    input.consumeLook();
+    if (!alive()) updateDeathCam(dt);
   } else if (mode === 'player' && !living) {
     // Muerto: la cámara de muerte; el mouse no mueve nada.
     input.consumeLook();
@@ -962,7 +1110,7 @@ renderer.setAnimationLoop((now) => {
     const thrown = updateGrenades(dt);
     const medkit = useMedkit(input.wasPressed('medkit') || scriptedMedkit);
     scriptedMedkit = false;
-    const events = weapons.update(dt, input, player, () => [...dummies.targets(), ...remotePlayers.targets()], handleShot, {
+    const events = weapons.update(dt, input, player, () => [...(practiceTools() ? dummies.targets() : []), ...enemyTargets()], handleShot, {
       ...scriptedWeapons,
       trigger: clickTrigger ?? scriptedWeapons.trigger,
       // Preparando una granada o usando un botiquín no se dispara ni se apunta.
@@ -1015,7 +1163,10 @@ renderer.setAnimationLoop((now) => {
     audio.setStun(stunLevel);
     lastStunLevel = stunLevel;
   }
-  scoreboard.show(playing && input.isDown('scoreboard'));
+  scoreboard.show(playing && !frozen && input.isDown('scoreboard'));
+  matchHud.update(playing ? match : null, now, matchHudData);
+  if (frozen && match) matchEnd.setCountdown(matchSecondsLeft(match, now));
+  playAreaWalls.update(elapsed);
 
   // Gafas de visión nocturna y encandilamiento (los demás ven el visor verde). La interferencia
   // (pulso EMP) las apaga y no deja volver a prenderlas.
@@ -1083,13 +1234,13 @@ renderer.setAnimationLoop((now) => {
       batteryS: goggles.state.batteryS,
       glare: goggles.glareAmount,
       brightBehindCrosshair: goggles.lookingAtLight(camera.position, cameraDir, CROSSHAIR_PROBE_M),
-      respawnS: playing && !alive() ? self.respawnS : null,
+      respawnS: playing && !alive() && !frozen ? self.respawnS : null,
       protectedS: playing ? self.protectedS : 0,
       pickup: living && mode === 'player' ? floorDrops.prompt(player.body, weapons.loadout.primary?.weapon ?? null, currentGear()) : null,
       crosshairOff: interference,
     },
     camera,
-    dummies.labels(),
+    practiceTools() ? dummies.labels() : [],
   );
   statusHud.update(
     dt,

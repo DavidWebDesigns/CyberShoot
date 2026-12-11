@@ -134,6 +134,12 @@ export class GrenadeSystem {
     this.updateZones(targets, effects);
   }
 
+  /** Partida nueva: sin granadas en vuelo ni zonas (los clientes limpian las suyas al empezar). */
+  clear(): void {
+    this.live.length = 0;
+    this.zones.length = 0;
+  }
+
   /** Para quien entra a la sala: las granadas en vuelo y las zonas que siguen activas. */
   joinMessages(): (GrenadeMessage | BlastMessage)[] {
     const messages: (GrenadeMessage | BlastMessage)[] = this.live.map((g) => this.grenadeMessage(g));

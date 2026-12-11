@@ -21,13 +21,20 @@ interface MapDef {
   spawns: SpawnPoint[];             // { pos (voxeles, a la altura de los pies), yaw (rad) } puntos de aparición
   weaponSpawnPoints: Vec3[];        // fase 6: puntos candidatos de drops (voxeles, a la altura del piso)
   medkitPoints: Vec3[];             // fase 7: puntos candidatos de botiquines (igual que los de armas)
+  ffaSpawns?: SpawnPoint[];         // fase 8: aparición en Deathmatch (dentro de su área)
+  teamSpawns?: [SpawnPoint[], SpawnPoint[]]; // fase 8: base de cada equipo al empezar (azul, naranja)
+  playAreas?: Record<string, PlayArea>;      // fase 8: { label, boxes: Box3[] } áreas jugables por modo
+  botWaypoints?: BotWaypoint[];     // fase 8: { pos, links[] } grafo por donde caminan los bots
 }
 ```
 
 - Los bloques son ids de `shared/blocks.ts` (qué es opaco, recortado tipo reja, o líquido). **Los colores no están en el mapa**: cada id de bloque tiene su color, patrón y brillo en `client/render/style.ts`, y los tintes de luz (`magenta`, `turquoise`, `acid`, `violet`, `cold`) también.
 - **`weaponSpawnPoints` (fase 6):** 66 puntos en el mapa 1: 49 fijos (`WEAPON_SPAWN_POINTS` en `industrialComplex.ts`) y 17 en salas del subnivel (`subWeaponPoints`), cada uno justo sobre el piso (el `y` es la primera capa de aire) y a 15 m o más de todo spawn: 19 en la bodega (pasarela, pasillo oscuro, pasillos entre estanterías, centro, oficina y sótano), la torre de agua (plataforma y base), el pozo y el túnel, el puente del canal, el puente de tuberías, el patio de contenedores, la zona de carga, las bodegas chicas (adentro y en el techo), el depósito, los caminos y 4 fuera del complejo. Los del subnivel están en una de cada 6 salas. Una prueba revisa que cada punto tenga piso, aire encima y quede al alcance de un jugador parado ahí. El servidor elige cuáles se activan (docs/jugador-y-armas.md → Drops aleatorios); los modos con área de juego reducida (fase 8) usarán solo los de su área.
 - **`medkitPoints` (fase 7):** 35 puntos en el mapa 1: 23 fijos (`MEDKIT_POINTS`) y 12 en salas del subnivel (`subMedkitPoints`), muchos escondidos o en lugares de riesgo: el sótano oscuro, la pasarela y el pasillo oscuro de la bodega, el túnel de drenaje y las repisas bajo el puente, el techo de la bodega chica, lo alto de la torre de agua y entre los contenedores, la subestación y la zona de carga. Una prueba revisa que tengan piso y aire encima y que al menos 8 estén fuera de la bodega. El servidor activa `MEDKITS_ACTIVE` al azar (docs/jugador-y-armas.md → Botiquines). Las granadas no tienen puntos propios: salen en los `weaponSpawnPoints`, en un sorteo aparte del de las armas.
-- Se agregan en su fase, cada uno en su documento: `ffaSpawns`, `botWaypoints`, `zoneCenterCandidates`, `hillZones` y `playAreas` por modo.
+- **`playAreas` (fase 8):** cada área es una lista de cajas; afuera de ellas el mundo es una pared (`shared/playArea.ts`: `BoundedWorld` envuelve la grilla y devuelve el bloque `BOUNDARY` fuera del área: sólido, opaco y para las balas). La física, las balas y las granadas del cliente y del servidor usan el mundo acotado; la grilla compartida no cambia. El área del modo sale de `MODES[modo].playArea` (`shared/modes.ts`). El mapa 1 tiene `warehouse` (abajo).
+- **`ffaSpawns` y `teamSpawns` (fase 8):** 13 puntos de Deathmatch dentro del núcleo de la bodega (esquinas, pasarela, pasillos, pasillo del sótano y cuarto frío) y, por equipos, la base azul al oeste y la naranja al este (los spawns de la bodega de cada lado). Una prueba revisa que estén dentro del área y con piso.
+- **`botWaypoints` (fase 8):** grafo de puntos (voxeles, a la altura de los pies) con enlaces de ida y vuelta, en `shared/maps/industrial/botGraph.ts`: las columnas oeste y este, el pasillo oscuro, el pasillo sur, las escaleras y la pasarela, los pasillos entre estanterías, el centro, el norte, la oficina y el sótano. Una prueba camina cada enlace con la física del juego (ida y vuelta) dentro del área.
+- Se agregan en su fase, cada uno en su documento: `zoneCenterCandidates` y `hillZones`.
 
 Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
 
@@ -50,6 +57,8 @@ Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
 **Áreas jugables por modo** (`playAreas` en el mapa):
 - **Último en pie:** el complejo completo, con la zona que se cierra.
 - **Deathmatch, Rey de la Colina, 5v5 y 1v1:** solo el **núcleo de la bodega** (~100 × 70 m), delimitado por paredes de grid. Así esos modos tienen ritmo rápido de Counter-Strike y no hay que esperar a encontrarse.
+- **El núcleo de la bodega (`playAreas.warehouse`, fase 8):** tres cajas: la bodega del piso al techo (x 900–1100, z 930–1070), el pasillo del sótano y el cuarto frío. Quedan cerrados los portones y puertas de afuera y los pasos del sótano al laberinto del subnivel. Solo valen los puntos de drops y botiquines de adentro.
+- **Paredes de grid (`client/world/playAreaWalls.ts`):** el borde no se dibuja sobre las paredes de verdad, solo donde corta un paso abierto (portones, puertas, pasillos): ahí se ve una pared de grid turquesa translúcida con una franja que sube como un escáner (`PLAY_AREA_WALL_STYLE`). Se ve hacia afuera pero no se cruza; las balas pegan en ella.
 
 **Código del mapa 1** (`shared/maps/`): `industrialComplex.ts` arma el `MapDef`; en `industrial/` están `layout.ts` (el plano: dónde va cada cosa, en voxeles), `warehouse.ts` (la bodega), `outdoors.ts` (terreno, caminos, canales y exteriores) y `underground.ts` (el laberinto del subnivel). Orden de construcción: terreno → caminos → bodega → exteriores → subnivel. Norte = +z, este = +x; la bodega está en el centro (x 900–1100, z 930–1070).
 

@@ -84,6 +84,15 @@ export class Arsenal {
     return true;
   }
 
+  /**
+   * Pone las armas al día en `t`: termina la recarga si ya pasó su tiempo. Normalmente pasa sola
+   * con el próximo evento de armas (el cliente predice la recarga y vuelve a disparar); los bots
+   * miran `reloading` antes de mandar nada, así que la sala los pone al día antes de que decidan.
+   */
+  update(t: number): void {
+    this.settle(t);
+  }
+
   /** Empieza a recargar, si se puede. */
   reload(t: number): boolean {
     this.settle(t);
