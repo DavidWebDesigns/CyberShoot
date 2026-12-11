@@ -1,13 +1,14 @@
 import type { ModeInfo, TeamId } from '@cybershoot/shared/modes';
 import type { ScoreEntry } from '@cybershoot/shared/protocol';
 import { TEAM_COLORS, TEAM_NAMES } from '../render/style';
-import { formatClock } from './matchHud';
+import { formatClock, type SideLabel } from './matchHud';
 
 // Marcador (docs/modos.md → Marcador): se ve mientras se mantiene Tab. Columnas comunes a todos
 // los modos: Jugador | Bajas | Muertes | Asistencias | K/D | Daño total | Headshots | Ping.
 // Rey de la Colina suma, después del nombre, "Tiempo en la colina" (y ordena por ella).
 // Las estadísticas las lleva el servidor (server/stats.ts) y llegan en el mensaje `score`. En los
-// modos por equipos se agrupa por equipo, cada uno con sus puntos del modo arriba.
+// modos por equipos se agrupa por equipo, cada uno con sus puntos del modo arriba (por rondas, las
+// rondas ganadas, y una calavera junto a los muertos de la ronda en juego).
 
 export type Objective = ModeInfo['objective'];
 
@@ -32,10 +33,24 @@ export function sortScore<T extends ScoreEntry>(rows: readonly T[], objective: O
   return [...rows].sort((a, b) => (hill ? b.hillS - a.hillS : 0) || b.kills - a.kills || a.deaths - b.deaths || b.damage - a.damage || a.id - b.id);
 }
 
-/** "BAJAS" o "PUNTOS" (con el número), para los encabezados de equipo. */
+/** "BAJAS", "PUNTOS" o "RONDAS" (con el número), para los encabezados de equipo. */
 export function pointsLabel(points: number, objective: Objective): string {
   if (objective === 'hill') return `${points} ${points === 1 ? 'PUNTO' : 'PUNTOS'}`;
+  if (objective === 'rounds') return `${points} ${points === 1 ? 'RONDA' : 'RONDAS'}`;
   return `${points} ${points === 1 ? 'BAJA' : 'BAJAS'}`;
+}
+
+/** Nombre de un equipo en los encabezados: el del lado si tiene (Duelo: el jugador) o "EQUIPO AZUL". */
+export function teamLabel(team: TeamId, sides?: readonly [SideLabel, SideLabel]): string {
+  const label = sides?.[team].label;
+  return label ? label.toUpperCase() : `EQUIPO ${TEAM_NAMES[team]}`;
+}
+
+/** Lo que el marcador agrega según el modo: los nombres de los lados y quién está muerto en la ronda. */
+export interface ScoreboardExtras {
+  sides?: readonly [SideLabel, SideLabel];
+  /** Por rondas: los muertos de la ronda en juego (calavera junto al nombre). */
+  dead?: ReadonlySet<number>;
 }
 
 /** Muestra u oculta las columnas de Rey de la Colina (`th[data-hill]`) de una tabla. */
@@ -52,6 +67,7 @@ export class Scoreboard {
   /** Por equipos: los puntos de cada equipo (los del modo), o null. */
   private teamScores: [number, number] | null = null;
   private objective: Objective = 'kills';
+  private extras: ScoreboardExtras = {};
 
   constructor(private readonly root: HTMLElement) {
     const body = root.querySelector('tbody');
@@ -59,11 +75,12 @@ export class Scoreboard {
     this.body = body;
   }
 
-  set(rows: ScoreRow[], localId: number, teamScores: [number, number] | null = null, objective: Objective = 'kills'): void {
+  set(rows: ScoreRow[], localId: number, teamScores: [number, number] | null = null, objective: Objective = 'kills', extras: ScoreboardExtras = {}): void {
     this.rows = rows;
     this.localId = localId;
     this.teamScores = teamScores;
     this.objective = objective;
+    this.extras = extras;
     this.dirty = true;
     if (this.visible) this.render();
   }
@@ -87,10 +104,10 @@ export class Scoreboard {
     for (const team of [0, 1] as const) {
       const header = document.createElement('tr');
       header.className = 'team-row';
-      header.style.setProperty('--c', TEAM_COLORS[team]);
+      header.style.setProperty('--c', this.extras.sides?.[team].color ?? TEAM_COLORS[team]);
       const cell = document.createElement('td');
       cell.colSpan = this.objective === 'hill' ? 9 : 8;
-      cell.textContent = `EQUIPO ${TEAM_NAMES[team]} · ${pointsLabel(this.teamScores[team], this.objective)}`;
+      cell.textContent = `${teamLabel(team, this.extras.sides)} · ${pointsLabel(this.teamScores[team], this.objective)}`;
       header.appendChild(cell);
       children.push(header, ...sorted.filter((row) => row.team === team).map((row) => this.rowElement(row)));
     }
@@ -100,6 +117,7 @@ export class Scoreboard {
   private rowElement(row: ScoreRow): HTMLElement {
     const tr = document.createElement('tr');
     if (row.id === this.localId) tr.className = 'me';
+    if (this.extras.dead?.has(row.id)) tr.classList.add('dead');
     const name = document.createElement('td');
     name.className = 'score-name';
     name.textContent = row.name; // siempre como texto

@@ -723,6 +723,96 @@
           linear-gradient(to right, var(--c) calc(var(--p, 0) * 100%), rgba(255, 255, 255, 0.12) 0) bottom / 100% 3px no-repeat,
           color-mix(in srgb, var(--c) 35%, transparent);
       }
+      /* Por rondas: vivos (●) y muertos (○) de cada lado, debajo de sus rondas ganadas. */
+      .match-pips {
+        display: block;
+        margin-top: 1px;
+        font-size: 10px;
+        line-height: 1.1;
+        letter-spacing: 0.12em;
+        color: var(--hud-text);
+        text-shadow: none;
+      }
+      .match-pips[hidden] {
+        display: none;
+      }
+      /* ── Rondas (fase 10): cartel del centro y aviso de espectador ── */
+      #round-banner {
+        position: fixed;
+        left: 50%;
+        top: 24%;
+        transform: translateX(-50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        padding: 10px 30px 12px;
+        text-align: center;
+        letter-spacing: 0.2em;
+        white-space: nowrap;
+        pointer-events: none;
+        user-select: none;
+        background: var(--hud-plate);
+        border-top: 2px solid var(--c);
+        border-bottom: 2px solid var(--c);
+      }
+      #round-banner[hidden],
+      #round-banner [hidden] {
+        display: none;
+      }
+      .round-title {
+        font-size: 30px;
+        color: var(--c);
+        text-shadow: 0 0 14px var(--c);
+      }
+      .round-subtitle {
+        font-size: 14px;
+        color: var(--hud-text);
+      }
+      .round-note {
+        font-size: 12px;
+        color: var(--hud-ammo-low);
+        animation: warn-blink 0.4s infinite alternate;
+      }
+      #round-banner.small {
+        top: 96px;
+        padding: 4px 16px 6px;
+        border-top: none;
+      }
+      #round-banner.small .round-title {
+        font-size: 14px;
+      }
+      #round-banner.small .round-subtitle {
+        font-size: 10px;
+        color: var(--hud-dim);
+      }
+      #spectator {
+        position: fixed;
+        left: 50%;
+        bottom: 130px;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 5px 16px;
+        letter-spacing: 0.15em;
+        white-space: nowrap;
+        color: var(--hud-text);
+        pointer-events: none;
+        user-select: none;
+      }
+      #spectator[hidden] {
+        display: none;
+      }
+      .spectator-name {
+        font-size: 16px;
+        color: var(--c);
+        text-shadow: 0 0 8px var(--c);
+      }
+      #spectator small {
+        font-size: 10px;
+        color: var(--hud-dim);
+      }
       /* ── Rey de la Colina (fase 9): flecha a la zona, quién la controla y cuándo se mueve ── */
       #hill-hud {
         position: fixed;
@@ -947,6 +1037,16 @@
         background: var(--c);
         box-shadow: 0 0 6px var(--c);
       }
+      /* Por rondas: los muertos de la ronda en juego, con calavera y apagados. */
+      #scoreboard tr.dead td {
+        opacity: 0.55;
+      }
+      #scoreboard tr.dead .score-name::after {
+        content: '☠';
+        order: -1;
+        color: var(--hud-hurt);
+        text-shadow: 0 0 6px var(--hud-hurt);
+      }
       #underwater {
         position: fixed;
         inset: 0;
@@ -995,6 +1095,10 @@
       body.match-ended #grenade-warn,
       body.match-ended #damage-dirs,
       body.match-ended #hill-hud,
+      body.match-ended #round-banner,
+      body.match-ended #spectator,
+      body.in-menu #round-banner,
+      body.in-menu #spectator,
       body.in-menu #status-icons,
       body.in-menu #match-hud,
       body.in-menu #hill-hud,
@@ -1397,6 +1501,16 @@
     <div id="kill-feed"></div>
     <div id="match-hud" hidden></div>
     <div id="hill-hud" class="plate" hidden></div>
+    <div id="round-banner" hidden>
+      <b class="round-title"></b>
+      <span class="round-subtitle"></span>
+      <span class="round-note"></span>
+    </div>
+    <div id="spectator" class="plate" hidden>
+      <span>ESPECTADOR · SIGUIENDO A</span>
+      <b class="spectator-name"></b>
+      <small>CLIC O ESPACIO: SIGUIENTE</small>
+    </div>
     <div id="match-end" hidden>
       <div class="plate">
         <div class="end-title"></div>

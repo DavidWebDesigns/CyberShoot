@@ -57,6 +57,7 @@ import {
   type MatchResult,
   type MedkitMessage,
   type RemotePlayerState,
+  type RoundState,
   type ScoreMessage,
   type SelfState,
   type ServerMessage,
@@ -95,8 +96,10 @@ import { createStats, recordKill, type PlayerStats } from './stats';
 // (server/grenades.ts), los estados alterados (shared/status.ts) y los botiquines también se
 // deciden aquí: inventario, lanzamiento, daño por segundo y curación. Las reglas de la partida
 // (equipos, fuego amigo, cómo cuenta cada baja, cuándo termina) son del modo (server/modes/): al
-// terminar se muestra el marcador final MATCH_END_SCREEN_S y empieza otra partida. El modo también
-// elige el área jugable: fuera de ella el mundo es pared (shared/playArea.ts). Los bots de prueba
+// terminar se muestra el marcador final MATCH_END_SCREEN_S y empieza otra partida. En los modos por
+// rondas el modo dice cuándo empieza cada ronda (todos a su base, drops nuevos, sin granadas) y
+// cuándo está todo congelado (se puede mirar, no caminar ni disparar). El modo también elige el
+// área jugable: fuera de ella el mundo es pared (shared/playArea.ts). Los bots de prueba
 // (server/bots.ts) son jugadores más: mandan comandos y disparos por el mismo camino que un cliente.
 
 /** Pasos de física por tick (60 / 30 = 2). */
@@ -323,6 +326,8 @@ export class Room {
     const weaponPoints = this.options.map.weaponSpawnPoints.filter(inside).map(center);
     const loot = new Loot({
       seed,
+      // Por rondas, lo que se recoge no reaparece: todo se regenera al empezar la ronda siguiente.
+      respawns: this.mode.info.maxRounds === 0,
       points: weaponPoints,
       // Los drops quedan lejos de los portones (los spawns del mapa), no de los repartidos.
       spawns: this.options.map.spawns.map((s) => center(s.pos)),
@@ -404,6 +409,8 @@ export class Room {
       // empiezan de nuevo, igual que la numeración de sus disparos.
       previous.arsenal = new Arsenal();
       previous.lastThrowS = -Infinity;
+      // En medio de una ronda vuelve como espectador hasta la siguiente.
+      if (previous.alive && !this.mode.canRespawn(previous)) this.setOut(previous);
       this.log(`[sala ${this.code}] ${previous.name} volvió (#${previous.id})`);
       const welcome = this.welcome(previous, false, true);
       link.send(welcome);
@@ -427,6 +434,8 @@ export class Room {
     const team = this.mode.onPlayerJoin(this.modePlayers());
     const spawn = this.pickSpawn(null, team);
     const now = this.options.now();
+    // En medio de una ronda entra como espectador y aparece en la siguiente.
+    const alive = this.mode.canRespawn({ id: -1, team, stats: createStats() });
     const player: ServerPlayer = {
       id: this.nextPlayerId++,
       name,
@@ -450,10 +459,10 @@ export class Room {
       trail: [],
       events: [],
       lastEventSeq: 0,
-      hp: PLAYER_HP,
-      alive: true,
+      hp: alive ? PLAYER_HP : 0,
+      alive,
       respawnAt: 0,
-      protectedUntil: now + SPAWN_PROTECTION_S * 1000,
+      protectedUntil: alive ? now + SPAWN_PROTECTION_S * 1000 : 0,
       arsenal: new Arsenal(),
       ledger: new Map(),
       stats: createStats(),
@@ -540,16 +549,18 @@ export class Room {
 
   /**
    * Dónde aparece `self` (null = alguien que está entrando) del equipo `team`. Al empezar una
-   * partida por equipos (o sin enemigos vivos), en la base de su equipo. Si no, lejos de los
-   * enemigos vivos: al azar entre los puntos que quedan casi tan lejos como el más lejano
-   * (SPAWN_FAR_FRACTION). Sin nadie, el siguiente de la lista. Nunca donde el modo no deja
-   * (Rey de la Colina: junto a la zona), salvo que no quede otro punto.
+   * partida o una ronda por equipos (o sin enemigos vivos), en la base de su equipo (la que diga el
+   * modo: por rondas cambian de lado a la mitad). Si no, lejos de los enemigos vivos: al azar entre
+   * los puntos que quedan casi tan lejos como el más lejano (SPAWN_FAR_FRACTION). Sin nadie, el
+   * siguiente de la lista. Nunca donde el modo no deja (Rey de la Colina: junto a la zona), salvo
+   * que no quede otro punto.
    */
   private pickSpawn(self: ServerPlayer | null, team: TeamId | null, matchStart = false): SpawnPoint {
     const me: ModePlayer = self ?? { id: -1, team, stats: createStats() };
     const enemies = [...this.players.values()].filter((p) => p !== self && p.alive && p.link && this.mode.areEnemies(me, p));
-    const base = team !== null ? this.allowedSpawns(this.options.map.teamSpawns?.[team] ?? []) : [];
-    if (base.length > 0 && (matchStart || enemies.length === 0)) return base[this.teamSpawnTurn[team!]++ % base.length]!;
+    const side = this.mode.spawnBase(team);
+    const base = side !== null ? this.allowedSpawns(this.options.map.teamSpawns?.[side] ?? []) : [];
+    if (base.length > 0 && (matchStart || enemies.length === 0)) return base[this.teamSpawnTurn[side!]++ % base.length]!;
     const spawns = this.allowedSpawns(this.spawns);
     if (enemies.length === 0) return spawns[this.joins % spawns.length]!;
     const V = VOXEL_SIZE_M;
@@ -674,21 +685,25 @@ export class Room {
     this.dropExpiredPlayers(now);
     if (this.phase === 'ended' && now >= this.restartAt) this.startMatch();
     if (this.phase === 'playing') {
-      // El modo mira dónde quedó cada uno el tick anterior (la zona de la colina).
+      // El modo mira dónde quedó cada uno el tick anterior (la zona de la colina, quién sigue vivo).
       const changes = this.mode.tick(TICK_MS / 1000, this.modePlayers());
       if (changes.match) this.matchDirty = true;
       if (changes.score) this.scoreDirty = true;
+      if (changes.newRound) this.startRound();
       for (const player of this.players.values()) {
         if (!player.alive && now >= player.respawnAt && this.mode.canRespawn(player)) this.respawn(player);
       }
-      this.thinkBots();
+      // Congelados, los bots no deciden nada (si no, creerían que se trabaron).
+      if (!this.mode.locked()) this.thinkBots();
       for (const player of this.players.values()) if (player.link && player.alive) this.simulate(player);
     }
     this.recordHistory();
-    if (this.phase === 'playing') {
+    if (this.phase === 'playing' && !this.mode.locked()) {
       // Granadas y zonas (marcan quién pisa el charco), y después el daño de los estados.
       this.grenades.update(STEPS_PER_TICK, this.grenadeTargets(), this.grenadeEffects);
       this.stepStatuses();
+    }
+    if (this.phase === 'playing') {
       if (this.loot.update(now / 1000, this.lootContext())) this.lootDirty = true;
       const result = this.mode.checkWinCondition(this.modePlayers());
       if (result) this.endMatch(result);
@@ -714,7 +729,7 @@ export class Room {
     }
     const name = (id: number): string => this.players.get(id)?.name ?? '—';
     const winner = result.winnerTeam !== null ? `equipo ${result.winnerTeam === 0 ? 'azul' : 'naranja'}` : result.winner ? name(result.winner) : 'empate';
-    const goal = this.mode.info.objective === 'hill' ? 'puntos' : 'bajas';
+    const goal = { kills: 'bajas', hill: 'puntos', rounds: 'rondas' }[this.mode.info.objective];
     this.log(`[sala ${this.code}] fin de la partida (${result.reason === 'score' ? goal : 'tiempo'}): ganó ${winner}, MVP ${name(result.mvp)}`);
     this.broadcastScore();
     this.broadcastMatch();
@@ -744,6 +759,46 @@ export class Room {
     this.broadcastMatch();
   }
 
+  /**
+   * Empieza una ronda (modos por rondas): sin granadas, drops del mapa nuevos (otra semilla) y
+   * todos en la base de su equipo con vida llena y sin estados. Los que murieron (y los que
+   * entraron durante la ronda) aparecen con la pistola; los que sobrevivieron conservan lo que
+   * llevaban. En la primera ronda todos empiezan de cero, con el marcador en cero. Sin protección
+   * al aparecer: la congelación ya deja a cada equipo en su base.
+   */
+  private startRound(): void {
+    const first = (this.mode.round()?.number ?? 1) <= 1;
+    this.teamSpawnTurn = [0, 0];
+    this.grenades.clear();
+    const seed = Math.floor(this.rng.next() * 2 ** 32);
+    this.loot = this.createLoot(seed);
+    this.lootDirty = true;
+    for (const p of this.players.values()) {
+      if (first) p.stats = createStats();
+      p.bot?.reset();
+      if (!p.link) {
+        // Desconectado: queda fuera de la ronda (si vuelve, espera la siguiente).
+        this.setOut(p);
+        continue;
+      }
+      this.respawn(p, true, !first && p.alive);
+      p.protectedUntil = 0;
+    }
+    this.log(`[sala ${this.code}] ronda ${this.mode.round()?.number ?? 0}, drops con semilla ${seed}`);
+    this.scoreDirty = true;
+    this.matchDirty = true;
+  }
+
+  /** Queda fuera de la ronda (sin baja ni muerte): muerto, esperando la siguiente. */
+  private setOut(player: ServerPlayer): void {
+    player.alive = false;
+    player.hp = 0;
+    player.status = [];
+    player.healEndStep = null;
+    player.protectedUntil = 0;
+    player.respawnAt = 0;
+  }
+
   private matchMessage(): MatchMessage {
     const playing = this.phase === 'playing';
     return {
@@ -754,6 +809,7 @@ export class Room {
       scoreLimit: this.mode.info.scoreLimit,
       teamScores: this.mode.teamScores(),
       hill: this.mode.hill(),
+      round: this.mode.round(),
       result: this.result,
     };
   }
@@ -845,6 +901,8 @@ export class Room {
       // Tope de velocidad del servidor: ralentizado y usando un botiquín (el cliente ya lo aplica).
       const cap = this.speedCap(player);
       if (command.speedMult > cap) command = { ...command, speedMult: cap };
+      // Congelados (rondas): se mira alrededor y uno se agacha, pero no camina ni salta.
+      if (this.mode.locked()) command = { ...command, forward: 0, strafe: 0, buttons: command.buttons & ~CommandButton.jump };
       const { body, events } = applyCommand(player.body, command, this.world);
       player.body = body;
       player.yaw = command.yaw;
@@ -911,6 +969,11 @@ export class Room {
   private applyEvent(player: ServerPlayer, event: CombatMessage): void {
     const state = this.stateAt(player, event.seq);
     const t = state.steps / PHYSICS_HZ;
+    // Congelados (rondas): solo recargar y cambiar de arma. Una recogida que no se hace corrige al cliente.
+    if (this.mode.locked() && event.t !== 'reload' && event.t !== 'switchWeapon') {
+      if (event.t === 'pickup') player.link?.send(this.loadoutMessage(player));
+      return;
+    }
     switch (event.t) {
       case 'fire':
         this.fire(player, event, state, t);
@@ -1118,7 +1181,7 @@ export class Room {
    */
   private affectable(playerId: number, sourceId: number, status: StatusId): ServerPlayer | null {
     const player = this.players.get(playerId);
-    if (!player?.link || !player.alive || this.phase !== 'playing' || this.options.now() < player.protectedUntil) return null;
+    if (!player?.link || !player.alive || this.phase !== 'playing' || this.mode.locked() || this.options.now() < player.protectedUntil) return null;
     if (!this.mode.canApplyStatus(this.players.get(sourceId) ?? null, player, status)) return null;
     return player;
   }
@@ -1176,7 +1239,7 @@ export class Room {
     head: boolean,
     options: DamageOptions = {},
   ): { dealt: number; killed: boolean } | null {
-    if (!victim.alive || this.phase !== 'playing' || this.options.now() < victim.protectedUntil) return null;
+    if (!victim.alive || this.phase !== 'playing' || this.mode.locked() || this.options.now() < victim.protectedUntil) return null;
     if (!this.mode.canDamage(attacker, victim, cause)) return null;
     const dealt = Math.min(Math.round(amount), victim.hp);
     if (dealt <= 0) return null;
@@ -1227,10 +1290,11 @@ export class Room {
   }
 
   /**
-   * Reaparece lejos de los enemigos (al empezar una partida por equipos, en su base), con vida
-   * llena, solo la pistola y protección.
+   * Reaparece lejos de los enemigos (al empezar una partida o una ronda por equipos, en su base),
+   * con vida llena, solo la pistola y protección. Con `keep` (sobrevivió a la ronda) conserva sus
+   * armas, granadas y botiquines.
    */
-  private respawn(player: ServerPlayer, matchStart = false): void {
+  private respawn(player: ServerPlayer, matchStart = false, keep = false): void {
     const spawn = this.pickSpawn(player, player.team, matchStart);
     player.body = this.spawnAt(spawn);
     player.yaw = spawn.yaw;
@@ -1238,9 +1302,11 @@ export class Room {
     player.hp = PLAYER_HP;
     player.alive = true;
     player.protectedUntil = this.options.now() + SPAWN_PROTECTION_S * 1000;
-    player.arsenal = new Arsenal();
-    player.grenades = [];
-    player.medkits = 0;
+    if (!keep) {
+      player.arsenal = new Arsenal();
+      player.grenades = [];
+      player.medkits = 0;
+    }
     player.status = [];
     player.healEndStep = null;
     player.queue = [];
@@ -1248,7 +1314,7 @@ export class Room {
     player.trail = [];
     player.ledger.clear();
     player.respawnAt = 0;
-    player.link?.send({ t: 'respawn', yaw: spawn.yaw });
+    player.link?.send({ t: 'respawn', yaw: spawn.yaw, keep });
   }
 
   /** Guarda dónde quedó cada jugador en este tick (compensación de lag). */
@@ -1315,7 +1381,8 @@ export class Room {
     const me: SelfState = {
       hp: player.hp,
       dead: !player.alive,
-      respawnS: player.alive ? 0 : Math.max(0, (player.respawnAt - now) / 1000),
+      // Por rondas, el muerto no reaparece hasta la siguiente: 0.
+      respawnS: player.alive || !this.mode.canRespawn(player) ? 0 : Math.max(0, (player.respawnAt - now) / 1000),
       protectedS: player.alive ? Math.max(0, (player.protectedUntil - now) / 1000) : 0,
       grenades: [...player.grenades],
       medkits: player.medkits,
@@ -1428,6 +1495,7 @@ export class Room {
     elapsedS: number;
     teamScores: [number, number] | null;
     hill: HillState | null;
+    round: RoundState | null;
     teams: Map<number, TeamId | null>;
     bots: number;
   } {
@@ -1439,6 +1507,7 @@ export class Room {
       elapsedS: this.mode.elapsedS,
       teamScores: this.mode.teamScores(),
       hill: this.mode.hill(),
+      round: this.mode.round(),
       teams,
       bots: [...this.players.values()].filter((p) => p.bot).length,
     };

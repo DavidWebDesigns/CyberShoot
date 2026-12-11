@@ -157,7 +157,8 @@ export class LocalPlayer {
 
   /**
    * Avanza un cuadro. `speedMult` viene del arma en la mano; `lookScale` achica el giro al
-   * apuntar con zoom; `override` reemplaza la entrada (solo para pruebas en desarrollo).
+   * apuntar con zoom; `override` reemplaza la entrada (pruebas en desarrollo, y la congelación de
+   * las rondas: sin caminar ni saltar).
    */
   update(frameDt: number, input: InputSource, options: { speedMult?: number; lookScale?: number; override?: Partial<MoveInput> } = {}): void {
     const { speedMult = 1, lookScale = 1, override } = options;
@@ -165,7 +166,7 @@ export class LocalPlayer {
     this.yaw -= look.yaw * lookScale;
     this.pitch = MathUtils.clamp(this.pitch + look.pitch * lookScale, -PITCH_LIMIT, PITCH_LIMIT);
 
-    if (input.wasPressed('jump')) this.jumpTapped = true;
+    if (input.wasPressed('jump') && override?.jump !== false) this.jumpTapped = true;
     const axes = input.moveAxes();
     const move: MoveInput = {
       forward: axes.forward,

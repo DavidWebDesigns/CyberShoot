@@ -1,10 +1,12 @@
 import { Color, MathUtils, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
 import { BLOCK_OPAQUE } from '@cybershoot/shared/blocks';
+import { aimDirection } from '@cybershoot/shared/combat';
 import {
   BOTS_MAX,
   HILL_WARNING_S,
   MEDKIT_MOVE_MULT,
   PHYSICS_HZ,
+  PLAYER_CROUCH_EYE_HEIGHT_M,
   PLAYER_EYE_HEIGHT_M,
   PLAYER_HP,
   STUN_SPREAD_DEG,
@@ -46,7 +48,8 @@ import { HillHud, hillMoveInS, type HillHolderLabel } from './hud/hillHud';
 import { Hud } from './hud/hud';
 import { KillFeed, type FeedPlayer } from './hud/killFeed';
 import { MatchEndScreen } from './hud/matchEnd';
-import { MatchHud, matchSecondsLeft, type MatchHudData, type MatchState } from './hud/matchHud';
+import { MatchHud, matchSecondsLeft, type MatchHudData, type MatchState, type SideLabel } from './hud/matchHud';
+import { RoundHud } from './hud/roundHud';
 import { Scoreboard, sortScore, type ScoreRow } from './hud/scoreboard';
 import { StatusHud } from './hud/statusHud';
 import { KeyboardMouseInput, type MouseLookMode } from './input/keyboardMouse';
@@ -73,6 +76,7 @@ import {
   AUDIO_STYLE,
   COMBAT_FEEL,
   HILL_STYLE,
+  HUD_STYLE,
   NIGHT_THEME,
   NIGHT_VISION_THEME,
   PLAYER_DEFAULT_NEON,
@@ -337,9 +341,15 @@ const teams = new Map<number, TeamId | null>();
 const matchHud = new MatchHud(getElement('match-hud'));
 const matchEnd = new MatchEndScreen(getElement('match-end'));
 const hillHud = new HillHud(getElement('hill-hud'));
+const roundHud = new RoundHud(getElement('round-banner'), getElement('spectator'));
 /** Ya se avisó que la zona actual se va a mover (se vuelve a avisar en la próxima). */
 let hillWarned = false;
-let matchHudData: MatchHudData = { mode: 'practice', myScore: 0, leader: null, myTeam: null };
+/** Cómo se ven los dos lados por defecto: el azul y el naranja, sin nombre. */
+const TEAM_SIDES: readonly [SideLabel, SideLabel] = [
+  { label: '', color: TEAM_COLORS[0] },
+  { label: '', color: TEAM_COLORS[1] },
+];
+let matchHudData: MatchHudData = { mode: 'practice', myScore: 0, leader: null, myTeam: null, sides: TEAM_SIDES };
 
 /** Herramientas de prueba (muñecos, tecla P, ?at=): solo en práctica libre o fuera de una sala. */
 function practiceTools(): boolean {
@@ -364,9 +374,34 @@ function setRoomMode(id: ModeId): void {
   for (const el of helpEl.querySelectorAll<HTMLElement>('[data-practice]')) el.hidden = !practiceTools();
 }
 
-/** Color con que se ve un jugador: por equipos, el del equipo (docs/arte.md → Equipos). */
+/** Color con que se ve un jugador: por equipos, el del equipo (docs/arte.md → Equipos); en el Duelo, el suyo. */
 function displayColor(p: LobbyPlayer): string {
-  return p.team === null ? p.color : TEAM_COLORS[p.team];
+  return p.team === null || !MODES[roomMode].teamColors ? p.color : TEAM_COLORS[p.team];
+}
+
+/** Modo por rondas (Duelo, Eliminación): sin reaparecer en la ronda, congelación, espectador. */
+function roundMode(): boolean {
+  return MODES[roomMode].objective === 'rounds';
+}
+
+/** Por rondas, todo congelado (congelación al empezar, pausa al terminar): se mira, no se camina ni dispara. */
+function roundLocked(): boolean {
+  const phase = match?.phase === 'playing' ? match.round?.phase : undefined;
+  return phase === 'freeze' || phase === 'over';
+}
+
+/**
+ * Cómo se muestra cada lado: por equipos, azul y naranja; en el Duelo (sin colores de equipo), el
+ * nombre y el color del jugador de cada lado.
+ */
+function sideLabels(): readonly [SideLabel, SideLabel] {
+  const info = MODES[roomMode];
+  if (!info.teams || info.teamColors) return TEAM_SIDES;
+  const side = (team: TeamId): SideLabel => {
+    const p = lobby?.players.find((q) => q.team === team);
+    return p ? { label: p.name, color: p.color } : { label: '—', color: HUD_STYLE.dim };
+  };
+  return [side(0), side(1)];
 }
 
 /** Hay partida terminada en pantalla: nadie se mueve hasta la próxima. */
@@ -384,6 +419,8 @@ function showMatchEnd(): void {
     myTeam: teams.get(localId) ?? null,
     teams: match.teamScores !== null,
     objective: MODES[match.mode].objective,
+    maxRounds: MODES[match.mode].maxRounds,
+    sides: sideLabels(),
   });
 }
 
@@ -409,6 +446,8 @@ function onMatch(message: MatchState): void {
       hud.showHint('¡NUEVA PARTIDA!', 2);
     }
     matchEnd.hide();
+    // Por rondas: empezó otra ronda; el servidor ya borró las granadas y el humo.
+    if (message.round && message.round.number !== previous?.round?.number && message.round.phase === 'freeze') grenadeView.clear();
     // Rey de la Colina: la zona se movió (o empezó otra partida): se avisa una vez.
     if (message.hill && previous?.hill?.zone !== message.hill.zone) {
       hillWarned = false;
@@ -482,6 +521,16 @@ const ALIVE: SelfState = { hp: PLAYER_HP, dead: false, respawnS: 0, protectedS: 
 let self: SelfState = { ...ALIVE };
 /** Llegó `respawn`: el próximo snapshot vivo trae el cuerpo nuevo. */
 let respawnPending = false;
+/** El `respawn` pendiente conserva las armas (sobrevivió a la ronda). */
+let respawnKeep = false;
+/**
+ * Espectador (rondas): a quién sigue la cámara (0 = a nadie todavía), cuánto lleva muerto (s) y
+ * si hay que poner la cámara de una vez (al cambiar de jugador).
+ */
+const spectator = { target: 0, deadS: 0, snap: true };
+/** Muertos según el último snapshot (calaveras del marcador por rondas) y su clave, para no redibujar de más. */
+let deadIds = new Set<number>();
+let deadKey = '';
 /** Nombre y color de cada jugador que pasó por la sala (el kill feed los necesita aunque se vayan). */
 const names = new Map<number, FeedPlayer>();
 let score: ScoreEntry[] = [];
@@ -524,7 +573,8 @@ function scoreRows(): ScoreRow[] {
 function refreshScoreboard(): void {
   const rows = scoreRows();
   const objective = MODES[roomMode].objective;
-  scoreboard.set(rows, localId, match?.teamScores ?? null, objective);
+  const sides = sideLabels();
+  scoreboard.set(rows, localId, match?.teamScores ?? null, objective, { sides, dead: roundMode() ? deadIds : undefined });
   // Arriba al centro: tus puntos y los del que va primero (sin contarte a ti): bajas, o puntos de la colina.
   const points = (r: ScoreRow): number => (objective === 'hill' ? hillPoints(r.hillS) : r.kills);
   const mine = rows.find((r) => r.id === localId);
@@ -537,6 +587,7 @@ function refreshScoreboard(): void {
     myScore: mine ? points(mine) : 0,
     leader: best ? { name: best.name, score: points(best) } : null,
     myTeam: teams.get(localId) ?? null,
+    sides,
   };
   if (matchEnded()) showMatchEnd();
 }
@@ -550,6 +601,18 @@ function enemyTargets(): ReturnType<RemotePlayers['targets']> {
     const id = lobby?.players.find((p) => remoteTargetId(p.id) === t.id)?.id;
     return id === undefined || teams.get(id) !== mine;
   });
+}
+
+/** Por rondas: los muertos de la ronda según el snapshot (calaveras del marcador); redibuja solo si cambió. */
+function updateDeadIds(players: readonly { id: number; flags: number }[], meDead: boolean): void {
+  const dead = new Set<number>();
+  for (const p of players) if ((p.flags & PlayerFlag.dead) !== 0) dead.add(p.id);
+  if (meDead) dead.add(localId);
+  const key = [...dead].sort((a, b) => a - b).join(',');
+  if (key === deadKey) return;
+  deadKey = key;
+  deadIds = dead;
+  refreshScoreboard();
 }
 
 /** Murió (lo dijo el snapshot): estallido, la cámara se aparta y el arma desaparece. */
@@ -573,6 +636,48 @@ function updateDeathCam(dt: number): void {
   camera.position.lerp(deathCam.to, 1 - Math.exp(-COMBAT_FEEL.deathCam.ease * dt));
   const look = (deathCam.killer && remotePlayers.anchor(deathCam.killer, 1.2, tmpA)) || tmpA.copy(deathCam.eye).setY(deathCam.eye.y - 0.8);
   camera.lookAt(look);
+}
+
+/** A quién puede seguir el espectador: los compañeros vivos (si no queda ninguno, cualquiera vivo), en orden. */
+function spectateCandidates(): number[] {
+  const mine = teams.get(localId) ?? null;
+  const living = (lobby?.players ?? []).filter((p) => p.id !== localId && remotePlayers.pose(p.id) !== null);
+  const mates = living.filter((p) => mine !== null && p.team === mine);
+  return (mates.length > 0 ? mates : living).map((p) => p.id);
+}
+
+/**
+ * Espectador (rondas, docs/modos.md → Eliminación): la cámara sigue a un compañero vivo desde
+ * atrás y un poco arriba, mirando hacia donde apunta, sin atravesar paredes. `next` pasa al
+ * siguiente (clic o espacio). Si no queda nadie vivo, la cámara de muerte. Devuelve a quién sigue.
+ */
+function updateSpectatorCam(dt: number, next: boolean): number {
+  const candidates = spectateCandidates();
+  if (candidates.length === 0) {
+    spectator.target = 0;
+    updateDeathCam(dt);
+    return 0;
+  }
+  let index = candidates.indexOf(spectator.target);
+  if (index < 0 || next) {
+    index = (index + 1) % candidates.length;
+    spectator.target = candidates[index]!;
+    spectator.snap = true;
+  }
+  const pose = remotePlayers.pose(spectator.target)!;
+  const { backM, upM, lookM, ease } = COMBAT_FEEL.spectator;
+  const [dx, dy, dz] = aimDirection(pose.yaw, pose.pitch);
+  const head = tmpA.set(pose.x, pose.y + (pose.crouching ? PLAYER_CROUCH_EYE_HEIGHT_M : PLAYER_EYE_HEIGHT_M) + upM, pose.z);
+  // Atrás de la cabeza, contra la mira; si hay una pared en medio, delante de ella.
+  const ray = { ox: head.x, oy: head.y, oz: head.z, dx: -dx, dy: -dy, dz: -dz };
+  const hit = raycastVoxels(grid, ray, backM, BLOCK_OPAQUE);
+  const back = hit ? Math.max(0, hit.distanceM - 0.3) : backM;
+  const target = tmpB.set(head.x - dx * back, head.y - dy * back, head.z - dz * back);
+  if (spectator.snap) camera.position.copy(target);
+  else camera.position.lerp(target, 1 - Math.exp(-ease * dt));
+  spectator.snap = false;
+  camera.lookAt(head.x + dx * lookM, head.y + dy * lookM, head.z + dz * lookM);
+  return spectator.target;
 }
 
 /**
@@ -665,8 +770,8 @@ function sendCombat(
  * y soltarla lanza (con el clic derecho apretado sale corta). La granada se dibuja ya y el
  * servidor la simula con la misma física. Devuelve el lanzamiento para mandarlo, o null.
  */
-function updateGrenades(dt: number): ThrowReport | null {
-  const hold = scriptedHold ?? input.isDown('grenadeThrow');
+function updateGrenades(dt: number, locked = false): ThrowReport | null {
+  const hold = !locked && (scriptedHold ?? input.isDown('grenadeThrow'));
   let kind = gear.update(dt, { hold, cycle: input.wasPressed('grenadeNext') }, true);
   let soft = input.isDown('aim');
   if (scriptedThrow) {
@@ -766,12 +871,22 @@ const session = new GameSession({
       player.setBody(snapshot.you, resumed ? player.yaw : spawnYaw, resumed ? player.pitch : 0);
       awaitingSpawn = false;
       if (!resumed && startAt && practiceTools()) cybershootGoTo(startAt);
-      if (snapshot.me.dead) hud.showDeath({ killer: null, cause: null, headshot: false });
+      if (snapshot.me.dead) {
+        // Entró muerto (por rondas: en medio de una ronda): la cámara empieza donde estaría.
+        player.eyePosition(deathCam.eye);
+        deathCam.to.copy(deathCam.eye);
+        deathCam.killer = 0;
+        if (roundMode()) spectator.deadS = COMBAT_FEEL.spectator.delayS;
+        else hud.showDeath({ killer: null, cause: null, headshot: false });
+      }
     } else if (respawnPending && !snapshot.me.dead) {
-      // Reapareció: el cuerpo nuevo, la pistola y nada pendiente de antes de morir.
+      // Reapareció: el cuerpo nuevo, la pistola y nada pendiente de antes de morir (por rondas,
+      // quien sobrevivió a la ronda conserva sus armas).
       player.respawn(snapshot.you, spawnYaw);
-      weapons.reset();
-      gear.reset();
+      if (!respawnKeep) {
+        weapons.reset();
+        gear.reset();
+      }
       localSteps.reset();
       hud.showDeath(null);
       hud.clearHurt();
@@ -788,7 +903,12 @@ const session = new GameSession({
     gear.sync(self, snapshot.ack);
     if (!wasDead && self.dead && !awaitingSpawn) onLocalDeath();
     if (wasDead && !self.dead) hud.showDeath(null);
+    if (!self.dead) {
+      spectator.deadS = 0;
+      spectator.target = 0;
+    }
     remotePlayers.onSnapshot(snapshot, arrivedAtMs);
+    if (roundMode()) updateDeadIds(snapshot.players, snapshot.me.dead);
   },
   onHit: (hit) => {
     const part: HitPart = hit.head ? 'head' : 'body';
@@ -819,6 +939,7 @@ const session = new GameSession({
   },
   onRespawn: (respawn) => {
     spawnYaw = respawn.yaw;
+    respawnKeep = respawn.keep;
     respawnPending = true;
   },
   onShot: (shot) => {
@@ -865,6 +986,11 @@ const session = new GameSession({
 function resetCombat(): void {
   self = { ...ALIVE };
   respawnPending = false;
+  respawnKeep = false;
+  spectator.target = 0;
+  spectator.deadS = 0;
+  deadIds = new Set();
+  deadKey = '';
   lastCombatSeq = 0;
   gear.reset();
   audio.setStun(0);
@@ -1078,6 +1204,8 @@ if (import.meta.env.DEV) {
       },
       combat: () => ({
         self: { ...self, respawnPending },
+        spectating: spectator.target,
+        locked: roundLocked(),
         gear: { grenades: [...gear.grenades], medkits: gear.medkits, healingS: gear.healingS },
         lastCombatSeq,
         weapon: activeWeapon(weapons.loadout).id,
@@ -1129,6 +1257,8 @@ let lastMouseLook: MouseLookMode = 'idle';
 let lastStunLevel = 0;
 /** Arma bajada mientras se prepara una granada o se usa un botiquín (como al empezar a sacarla). */
 const GEAR_LOWERED_DRAW = 0.15;
+/** Congelados (rondas): se mira alrededor pero no se camina ni se salta (el servidor hace lo mismo). */
+const LOCKED_MOVE: Partial<MoveInput> = { forward: 0, strafe: 0, jump: false };
 const cameraDir = new Vector3();
 
 renderer.setAnimationLoop((now) => {
@@ -1143,6 +1273,11 @@ renderer.setAnimationLoop((now) => {
   /** Partida terminada: la pantalla final y nadie se mueve hasta la próxima. */
   const frozen = playing && matchEnded();
   const living = playing && alive() && !frozen;
+  /** Por rondas: congelación o pausa entre rondas (se mira, no se camina ni dispara). */
+  const locked = living && roundLocked();
+  /** Por rondas: muerto en medio de la ronda, mirando como espectador hasta la siguiente. */
+  const roundPhase = match?.phase === 'playing' ? match.round?.phase : undefined;
+  const outOfRound = playing && !alive() && !frozen && roundMode() && (roundPhase === 'live' || roundPhase === 'over');
   if (living && practiceTools() && input.wasPressed('nextPlace')) {
     placeIndex = (placeIndex + 1) % places.length;
     goTo(places[placeIndex]!);
@@ -1179,9 +1314,16 @@ renderer.setAnimationLoop((now) => {
     input.consumeLook();
     if (!alive()) updateDeathCam(dt);
   } else if (mode === 'player' && !living) {
-    // Muerto: la cámara de muerte; el mouse no mueve nada.
+    // Muerto: la cámara de muerte; el mouse no mueve nada. Por rondas, después sigue a un
+    // compañero vivo (clic o espacio: al siguiente).
     input.consumeLook();
-    updateDeathCam(dt);
+    if (outOfRound) spectator.deadS += dt;
+    if (outOfRound && spectator.deadS >= COMBAT_FEEL.spectator.delayS) {
+      hud.showDeath(null);
+      updateSpectatorCam(dt, input.wasPressed('fire') || input.wasPressed('jump'));
+    } else {
+      updateDeathCam(dt);
+    }
     if (camera.fov !== CAMERA_FOV) {
       camera.fov = CAMERA_FOV;
       camera.updateProjectionMatrix();
@@ -1194,20 +1336,21 @@ renderer.setAnimationLoop((now) => {
     const seqBefore = player.lastSeq;
     // Ralentizado y botiquín en uso frenan (el servidor aplica el mismo tope).
     const moveMult = statusSpeedMult(self.status) * (gear.healing ? MEDKIT_MOVE_MULT : 1);
-    player.update(dt, input, { speedMult: weapon.moveSpeedMult * moveMult, lookScale, override: scriptedMove });
+    player.update(dt, input, { speedMult: weapon.moveSpeedMult * moveMult, lookScale, override: locked ? LOCKED_MOVE : scriptedMove });
     session.sendInput(player.takeCommands());
     player.applyToCamera(camera, weapons.kick);
     frameShots.length = 0;
-    const pickupId = pickUp(input.wasPressed('pickup') || scriptedPickup, now);
+    // Congelados no se recoge, no se lanza ni se usa un botiquín (el servidor no lo aceptaría).
+    const pickupId = locked ? null : pickUp(input.wasPressed('pickup') || scriptedPickup, now);
     scriptedPickup = false;
-    const thrown = updateGrenades(dt);
-    const medkit = useMedkit(input.wasPressed('medkit') || scriptedMedkit);
+    const thrown = updateGrenades(dt, locked);
+    const medkit = !locked && useMedkit(input.wasPressed('medkit') || scriptedMedkit);
     scriptedMedkit = false;
     const events = weapons.update(dt, input, player, () => [...(practiceTools() ? dummies.targets() : []), ...enemyTargets()], handleShot, {
       ...scriptedWeapons,
       trigger: clickTrigger ?? scriptedWeapons.trigger,
-      // Preparando una granada o usando un botiquín no se dispara ni se apunta.
-      busy: gear.preparing || gear.healing,
+      // Preparando una granada, usando un botiquín o congelado no se dispara ni se apunta.
+      busy: gear.preparing || gear.healing || locked,
       extraSpreadDeg: stunned ? STUN_SPREAD_DEG : 0,
     });
     if (session.current.kind === 'playing') sendCombat(events, pickupId, seqBefore, now, thrown, medkit);
@@ -1258,6 +1401,11 @@ renderer.setAnimationLoop((now) => {
   }
   scoreboard.show(playing && !frozen && input.isDown('scoreboard'));
   matchHud.update(playing ? match : null, now, matchHudData);
+  roundHud.update(playing ? match : null, now, {
+    myTeam: teams.get(localId) ?? null,
+    sides: matchHudData.sides,
+    spectating: outOfRound && spectator.target ? playerInfo(spectator.target) : null,
+  });
   updateHill(playing && !frozen ? match : null, now, elapsed);
   if (frozen && match) matchEnd.setCountdown(matchSecondsLeft(match, now));
   playAreaWalls.update(elapsed);
@@ -1328,10 +1476,10 @@ renderer.setAnimationLoop((now) => {
       batteryS: goggles.state.batteryS,
       glare: goggles.glareAmount,
       brightBehindCrosshair: goggles.lookingAtLight(camera.position, cameraDir, CROSSHAIR_PROBE_M),
-      respawnS: playing && !alive() && !frozen ? self.respawnS : null,
+      respawnS: playing && !alive() && !frozen && !outOfRound ? self.respawnS : null,
       protectedS: playing ? self.protectedS : 0,
       pickup: living && mode === 'player' ? floorDrops.prompt(player.body, weapons.loadout.primary?.weapon ?? null, currentGear()) : null,
-      crosshairOff: interference,
+      crosshairOff: interference || outOfRound,
     },
     camera,
     practiceTools() ? dummies.labels() : [],

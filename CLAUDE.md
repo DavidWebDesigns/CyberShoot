@@ -66,7 +66,7 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   /grenades        → granadas y botiquines propios (gear.ts) y granadas en pantalla: vuelo, arco con radio y efectos (grenadeView.ts)
   /players         → los demás jugadores: interpolados, sus hitboxes dibujadas, sus pasos y su muerte
   /audio           → sonido con Web Audio: pasos en 3D (footsteps.ts), hitmarker, daño recibido
-  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab), statusHud.ts (granadas, botiquín, estados alterados), matchHud.ts (reloj y puntos), hillHud.ts (Rey de la Colina: flecha a la zona y a la siguiente, quién suma, rotación), matchEnd.ts (fin de partida y MVP)
+  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab), statusHud.ts (granadas, botiquín, estados alterados), matchHud.ts (reloj, puntos y rondas con los vivos de cada lado), roundHud.ts (rondas: cartel de congelación y fin de ronda, placa del espectador), hillHud.ts (Rey de la Colina: flecha a la zona y a la siguiente, quién suma, rotación), matchEnd.ts (fin de partida y MVP)
   /world           → mundo voxel en chunks, zonas oscuras y paredes de grid del área jugable (playAreaWalls.ts)
   /training        → muñecos de prueba (solo para probar las armas)
   /public/models   → player.glb, viewmodel.glb, weapons.glb (de Blender)
@@ -78,12 +78,12 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   config.ts        → límites del servidor (salas, mensajes por segundo, proxy, orígenes permitidos)
   banner.ts        → mensaje de arranque con las direcciones
   rooms.ts         → salas en memoria
-  room.ts          → una sala: jugadores, cola de comandos, combate, muertes, snapshots y flujo de la partida (fin y reinicio)
+  room.ts          → una sala: jugadores, cola de comandos, combate, muertes, snapshots y flujo de la partida (rondas, fin y reinicio)
   maps.ts          → mapa de colisión, uno por mapa, compartido por las salas
   arsenal.ts       → armas de cada jugador (cadencia, munición, recarga, cambio de arma)
   grenades.ts      → granadas en vuelo, explosiones y zonas (humo, charco, fuego, sensor): daño y estados
   lagCompensation.ts → historial de posiciones para validar los disparos
-  /modes           → un archivo por modo: gameMode.ts (interfaz GameMode y MVP), deathmatch.ts (individual, por equipos y práctica), kingOfTheHill.ts (Rey de la Colina, individual y por equipos), index.ts (createMode)
+  /modes           → un archivo por modo: gameMode.ts (interfaz GameMode y MVP), deathmatch.ts (individual, por equipos y práctica), kingOfTheHill.ts (Rey de la Colina, individual y por equipos), rounds.ts (por rondas: Duelo 1v1 y Eliminación 5v5), index.ts (createMode)
   bots.ts          → bots de prueba (?bots=N): lo que ven, puntería imperfecta, armas y a dónde ir
   botNav.ts        → camino por el grafo botWaypoints (A*) y cómo girar hacia un punto
   loot.ts          → drops aleatorios con semilla: sorteo por rareza, reaparición y lo soltado
@@ -100,7 +100,7 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   pickup.ts        → reglas de recoger del piso (alcance, recoger solo o con E, caja de munición, granadas, botiquines)
   identity.ts      → nombre y color del jugador (validación y separación de colores)
   roomCode.ts      → códigos de sala
-  modes.ts         → los modos para el menú y el HUD: nombre, equipos, metas, objetivo, reaparición y área jugable (MODES)
+  modes.ts         → los modos para el menú y el HUD: nombre, equipos, metas, objetivo, rondas (y cuándo se cambia de lado), reaparición y área jugable (MODES)
   hill.ts          → zona de la colina: quién está dentro, quién la controla, puntos y la siguiente zona
   playArea.ts      → área jugable por modo: el mundo acotado (afuera es pared)
   /maps
@@ -129,7 +129,7 @@ Una fase = una sesión de Claude Code = un commit.
 | 7 | ✅ | Granadas (8 tipos, primero las 4 básicas) + estados alterados + botiquines | jugador-y-armas | Lanzar cada granada, sufrir y curar cada estado |
 | 8 | ⬜ | Sistema de modos + Deathmatch (y por equipos) + bots + pantalla final | modos | Partida a 25 bajas con bots |
 | 9 | ✅ | Rey de la Colina | modos | La zona rota y suma puntos |
-| 10 | ⬜ | Rondas + espectador: Duelo 1v1 y Eliminación 5v5 | modos | Duelo a 5 rondas y 5v5 con bots |
+| 10 | ✅ | Rondas + espectador: Duelo 1v1 y Eliminación 5v5 | modos | Duelo a 5 rondas y 5v5 con bots |
 | 11 | ⬜ | Último en pie: mapa completo, 24 jugadores, zona y su animación | modos, mapa | Partida completa con bots |
 | 12 | ⬜ | Celular + menú de ajustes | hud-movil-ajustes | Jugar desde un celular contra alguien en PC |
 | 13 | ⬜ | Personajes de Blender: script, exportación, animaciones, gestos y bailes, rueda de gestos, color | personajes, emotes | Jugadores con el modelo de Blender y su color; hacer un baile y verlo desde otra pestaña |

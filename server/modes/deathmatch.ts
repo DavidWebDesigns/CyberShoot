@@ -75,6 +75,18 @@ export class Deathmatch implements GameMode {
     return true;
   }
 
+  spawnBase(team: TeamId | null): TeamId | null {
+    return team;
+  }
+
+  round(): null {
+    return null;
+  }
+
+  locked(): boolean {
+    return false;
+  }
+
   checkWinCondition(players: readonly ModePlayer[]): MatchResult | null {
     const { scoreLimit, timeLimitS, teams } = this.info;
     const timeUp = timeLimitS > 0 && this.elapsed >= timeLimitS;

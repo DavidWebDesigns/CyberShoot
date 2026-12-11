@@ -3,6 +3,8 @@ import { Block } from '@cybershoot/shared/blocks';
 import {
   BOTS_MAX,
   DM_MAX_PLAYERS,
+  DUEL_ROUND_S,
+  DUEL_ROUNDS_TO_WIN,
   DM_SCORE_LIMIT,
   HEADSHOT_MULT,
   HILL_ROTATE_S,
@@ -15,6 +17,8 @@ import {
   PLAYER_HP,
   RESPAWN_S,
   ROOM_EMPTY_TTL_S,
+  ROUND_END_S,
+  ROUND_FREEZE_S,
   SPAWN_PROTECTION_S,
   SUICIDE_PENALTY,
   TICK_MS,
@@ -24,7 +28,7 @@ import {
 } from '@cybershoot/shared/constants';
 import { hillCenter, hillDistance, insideHill } from '@cybershoot/shared/hill';
 import type { HillZone, MapDef } from '@cybershoot/shared/maps/mapDef';
-import type { ModeId } from '@cybershoot/shared/modes';
+import { MODES, sideSwapRound, type ModeId } from '@cybershoot/shared/modes';
 import { insidePlayArea } from '@cybershoot/shared/playArea';
 import type { InputCommand } from '@cybershoot/shared/playerCommand';
 import type { ServerMessage } from '@cybershoot/shared/protocol';
@@ -37,6 +41,8 @@ import { Room, type PlayerLink } from './room';
 // MVP y reinicio), el suicidio que resta, los equipos sin fuego amigo, el daño y los headshots de
 // cada arma, el área jugable y los bots de prueba (?bots=N). Fase 9: Rey de la Colina (la zona,
 // sus puntos, la rotación, dónde se reaparece, el fin de partida y los bots que van a la zona).
+// Fase 10: las rondas (congelación, sin reaparecer, pausa, ronda nueva en la base con drops nuevos,
+// cambio de lado, espectador al entrar a mitad de ronda) y el Duelo y la Eliminación con bots.
 
 const V = VOXEL_SIZE_M;
 const STEPS_PER_TICK = PHYSICS_HZ / TICK_RATE;
@@ -611,6 +617,202 @@ describe('Rey de la Colina en la sala', () => {
       expect(scoredIn.size).toBeGreaterThanOrEqual(2);
       expect(m.teamScores![0] + m.teamScores![1]).toBeGreaterThanOrEqual(30);
       for (let id = 1; id <= 8; id++) expect(room.debugPlayer(id)!.rejected).toEqual({});
+    });
+  });
+});
+
+describe('rondas en la sala (Duelo y Eliminación)', () => {
+  /** Centro de los pies en el punto de la base `side` del mapa de prueba (m). */
+  const baseX = (side: 0 | 1): number => (testMap.teamSpawns![side][0]!.pos.x + 0.5) * V;
+  const gap = Math.ceil(PHYSICS_HZ / WEAPONS.pistol.fireRate / STEPS_PER_TICK) + 1;
+  type Pump = (ticks: number, players: TestPlayer[]) => void;
+
+  /** `shooter` mata a `victim` con tiros a la cabeza (recargando si hace falta). */
+  function kill(pump: Pump, shooter: TestPlayer, victim: TestPlayer, others: TestPlayer[] = []): void {
+    const everyone = [shooter, victim, ...others];
+    for (let shot = 0; shot < 12 && victim.state.alive; shot++) {
+      if (shooter.state.mag === 0) {
+        shooter.reload();
+        pump(ticksFor(WEAPONS[shooter.state.weapon].reloadS), everyone);
+      }
+      shooter.fire(head(victim), shooter.state.weapon);
+      pump(gap, everyone);
+    }
+    expect(victim.state.alive).toBe(false);
+  }
+
+  /** Lleva la ronda hasta que se pelea (termina la pausa y la congelación). */
+  function toLive(room: Room, pump: Pump, players: TestPlayer[]): void {
+    for (let i = 0; i < ticksFor(ROUND_END_S + ROUND_FREEZE_S + 1) && room.debugMatch().round!.phase !== 'live'; i++) pump(1, players);
+    expect(room.debugMatch().round!.phase).toBe('live');
+  }
+
+  it('Duelo: congelación sin caminar ni disparar; el muerto no reaparece; la ronda nueva lleva a cada uno a su base', () => {
+    const { room, pump } = makeRoom('duel');
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    expect(a.link.last('match')).toMatchObject({ mode: 'duel', round: { number: 0, phase: 'waiting' }, teamScores: [0, 0] });
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    pump(1, [a, b]);
+    expect(a.link.last('match')!.round).toMatchObject({ number: 1, phase: 'freeze', alive: [1, 1], players: [1, 1] });
+    expect(a.state.body.x).toBeCloseTo(baseX(0), 3);
+    expect(b.state.body.x).toBeCloseTo(baseX(1), 3);
+    expect(a.state.protected).toBe(false);
+
+    // Congelados: mira alrededor, pero no camina, no salta ni dispara, y nadie recibe daño.
+    const y = a.state.body.y;
+    a.send(20, { forward: 1, yaw: 1.2, buttons: 1 });
+    a.fire(head(b));
+    pump(3, [b]);
+    expect(a.state.body.x).toBeCloseTo(baseX(0), 3);
+    expect(a.state.body.y).toBeCloseTo(y, 3);
+    expect(a.state.mag).toBe(WEAPONS.pistol.magazine);
+    expect(b.state.hp).toBe(PLAYER_HP);
+
+    toLive(room, pump, [a, b]);
+    expect(a.link.last('match')!.round!.leftS).toBeCloseTo(DUEL_ROUND_S, 0);
+    for (let i = 0; i < 20; i++) {
+      a.send(STEPS_PER_TICK, { forward: 1, yaw: Math.PI / 2 });
+      pump(1, [b]);
+    }
+    expect(Math.abs(a.state.body.x - baseX(0))).toBeGreaterThan(1);
+
+    // A toma un rifle y elimina a B: gana la ronda; B no reaparece.
+    a.grab('rifle');
+    pump(Math.ceil((WEAPON_SWITCH_S * PHYSICS_HZ) / STEPS_PER_TICK) + 1, [a, b]);
+    expect(a.state.weapon).toBe('rifle');
+    kill(pump, a, b);
+    pump(1, [a, b]);
+    expect(a.link.last('match')).toMatchObject({ round: { number: 1, phase: 'over', winner: 0, alive: [1, 0] }, teamScores: [1, 0] });
+    pump(ticksFor(RESPAWN_S), [a, b]);
+    expect(b.state.alive).toBe(false);
+    expect(b.link.last('snapshot')!.me).toMatchObject({ dead: true, respawnS: 0 });
+
+    // Ronda 2: drops nuevos; A conserva su rifle y B vuelve con la pistola, cada uno en su base.
+    const seed = room.debugLoot().seed;
+    pump(ticksFor(ROUND_END_S), [a, b]);
+    expect(a.link.last('match')!.round).toMatchObject({ number: 2, phase: 'freeze', winner: null, alive: [1, 1] });
+    expect(room.debugLoot().seed).not.toBe(seed);
+    expect(a.state).toMatchObject({ alive: true, hp: PLAYER_HP, weapon: 'rifle', primary: { weapon: 'rifle' } });
+    expect(b.state).toMatchObject({ alive: true, hp: PLAYER_HP, weapon: 'pistol', primary: null });
+    expect(a.link.last('respawn')).toMatchObject({ keep: true });
+    expect(b.link.last('respawn')).toMatchObject({ keep: false });
+    expect(a.state.body.x).toBeCloseTo(baseX(0), 3);
+    expect(b.state.body.x).toBeCloseTo(baseX(1), 3);
+    // Las estadísticas siguen (el marcador se pone en cero solo al empezar la partida).
+    expect(a.state.stats.kills).toBe(1);
+  });
+
+  it(`Duelo a ${DUEL_ROUNDS_TO_WIN} rondas: cambian de lado después de la ${sideSwapRound(MODES.duel)} y gana el primero en llegar`, { timeout: 30_000 }, () => {
+    const { room, pump } = makeRoom('duel');
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    for (let r = 1; r <= DUEL_ROUNDS_TO_WIN; r++) {
+      toLive(room, pump, [a, b]);
+      const swapped = r > sideSwapRound(MODES.duel);
+      expect(room.debugMatch().round).toMatchObject({ number: r, swapped });
+      expect(a.state.body.x).toBeCloseTo(baseX(swapped ? 1 : 0), 3);
+      kill(pump, a, b);
+      pump(1, [a, b]);
+    }
+    expect(room.debugMatch().phase).toBe('ended');
+    expect(b.link.last('match')).toMatchObject({ phase: 'ended', teamScores: [DUEL_ROUNDS_TO_WIN, 0], result: { reason: 'score', winner: 0, winnerTeam: 0, mvp: a.id } });
+    // Partida nueva: marcador en cero, ronda 1 sin cambio de lado.
+    pump(ticksFor(MATCH_END_SCREEN_S + 0.5), [a, b]);
+    expect(a.link.last('match')).toMatchObject({ phase: 'playing', teamScores: [0, 0], round: { number: 1, phase: 'freeze', swapped: false } });
+    expect(a.state).toMatchObject({ alive: true, weapon: 'pistol', stats: { kills: 0, deaths: 0 } });
+    expect(a.state.body.x).toBeCloseTo(baseX(0), 3);
+  });
+
+  it('quien entra en medio de una ronda mira como espectador y aparece al empezar la siguiente', () => {
+    const { room, pump } = makeRoom('elimination');
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    toLive(room, pump, [a, b]);
+    const c = new TestPlayer(room, 'Caro', '#B6FF00');
+    expect(room.debugMatch().teams.get(c.id)).toBe(0);
+    expect(c.state.alive).toBe(false);
+    pump(ticksFor(RESPAWN_S + 1), [a, b, c]);
+    expect(c.state.alive).toBe(false);
+    expect(c.link.last('snapshot')!.me).toMatchObject({ dead: true, respawnS: 0 });
+    expect(a.link.last('match')!.round).toMatchObject({ alive: [1, 1], players: [2, 1] });
+    kill(pump, a, b, [c]);
+    pump(ticksFor(ROUND_END_S) + 1, [a, b, c]);
+    expect(room.debugMatch().round).toMatchObject({ number: 2, phase: 'freeze', alive: [2, 1] });
+    expect(c.state).toMatchObject({ alive: true, hp: PLAYER_HP, weapon: 'pistol' });
+  });
+
+  it('las granadas no duran de una ronda a la otra y lo recogido no reaparece dentro de la ronda', () => {
+    const { room, pump } = makeRoom('elimination');
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    toLive(room, pump, [a, b]);
+    const before = room.debugLoot().items.length;
+    expect(before).toBeGreaterThan(0);
+    a.grab('smoke');
+    pump(2, [a, b]);
+    expect(a.state.grenades).toEqual(['smoke']);
+    room.receiveCombat(a.id, { t: 'throw', seq: a.seq, kind: 'smoke', origin: a.eye, yaw: 0, pitch: 0, soft: true });
+    pump(ticksFor(3), [a, b]);
+    expect(room.debugGrenades().zones).toBe(1);
+    kill(pump, a, b);
+    pump(ticksFor(ROUND_END_S) + 2, [a, b]);
+    expect(room.debugMatch().round!.number).toBe(2);
+    expect(room.debugGrenades()).toEqual({ live: 0, zones: 0 });
+    expect(room.debugLoot().pending).toBe(0);
+  });
+
+  describe('con bots en la bodega del mapa 1', () => {
+    let map: LoadedMap;
+    beforeAll(() => {
+      map = loadMap('industrial-complex');
+    });
+
+    it('Eliminación 5v5: las rondas terminan por eliminación, nadie reaparece en medio y en la congelación nadie se mueve', { timeout: 120_000 }, () => {
+      const { room, tick } = makeRoom('elimination', { map: map.def, world: map.grid });
+      expect(room.addBots(BOTS_MAX)).toBe(MODES.elimination.maxPlayers - 1);
+      const ids = [...room.debugMatch().teams.keys()];
+      let wiped = 0;
+      let timedOut = 0;
+      let lastPhase = '';
+      let frozenAt: Map<number, number> | null = null;
+      let lastAlive = [0, 0];
+      for (let i = 0; i < ticksFor(8 * 60) && room.debugMatch().phase === 'playing'; i++) {
+        tick();
+        const round = room.debugMatch().round!;
+        if (round.phase === 'live' && lastPhase === 'live') {
+          // Nadie revive dentro de la ronda.
+          expect(round.alive[0]).toBeLessThanOrEqual(lastAlive[0]!);
+          expect(round.alive[1]).toBeLessThanOrEqual(lastAlive[1]!);
+        }
+        if (round.phase === 'freeze') {
+          frozenAt ??= new Map(ids.map((id) => [id, room.debugPlayer(id)!.body.x]));
+          for (const id of ids) expect(room.debugPlayer(id)!.body.x).toBeCloseTo(frozenAt.get(id)!, 3);
+        } else {
+          frozenAt = null;
+        }
+        if (round.phase === 'over' && lastPhase === 'live') {
+          if (round.alive[0] === 0 || round.alive[1] === 0) wiped++;
+          else timedOut++;
+        }
+        lastPhase = round.phase;
+        lastAlive = round.alive;
+      }
+      expect(wiped).toBeGreaterThanOrEqual(3);
+      expect(wiped).toBeGreaterThan(timedOut);
+      for (const id of ids) expect(room.debugPlayer(id)!.rejected).toEqual({});
+    });
+
+    it('Duelo con un bot: el bot sale a buscar al rival y gana rondas', { timeout: 120_000 }, () => {
+      const { room, pump } = makeRoom('duel', { map: map.def, world: map.grid });
+      expect(room.addBots(BOTS_MAX)).toBe(1);
+      const a = new TestPlayer(room, 'Ana', '#00E5FF');
+      let botWins = 0;
+      for (let i = 0; i < 3 * (DUEL_ROUND_S + ROUND_FREEZE_S + ROUND_END_S) * TICK_RATE && room.debugMatch().phase === 'playing'; i++) {
+        pump(1, [a]);
+        botWins = room.debugMatch().teamScores![room.debugMatch().teams.get(a.id) === 0 ? 1 : 0];
+        if (botWins >= 2) break;
+      }
+      expect(botWins).toBeGreaterThanOrEqual(2);
     });
   });
 });

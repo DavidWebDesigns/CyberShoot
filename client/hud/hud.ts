@@ -221,7 +221,8 @@ export class Hud {
     this.glare.style.opacity = String(s.glare);
 
     // Muerte y protección.
-    if (s.respawnS !== null) this.deathTimer.textContent = `REAPARECES EN ${Math.max(0, s.respawnS).toFixed(1)} s`;
+    // Sin reaparición (por rondas: hasta la ronda siguiente), sin cuenta.
+    this.deathTimer.textContent = s.respawnS !== null ? `REAPARECES EN ${Math.max(0, s.respawnS).toFixed(1)} s` : '';
     this.shield.hidden = !(s.protectedS > 0 && s.respawnS === null);
     if (!this.shield.hidden) this.shield.textContent = `PROTEGIDO ${s.protectedS.toFixed(1)} s · DISPARAR LA QUITA`;
 

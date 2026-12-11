@@ -100,7 +100,7 @@ export class KingOfTheHill implements GameMode {
     } else if (control.playerId !== 0) {
       if (addHillTime(inside[0]!.stats, dt)) score = true;
     }
-    return match || score ? { match, score } : NO_CHANGES;
+    return match || score ? { match, score, newRound: false } : NO_CHANGES;
   }
 
   timeLeftS(): number {
@@ -130,6 +130,18 @@ export class KingOfTheHill implements GameMode {
     if (hillDistance(this.activeZone, x, z) < HILL_SPAWN_CLEAR_M) return false;
     const warning = this.moveAt - this.elapsed <= HILL_WARNING_S;
     return !(warning && hillDistance(this.zones[this.next]!, x, z) < HILL_SPAWN_CLEAR_M);
+  }
+
+  spawnBase(team: TeamId | null): TeamId | null {
+    return team;
+  }
+
+  round(): null {
+    return null;
+  }
+
+  locked(): boolean {
+    return false;
   }
 
   checkWinCondition(players: readonly ModePlayer[]): MatchResult | null {

@@ -1,13 +1,13 @@
 import type { TeamId } from '@cybershoot/shared/modes';
 import type { MatchResult } from '@cybershoot/shared/protocol';
 import { HUD_STYLE, TEAM_COLORS, TEAM_NAMES } from '../render/style';
-import { formatClock } from './matchHud';
-import { killDeathRatio, showHillColumns, sortScore, type Objective, type ScoreRow } from './scoreboard';
+import { formatClock, type SideLabel } from './matchHud';
+import { killDeathRatio, showHillColumns, sortScore, teamLabel, type Objective, type ScoreRow } from './scoreboard';
 
 // Pantalla de fin de partida (docs/modos.md → Fin de partida): quién ganó, el MVP con sus números
 // y el marcador final, con la cuenta hasta la próxima partida (empieza sola). En Rey de la Colina
-// cuentan los puntos y el tiempo en la colina. Los nombres siempre como texto (textContent), nunca
-// como HTML.
+// cuentan los puntos y el tiempo en la colina; por rondas, las rondas ganadas. Los nombres siempre
+// como texto (textContent), nunca como HTML.
 
 /** Filas que se muestran en el marcador final (las demás quedan en Tab). */
 const FINAL_ROWS = 8;
@@ -19,19 +19,25 @@ export interface MatchEndData {
   localId: number;
   myTeam: TeamId | null;
   teams: boolean;
-  /** Qué sumaba puntos: bajas o la zona de la colina. */
+  /** Qué sumaba puntos: bajas, la zona de la colina o las rondas. */
   objective: Objective;
+  /** Por rondas: cuántas se jugaban como mucho. */
+  maxRounds: number;
+  /** Por equipos: cómo se llama y de qué color se ve cada lado (Duelo: cada jugador). */
+  sides?: readonly [SideLabel, SideLabel];
 }
 
 /** Título y color: VICTORIA, DERROTA, EMPATE o GANÓ <nombre>. */
 export function matchTitle(data: MatchEndData): { title: string; subtitle: string; color: string } {
   const { result } = data;
-  const goal = data.objective === 'hill' ? 'PUNTOS' : 'BAJAS';
-  const reason = result.reason === 'score' ? `LLEGÓ A ${data.scoreLimit} ${goal}` : 'SE ACABÓ EL TIEMPO';
+  const goal = { kills: 'BAJAS', hill: 'PUNTOS', rounds: 'RONDAS' }[data.objective];
+  const timeUp = data.objective === 'rounds' ? `SE JUGARON LAS ${data.maxRounds} RONDAS` : 'SE ACABÓ EL TIEMPO';
+  const reason = result.reason === 'score' ? `LLEGÓ A ${data.scoreLimit} ${goal}` : timeUp;
   if (data.teams) {
     if (result.winnerTeam === null) return { title: 'EMPATE', subtitle: reason, color: HUD_STYLE.text };
-    const team = `GANÓ EL EQUIPO ${TEAM_NAMES[result.winnerTeam]} · ${reason}`;
-    const color = TEAM_COLORS[result.winnerTeam];
+    const named = data.sides?.[result.winnerTeam].label;
+    const team = `GANÓ ${named ? teamLabel(result.winnerTeam, data.sides) : `EL EQUIPO ${TEAM_NAMES[result.winnerTeam]}`} · ${reason}`;
+    const color = data.sides?.[result.winnerTeam].color ?? TEAM_COLORS[result.winnerTeam];
     return { title: data.myTeam === result.winnerTeam ? 'VICTORIA' : 'DERROTA', subtitle: team, color };
   }
   if (result.winner === 0) return { title: 'EMPATE', subtitle: reason, color: HUD_STYLE.text };

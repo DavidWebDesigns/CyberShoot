@@ -2,6 +2,14 @@ import {
   DM_MAX_PLAYERS,
   DM_SCORE_LIMIT,
   DM_TIME_LIMIT_S,
+  DUEL_MAX_PLAYERS,
+  DUEL_MAX_ROUNDS,
+  DUEL_ROUND_S,
+  DUEL_ROUNDS_TO_WIN,
+  ELIM_MAX_PLAYERS,
+  ELIM_MAX_ROUNDS,
+  ELIM_ROUND_S,
+  ELIM_ROUNDS_TO_WIN,
   KOTH_MAX_PLAYERS,
   KOTH_RESPAWN_S,
   KOTH_SCORE_LIMIT,
@@ -17,7 +25,7 @@ import {
 // Las reglas viven en server/modes/ (una clase por modo); el cliente solo necesita esto para el
 // menú y el HUD.
 
-export type ModeId = 'practice' | 'deathmatch' | 'teamDeathmatch' | 'kingOfTheHill' | 'teamKingOfTheHill';
+export type ModeId = 'practice' | 'deathmatch' | 'teamDeathmatch' | 'kingOfTheHill' | 'teamKingOfTheHill' | 'duel' | 'elimination';
 
 /** Equipo: 0 = azul (A), 1 = naranja (B). Los colores están en client/render/style.ts. */
 export type TeamId = 0 | 1;
@@ -27,21 +35,36 @@ export interface ModeInfo {
   name: string;
   /** Texto corto para el menú. */
   description: string;
+  /**
+   * Por equipos (o por lados): azul contra naranja, sin fuego amigo, cada uno aparece en la base
+   * de su equipo y el marcador se agrupa por equipo. En el Duelo cada lado es un jugador.
+   */
   teams: boolean;
+  /** Por equipos, todos se ven del color de su equipo; si no, cada uno del suyo (el Duelo). */
+  teamColors: boolean;
   maxPlayers: number;
-  /** Qué suma puntos: las bajas (Deathmatch) o el tiempo en la zona (Rey de la Colina). */
-  objective: 'kills' | 'hill';
-  /** Puntos (bajas o puntos de la colina, del jugador o del equipo) para ganar; 0 = sin fin. */
+  /**
+   * Qué suma puntos: las bajas (Deathmatch), el tiempo en la zona (Rey de la Colina) o las rondas
+   * ganadas (Duelo y Eliminación).
+   */
+  objective: 'kills' | 'hill' | 'rounds';
+  /** Puntos (bajas, puntos de la colina o rondas, del jugador o del equipo) para ganar; 0 = sin fin. */
   scoreLimit: number;
-  /** Duración de la partida (s); 0 = sin fin. */
+  /** Duración de la partida (s); 0 = sin fin (los modos por rondas no tienen reloj de partida). */
   timeLimitS: number;
+  /** Por rondas: cuántas como mucho (si nadie llegó a `scoreLimit`) y cuánto dura cada una (s); 0 sin rondas. */
+  maxRounds: number;
+  roundS: number;
   /** Id del área jugable del mapa (`playAreas`), o null = todo el mapa. */
   playArea: string | null;
-  /** Segundos muerto hasta reaparecer. */
+  /** Segundos muerto hasta reaparecer (por rondas, solo mientras se espera a que haya dos lados). */
   respawnS: number;
   /** Herramientas de prueba: llevar al jugador de un lugar a otro (P), muñecos, `cybershoot.give`. */
   practiceTools: boolean;
 }
+
+/** Lo que no cambia entre los modos sin rondas. */
+const NO_ROUNDS = { maxRounds: 0, roundS: 0 } as const;
 
 export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
   deathmatch: {
@@ -49,10 +72,12 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
     name: 'Deathmatch',
     description: `Todos contra todos en la bodega · ${DM_SCORE_LIMIT} bajas`,
     teams: false,
+    teamColors: false,
     maxPlayers: DM_MAX_PLAYERS,
     objective: 'kills',
     scoreLimit: DM_SCORE_LIMIT,
     timeLimitS: DM_TIME_LIMIT_S,
+    ...NO_ROUNDS,
     playArea: 'warehouse',
     respawnS: RESPAWN_S,
     practiceTools: false,
@@ -62,10 +87,12 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
     name: 'Deathmatch por equipos',
     description: `Azul contra naranja en la bodega · ${TDM_SCORE_LIMIT} bajas`,
     teams: true,
+    teamColors: true,
     maxPlayers: TDM_MAX_PLAYERS,
     objective: 'kills',
     scoreLimit: TDM_SCORE_LIMIT,
     timeLimitS: DM_TIME_LIMIT_S,
+    ...NO_ROUNDS,
     playArea: 'warehouse',
     respawnS: RESPAWN_S,
     practiceTools: false,
@@ -75,10 +102,12 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
     name: 'Rey de la Colina',
     description: `Todos contra todos por la zona que rota · ${KOTH_SCORE_LIMIT} puntos`,
     teams: false,
+    teamColors: false,
     maxPlayers: KOTH_MAX_PLAYERS,
     objective: 'hill',
     scoreLimit: KOTH_SCORE_LIMIT,
     timeLimitS: KOTH_TIME_LIMIT_S,
+    ...NO_ROUNDS,
     playArea: 'warehouse',
     respawnS: KOTH_RESPAWN_S,
     practiceTools: false,
@@ -88,12 +117,46 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
     name: 'Rey de la Colina por equipos',
     description: `Azul contra naranja por la zona que rota · ${KOTH_SCORE_LIMIT} puntos`,
     teams: true,
+    teamColors: true,
     maxPlayers: KOTH_MAX_PLAYERS,
     objective: 'hill',
     scoreLimit: KOTH_SCORE_LIMIT,
     timeLimitS: KOTH_TIME_LIMIT_S,
+    ...NO_ROUNDS,
     playArea: 'warehouse',
     respawnS: KOTH_RESPAWN_S,
+    practiceTools: false,
+  },
+  duel: {
+    id: 'duel',
+    name: 'Duelo 1 contra 1',
+    description: `Uno contra uno por rondas, sin reaparecer · ${DUEL_ROUNDS_TO_WIN} rondas`,
+    teams: true,
+    teamColors: false,
+    maxPlayers: DUEL_MAX_PLAYERS,
+    objective: 'rounds',
+    scoreLimit: DUEL_ROUNDS_TO_WIN,
+    timeLimitS: 0,
+    maxRounds: DUEL_MAX_ROUNDS,
+    roundS: DUEL_ROUND_S,
+    playArea: 'warehouse',
+    respawnS: RESPAWN_S,
+    practiceTools: false,
+  },
+  elimination: {
+    id: 'elimination',
+    name: 'Eliminación 5 contra 5',
+    description: `Azul contra naranja por rondas, sin reaparecer · ${ELIM_ROUNDS_TO_WIN} rondas`,
+    teams: true,
+    teamColors: true,
+    maxPlayers: ELIM_MAX_PLAYERS,
+    objective: 'rounds',
+    scoreLimit: ELIM_ROUNDS_TO_WIN,
+    timeLimitS: 0,
+    maxRounds: ELIM_MAX_ROUNDS,
+    roundS: ELIM_ROUND_S,
+    playArea: 'warehouse',
+    respawnS: RESPAWN_S,
     practiceTools: false,
   },
   practice: {
@@ -101,10 +164,12 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
     name: 'Práctica libre',
     description: 'Todo el mapa, sin fin, con herramientas de prueba',
     teams: false,
+    teamColors: false,
     maxPlayers: ROOM_MAX_PLAYERS,
     objective: 'kills',
     scoreLimit: 0,
     timeLimitS: 0,
+    ...NO_ROUNDS,
     playArea: null,
     respawnS: RESPAWN_S,
     practiceTools: true,
@@ -112,7 +177,7 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
 };
 
 /** En el orden del menú. */
-export const MODE_IDS: readonly ModeId[] = ['deathmatch', 'teamDeathmatch', 'kingOfTheHill', 'teamKingOfTheHill', 'practice'];
+export const MODE_IDS: readonly ModeId[] = ['deathmatch', 'teamDeathmatch', 'kingOfTheHill', 'teamKingOfTheHill', 'duel', 'elimination', 'practice'];
 
 export function isModeId(value: unknown): value is ModeId {
   return typeof value === 'string' && (MODE_IDS as readonly string[]).includes(value);
@@ -120,4 +185,12 @@ export function isModeId(value: unknown): value is ModeId {
 
 export function isTeamId(value: unknown): value is TeamId {
   return value === 0 || value === 1;
+}
+
+/**
+ * Por rondas: después de qué ronda los equipos cambian de lado (de base), a la mitad de las rondas
+ * como mucho (Eliminación: 15 → después de la 7; Duelo: 9 → después de la 4). 0 = nunca.
+ */
+export function sideSwapRound(info: Pick<ModeInfo, 'maxRounds'>): number {
+  return Math.floor(info.maxRounds / 2);
 }

@@ -141,11 +141,11 @@ describe('parseServerMessage', () => {
     expect(parseServerMessage(JSON.stringify({ t: 'snapshot', k: 1, a: 0, y: you, m: [100, 0, 0, 0], p: [] }))).toBeNull();
   });
 
-  it('match: el estado de la partida, la zona de la colina y el resultado vuelven iguales; un modo desconocido se rechaza', () => {
+  it('match: el estado de la partida, la zona de la colina, la ronda y el resultado vuelven iguales; un modo desconocido se rechaza', () => {
     const messages: ServerMessage[] = [
-      { t: 'match', mode: 'deathmatch', phase: 'playing', timeLeftS: 512.5, scoreLimit: 25, teamScores: null, hill: null, result: null },
-      { t: 'match', mode: 'teamDeathmatch', phase: 'ended', timeLeftS: 14, scoreLimit: 50, teamScores: [50, -1], hill: null, result: { reason: 'score', winner: 0, winnerTeam: 0, mvp: 3 } },
-      { t: 'match', mode: 'deathmatch', phase: 'ended', timeLeftS: 3, scoreLimit: 25, teamScores: null, hill: null, result: { reason: 'time', winner: 0, winnerTeam: null, mvp: 2 } },
+      { t: 'match', mode: 'deathmatch', phase: 'playing', timeLeftS: 512.5, scoreLimit: 25, teamScores: null, hill: null, round: null, result: null },
+      { t: 'match', mode: 'teamDeathmatch', phase: 'ended', timeLeftS: 14, scoreLimit: 50, teamScores: [50, -1], hill: null, round: null, result: { reason: 'score', winner: 0, winnerTeam: 0, mvp: 3 } },
+      { t: 'match', mode: 'deathmatch', phase: 'ended', timeLeftS: 3, scoreLimit: 25, teamScores: null, hill: null, round: null, result: { reason: 'time', winner: 0, winnerTeam: null, mvp: 2 } },
       {
         t: 'match',
         mode: 'teamKingOfTheHill',
@@ -154,6 +154,7 @@ describe('parseServerMessage', () => {
         scoreLimit: 150,
         teamScores: [12, 40],
         hill: { zone: 2, next: 4, moveInS: 7.5, holderTeam: 1, holderId: 0, contested: false },
+        round: null,
         result: null,
       },
       {
@@ -164,6 +165,29 @@ describe('parseServerMessage', () => {
         scoreLimit: 150,
         teamScores: null,
         hill: { zone: 0, next: 3, moveInS: 60, holderTeam: null, holderId: 0, contested: true },
+        round: null,
+        result: null,
+      },
+      {
+        t: 'match',
+        mode: 'elimination',
+        phase: 'playing',
+        timeLeftS: 0,
+        scoreLimit: 8,
+        teamScores: [3, 5],
+        hill: null,
+        round: { number: 9, phase: 'over', leftS: 4.2, winner: 1, alive: [0, 2], players: [5, 4], swapped: true },
+        result: null,
+      },
+      {
+        t: 'match',
+        mode: 'duel',
+        phase: 'playing',
+        timeLeftS: 0,
+        scoreLimit: 5,
+        teamScores: [0, 0],
+        hill: null,
+        round: { number: 0, phase: 'waiting', leftS: 0, winner: null, alive: [1, 0], players: [1, 0], swapped: false },
         result: null,
       },
     ];
@@ -175,6 +199,12 @@ describe('parseServerMessage', () => {
     expect(parseServerMessage(JSON.stringify({ ...messages[3], hill: { ...hill, zone: -1 } }))).toBeNull();
     expect(parseServerMessage(JSON.stringify({ ...messages[3], hill: { ...hill, contested: 'no' } }))).toBeNull();
     expect(parseServerMessage(JSON.stringify({ ...messages[3], hill: undefined }))).toBeNull();
+    const round = { number: 9, phase: 'over', leftS: 4.2, winner: 1, alive: [0, 2], players: [5, 4], swapped: true };
+    expect(parseServerMessage(JSON.stringify({ ...messages[5], round: { ...round, phase: 'warmup' } }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...messages[5], round: { ...round, winner: 3 } }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...messages[5], round: { ...round, alive: [1, -1] } }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...messages[5], round: { ...round, players: [5] } }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...messages[5], round: undefined }))).toBeNull();
   });
 
   it('hit, hurt, kill, respawn y score vuelven iguales', () => {
@@ -182,7 +212,8 @@ describe('parseServerMessage', () => {
       { t: 'hit', target: 2, damage: 63, head: true, killed: false },
       { t: 'hurt', attacker: 0, x: 12.5, z: -3, damage: 50, hp: 50, cause: 'fall' },
       { t: 'kill', killer: 1, victim: 2, cause: 'sniper', headshot: true },
-      { t: 'respawn', yaw: -1.5 },
+      { t: 'respawn', yaw: -1.5, keep: false },
+      { t: 'respawn', yaw: 0.5, keep: true },
       { t: 'score', players: [{ id: 1, kills: 3, deaths: 1, assists: 2, damage: 340, headshots: 1, hillS: 75, pingMs: 42 }] },
     ];
     for (const message of messages) expect(parseServerMessage(encodeMessage(message))).toEqual(message);

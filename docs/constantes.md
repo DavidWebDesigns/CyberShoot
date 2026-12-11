@@ -72,8 +72,8 @@ Límites del servidor (no son de gameplay; viven en `server/config.ts`): 500 sal
 | `WATER_EXIT_STEP_M` (orilla a la que se trepa desde el agua) | 1.5 |
 | `LADDER_CLIMB_SPEED` (escaleras de mano) | 4 m/s |
 | `FALL_DAMAGE_MIN_M` / `FALL_DEATH_M` | 4 / 12 m (en línea recta entre ambos, redondeado hacia arriba: 8 m = 50) |
-| `RESPAWN_S` | 3 (Rey de la Colina: `KOTH_RESPAWN_S` = 5) |
-| `SPAWN_PROTECTION_S` (también al entrar a la sala; disparar la corta) | 2 |
+| `RESPAWN_S` | 3 (Rey de la Colina: `KOTH_RESPAWN_S` = 5; por rondas no se reaparece dentro de la ronda) |
+| `SPAWN_PROTECTION_S` (también al entrar a la sala; disparar la corta; no al empezar una ronda) | 2 |
 | `SPAWN_FAR_FRACTION` (se reaparece al azar entre los puntos al menos así de lejos de los enemigos, comparado con el más lejano) | 0.75 |
 | `ASSIST_MIN_DAMAGE` (daño a una víctima que mató otro para sumar asistencia) | 40 |
 | `FOOTSTEP_HEAR_RADIUS_M` (hasta dónde se oyen los pasos de los demás) | 35 m |
@@ -144,7 +144,7 @@ Drops (`server/loot.ts`; la rareza es `LOOT_TABLE` en `shared/weapons.ts`, la co
 | Constante | Valor |
 |---|---|
 | `DROPS_ACTIVE` (drops del mapa a la vez) | 12 (Último en pie: ~20, sin reaparición) |
-| `DROP_RESPAWN_MIN_S` / `DROP_RESPAWN_MAX_S` (otro sorteo en otro punto tras recoger) | 20 / 40, al azar |
+| `DROP_RESPAWN_MIN_S` / `DROP_RESPAWN_MAX_S` (otro sorteo en otro punto tras recoger) | 20 / 40, al azar (por rondas no hay: los drops se regeneran enteros al empezar cada ronda) |
 | `DROP_MIN_DIST_SPAWN_M` (puntos candidatos lejos de los spawns) | 15 |
 | `DROP_MIN_DIST_PLAYER_M` (al reaparecer, lejos de todo jugador) | 15 |
 | `DROP_SIGHT_HEIGHT_M` (altura sobre el piso que no debe ver ningún jugador al reaparecer) | 0.6 |
@@ -164,14 +164,23 @@ Cómo se ve lo que hay en el piso (base hexagonal, anillo, flotar, girar, parpad
 | Deathmatch (`DM_MAX_PLAYERS`, `DM_SCORE_LIMIT`, `DM_TIME_LIMIT_S`) | hasta 12 | 25 bajas | 10 min |
 | Deathmatch por equipos (`TDM_MAX_PLAYERS`, `TDM_SCORE_LIMIT`; mismo tiempo) | hasta 12 | 50 bajas del equipo | 10 min |
 | Rey de la Colina, también por equipos (`KOTH_MAX_PLAYERS`, `KOTH_SCORE_LIMIT`, `KOTH_TIME_LIMIT_S`) | hasta 10 | 150 puntos (1/s en la zona) | 10 min; zona rota cada 60 s, aviso 10 s antes |
-| Duelo 1v1 | 2 | 5 rondas | rondas de 90 s |
-| Eliminación 5v5 | hasta 10 | 8 rondas (máx. 15) | rondas de 2 min, congelación 5 s |
+| Duelo 1v1 (`DUEL_MAX_PLAYERS`, `DUEL_ROUNDS_TO_WIN`, `DUEL_MAX_ROUNDS`, `DUEL_ROUND_S`) | 2 | 5 rondas (máx. 9) | rondas de 90 s; cambio de lado tras la 4 |
+| Eliminación 5v5 (`ELIM_MAX_PLAYERS`, `ELIM_ROUNDS_TO_WIN`, `ELIM_MAX_ROUNDS`, `ELIM_ROUND_S`) | hasta 10 | 8 rondas (máx. 15) | rondas de 2 min; cambio de lado tras la 7 |
 | Último en pie | hasta 24 | último vivo | ~13 min |
 
 | Constante | Valor |
 |---|---|
 | `MATCH_END_SCREEN_S` (pantalla de fin de partida hasta la próxima, que empieza sola) | 15 s |
-| `SUICIDE_PENALTY` (bajas que resta morir por caída, granada propia o zona; no en práctica libre ni en Rey de la Colina) | 1 |
+| `SUICIDE_PENALTY` (bajas que resta morir por caída, granada propia o zona; no en práctica libre, Rey de la Colina ni por rondas) | 1 |
+
+## Rondas (Duelo y Eliminación)
+| Constante | Valor |
+|---|---|
+| `ROUND_FREEZE_S` (congelación al empezar cada ronda: todos en su base, nadie camina, dispara ni recibe daño) | 5 s |
+| `ROUND_END_S` (pausa al terminar la ronda, con el cartel de quién la ganó) | 5 s |
+| Cambio de lado (`sideSwapRound` en `shared/modes.ts`) | después de la mitad de las rondas máximas, redondeada hacia abajo: 7 en 5v5, 4 en el Duelo |
+
+Cómo sigue la cámara al compañero en el modo espectador (espera antes de empezar, distancia atrás, altura, suavizado) está en `COMBAT_FEEL.spectator` de `client/render/style.ts`.
 
 ## Rey de la Colina
 | Constante | Valor |

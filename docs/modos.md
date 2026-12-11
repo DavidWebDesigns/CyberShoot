@@ -1,6 +1,6 @@
 # Modos de juego
 
-Arquitectura: cada modo es una clase en `server/modes/` que implementa una interfaz común (`server/modes/gameMode.ts`). La sala (`server/room.ts`) no sabe de reglas; solo le pregunta al modo activo. Lo que el cliente necesita saber de cada modo (nombre, descripción, si es por equipos, metas, área del mapa, si se gana por bajas o por puntos de la colina, segundos para reaparecer) está en `shared/modes.ts` (`MODES`).
+Arquitectura: cada modo es una clase en `server/modes/` que implementa una interfaz común (`server/modes/gameMode.ts`). La sala (`server/room.ts`) no sabe de reglas; solo le pregunta al modo activo. Lo que el cliente necesita saber de cada modo (nombre, descripción, si es por equipos, si los neones van del color del equipo, metas, área del mapa, si se gana por bajas, por puntos de la colina o por rondas, rondas máximas y duración de cada una, segundos para reaparecer) está en `shared/modes.ts` (`MODES`).
 
 ```ts
 interface GameMode {
@@ -12,29 +12,32 @@ interface GameMode {
   areEnemies(a: ModePlayer, b: ModePlayer): boolean;
   canDamage(attacker: ModePlayer | null, victim: ModePlayer, cause: DamageCause): boolean;  // fuego amigo
   canApplyStatus(source: ModePlayer | null, victim: ModePlayer, status: StatusId): boolean;
-  tick(dt: number, players: ModeActor[]): ModeChanges;  // reloj y zona de la colina; dice si hay que mandar `match` o `score`
-  timeLeftS(): number;
-  teamScores(): [number, number] | null;         // bajas o puntos de la colina de cada equipo
+  tick(dt: number, players: ModeActor[]): ModeChanges;  // reloj, zona de la colina y rondas; dice si hay que mandar `match` o `score`, o empezar una ronda (`newRound`)
+  timeLeftS(): number;                           // 0 = sin reloj de partida (por rondas, el reloj va en `round()`)
+  teamScores(): [number, number] | null;         // bajas, puntos de la colina o rondas ganadas de cada equipo
   hill(): HillState | null;                      // Rey de la Colina: zona activa, siguiente y quién la controla
   spawnAllowed(x: number, z: number): boolean;   // Rey de la Colina: no reaparecer en la zona ni junto a ella
+  spawnBase(team: TeamId | null): TeamId | null; // en qué base (`teamSpawns`) aparece un equipo: por rondas cambian de lado a la mitad
+  round(): RoundState | null;                    // por rondas: número, fase, segundos, quién ganó la última, vivos y jugadores de cada lado, si cambiaron de lado
+  locked(): boolean;                             // todo congelado (por rondas: congelación y fin de ronda)
   checkWinCondition(players: ModePlayer[]): MatchResult | null;
   reset(): void;                                 // partida nueva
 }
 ```
 
-`ModeActor` es un `ModePlayer` con `alive` y `body` (pies en m): lo que el modo necesita para saber quién está en la zona.
+`ModeActor` es un `ModePlayer` con `alive` y `body` (pies en m): lo que el modo necesita para saber quién está en la zona y cuántos quedan vivos de cada lado. Lo que cambia en el mundo al empezar una ronda (llevar a todos a su base, drops nuevos, borrar granadas) lo hace la sala cuando el modo avisa `newRound`; mientras el modo dice `locked()`, la sala no aplica movimiento, saltos, disparos, granadas, botiquines ni recoger, y nadie recibe daño.
 
-`createMode(id, map, random)` (`server/modes/index.ts`) da la clase de cada modo (`map` aporta las `hillZones`; `random` es el generador con semilla de la sala). Hoy (fase 9) existen `deathmatch`, `teamDeathmatch`, `kingOfTheHill`, `teamKingOfTheHill` y `practice` (práctica libre: la clase de Deathmatch sin límites, en todo el mapa, con las herramientas de prueba). Los demás se suman en su fase.
+`createMode(id, map, random)` (`server/modes/index.ts`) da la clase de cada modo (`map` aporta las `hillZones`; `random` es el generador con semilla de la sala). Hoy (fase 10) existen `deathmatch`, `teamDeathmatch`, `kingOfTheHill`, `teamKingOfTheHill`, `duel` y `elimination` (los dos con la clase `Rounds` de `server/modes/rounds.ts`) y `practice` (práctica libre: la clase de Deathmatch sin límites, en todo el mapa, con las herramientas de prueba). Último en pie se suma en su fase.
 
 El modo se elige al crear la sala (menú inicial → modo → "Crear partida" → link para compartir). El menú recuerda el último modo elegido.
 
 ### Flujo de una partida (fase 8)
-1. La sala arranca jugando apenas se crea. Quien entra a mitad de partida aparece enseguida (modos con reaparición).
+1. La sala arranca jugando apenas se crea. Quien entra a mitad de partida aparece enseguida (modos con reaparición); por rondas, queda de espectador hasta la ronda siguiente.
 2. Cada tick el modo cuenta el tiempo (y en Rey de la Colina, la zona y sus puntos) y la sala le pregunta si alguien ganó (`checkWinCondition`).
 3. **Fin de partida:** la sala pasa a `ended`: nadie se mueve ni dispara (los comandos se confirman pero no se aplican), las granadas y los estados se detienen y todos ven la **pantalla de fin de partida** (quién ganó, el MVP con sus bajas, muertes y daño, el marcador final y la cuenta para la próxima).
-4. **Reinicio automático** a los `MATCH_END_SCREEN_S` (15 s): estadísticas en cero, granadas y zonas borradas, drops nuevos (otra semilla) y todos reaparecen con la pistola (por equipos, en la base de su equipo).
+4. **Reinicio automático** a los `MATCH_END_SCREEN_S` (15 s): estadísticas en cero, granadas y zonas borradas, drops nuevos (otra semilla) y todos reaparecen con la pistola (por equipos, en la base de su equipo; por rondas, empieza la ronda 1 con su congelación).
 - **MVP:** el de más bajas; desempate por más daño, luego menos muertes. En Rey de la Colina, antes que todo, el de más tiempo en la colina.
-- El servidor manda el mensaje `match` al entrar, al empezar y al terminar, cada vez que cambian los puntos de los equipos y, en Rey de la Colina, cada vez que la zona se mueve o cambia quién la controla. El reloj (de la partida y de la rotación) lo cuenta el cliente desde el último `match`.
+- El servidor manda el mensaje `match` al entrar, al empezar y al terminar, cada vez que cambian los puntos de los equipos, en Rey de la Colina cada vez que la zona se mueve o cambia quién la controla y, por rondas, cada vez que cambia la fase de la ronda o cuántos quedan vivos de cada lado. El reloj (de la partida, de la rotación y de la ronda) lo cuenta el cliente desde el último `match`.
 
 ## Deathmatch y Deathmatch por equipos (inspirado en CoD Free-for-All / Halo Slayer)
 - Hasta 12 jugadores, cada uno por su cuenta, **con reaparición** (3 s). Se juega solo en el **núcleo de la bodega** (`playAreas.warehouse`, docs/mapa.md → Áreas jugables).
@@ -48,11 +51,12 @@ El modo se elige al crear la sala (menú inicial → modo → "Crear partida" �
   - Todos los neones de un equipo van de su color (docs/arte.md); el marcador se agrupa por equipo.
 
 ### Bots de prueba (`?bots=N`, fase 8)
-Para probar los modos sin más personas: abrir el juego con `?bots=N` (por ejemplo `http://localhost:3000/?bots=7`) y crear una partida; la sala se llena con N bots (`BOTS_MAX` = 23, nunca más que los cupos del modo menos uno). Si entra una persona y la sala está llena, sale un bot (por equipos, del equipo más grande). Una sala con solo bots se borra igual que una vacía.
+Para probar los modos sin más personas: abrir el juego con `?bots=N` (por ejemplo `http://localhost:3000/?bots=7`) y crear una partida; la sala se llena con N bots (`BOTS_MAX` = 23, nunca más que los cupos del modo menos uno: el Duelo con `?bots=1`, el 5v5 lleno con `?bots=9`). Si entra una persona y la sala está llena, sale un bot (por equipos, del equipo más grande). Una sala con solo bots se borra igual que una vacía.
 - Salen en la lista y el marcador como "BOT Nombre" con un color propio. Son jugadores como cualquiera para el servidor: mandan sus comandos y disparos por el mismo camino y con la misma validación (cadencia, munición, compensación de lag).
 - **Se mueven** por el grafo `botWaypoints` del mapa (A*), van por un arma si solo tienen la pistola, persiguen al enemigo que vieron (o al más cercano, `BOT_HUNT_CHANCE`) y si no, recorren el mapa. Si se traban, saltan y luego buscan otro camino.
 - **Disparan con puntería imperfecta:** ven en un cono de `BOT_FOV_DEG` hasta `BOT_SIGHT_M` sin paredes en medio (cegados no ven), reaccionan en `BOT_REACTION_MIN_S`–`BOT_REACTION_MAX_S`, apuntan al pecho con un error de `BOT_AIM_ERROR_DEG` que se corrige en `BOT_AIM_SETTLE_S`, con temblor y un giro máximo, y disparan solo cuando la mira está a menos de `BOT_FIRE_CONE_DEG`. Se mueven de lado mientras pelean, recargan y cambian a la pistola si se quedan sin balas.
 - **En Rey de la Colina** van a la zona casi siempre (`BOT_HILL_CHANCE`), la siguen cuando se mueve, una vez dentro se mueven a otro lugar de la zona y pelean sin salir de ella. Para que lleguen, el centro de cada zona tiene que verse en línea recta desde algún punto del grafo (lo revisa `server/botNav.test.ts`).
+- **Por rondas** pelean como en Deathmatch por equipos; durante la congelación y el fin de ronda no piensan (se quedan quietos) y al empezar cada ronda olvidan a quién perseguían.
 - No lanzan granadas ni usan botiquines (fuera del MVP: "bots inteligentes").
 
 ## Rey de la Colina (inspirado en Halo King of the Hill y CoD Hardpoint)
@@ -68,18 +72,27 @@ Para probar los modos sin más personas: abrir el juego con `?bots=N` (por ejemp
 - **HUD** (docs/hud-movil-ajustes.md): por equipos, barras de puntos hacia la meta; la zona del color de quien la controla; arriba al centro el nombre de la zona con una **flecha** que apunta hacia ella y la distancia, quién suma o si está disputada, cuánto falta para que se mueva y, durante el aviso, la flecha a la **siguiente**.
 - En el marcador se agrega la columna **Tiempo en la colina** (los segundos en que sumaste puntos).
 
-## Duelo 1 contra 1
-- Misma lógica de rondas que 5v5, pero 1 jugador por lado.
-- Gana el primero en **5 rondas**. Rondas de 90 s.
-- Spawns en extremos opuestos del mapa. Drops del mapa activos (pelear por el francotirador es parte del duelo).
-
 ## Eliminación 5 contra 5 (estilo Counter-Strike)
-- 2 equipos de hasta 5. Se puede empezar con menos (mínimo 1 por lado).
-- **Por rondas, sin reaparecer dentro de la ronda.** Gana la ronda el equipo que elimine al otro o el que tenga más vivos al acabar el tiempo (2 min).
-- Gana la partida el primero en **8 rondas** (máximo 15). Cambio de lado a la mitad.
-- Al inicio de cada ronda: 5 s de "congelación"; quienes murieron empiezan con pistola y se **regeneran los drops** del mapa (armas, granadas y botiquines). Los que sobreviven conservan lo que llevaban.
-- Al morir: modo espectador siguiendo a un compañero vivo.
-- Fuego amigo desactivado (las reglas de granadas están en docs/jugador-y-armas.md).
+- 2 equipos (**azul** y **naranja**) de hasta 5 (`ELIM_MAX_PLAYERS` = 10). Se puede empezar con menos (mínimo 1 por lado). Se juega en el **núcleo de la bodega** (`playAreas.warehouse`). Código: `server/modes/rounds.ts` (la clase `Rounds`, la misma del Duelo); las reglas puras son `roundOutcome` (quién gana la ronda), `matchOutcome` (quién gana la partida) y `sideSwapRound` (`shared/modes.ts`, cuándo se cambia de lado).
+- **Por rondas, sin reaparecer dentro de la ronda.** Cada ronda pasa por estas fases (`RoundState.phase`, en el mensaje `match`):
+  1. **Esperando** (`waiting`): mientras a un lado no le quede nadie (la sala recién creada o se fue todo un equipo) se juega libre, con reaparición a los 3 s, hasta que haya alguien en los dos lados. Lo que pase ahí no cuenta: el marcador se pone en cero al empezar la ronda 1.
+  2. **Congelación** (`freeze`, `ROUND_FREEZE_S` = 5 s): todos aparecen en la base de su equipo con vida llena y sin estados. Se puede mirar alrededor, recargar y cambiar de arma, pero no caminar, saltar, disparar, lanzar granadas, usar el botiquín ni recoger, y nadie recibe daño. Sin protección al aparecer: la congelación ya deja a cada equipo en su base.
+  3. **Ronda** (`live`, `ELIM_ROUND_S` = 2 min): gana la ronda el equipo que elimina al otro; al acabarse el tiempo, el que tiene más vivos. Con los mismos vivos (o si mueren los últimos de los dos lados en el mismo instante) es **empate**: cuenta como jugada y nadie la suma.
+  4. **Fin de ronda** (`over`, `ROUND_END_S` = 5 s): todo quieto, como en la congelación, con el cartel de quién la ganó. Después, la siguiente ronda (o la pantalla de fin de partida).
+- Gana la partida el primero en **8 rondas** (`ELIM_ROUNDS_TO_WIN`). Si se juegan las **15** (`ELIM_MAX_ROUNDS`; puede pasar con rondas empatadas), gana el que ganó más, o es empate. **MVP** como en Deathmatch (más bajas, luego daño, luego menos muertes).
+- **Cambio de lado** después de la ronda 7 (`sideSwapRound`: la mitad de las rondas máximas, redondeada hacia abajo): desde la ronda 8 cada equipo aparece en la base del otro (`teamSpawns`; al principio azul al oeste y naranja al este). El cartel de la congelación lo avisa.
+- **Al empezar cada ronda** (la sala, cuando el modo avisa `newRound`): se borran las granadas y sus zonas, los **drops del mapa se regeneran** con otra semilla (armas, munición, granadas y botiquines; lo soltado al morir desaparece) y, dentro de la ronda, lo que se recoge **no reaparece**. Quienes murieron (y quienes entraron durante la ronda) empiezan con la pistola; quienes sobrevivieron **conservan** lo que llevaban (armas con su munición, granadas y botiquines), con vida llena. En la ronda 1 todos empiezan de cero.
+- **Quien entra a mitad de ronda** (o vuelve después de desconectarse) queda fuera, de espectador, hasta la siguiente. Va al equipo con menos jugadores; si son iguales, al que va perdiendo.
+- **Al morir: modo espectador.** A los 2 s (`COMBAT_FEEL.spectator` en `client/render/style.ts`) la cámara sigue a un **compañero vivo** desde atrás y un poco arriba, mirando hacia donde él apunta y sin atravesar paredes (si no te queda ninguno, a cualquiera vivo). **Clic o espacio** pasa al siguiente. Abajo al centro dice a quién sigues.
+- Las bajas no dan rondas y el suicidio no resta. **Fuego amigo desactivado** como en Deathmatch por equipos (la cegadora sí ciega a los aliados; las reglas de granadas están en docs/jugador-y-armas.md). Los neones van del color del equipo.
+- **HUD** (docs/hud-movil-ajustes.md): arriba al centro las rondas ganadas de cada equipo con un punto por jugador (lleno = vivo), el reloj de la ronda y "RONDA n · GANA EL PRIMERO EN 8"; en el centro de la pantalla el cartel de la congelación ("RONDA n · EMPIEZA EN 5", "CAMBIO DE LADO", "ÚLTIMA RONDA") y el del fin de ronda ("GANASTE LA RONDA", "PERDISTE LA RONDA" o "RONDA EMPATADA", con el resultado).
+
+## Duelo 1 contra 1
+- La misma lógica de rondas que Eliminación (`server/modes/rounds.ts`), con 1 jugador por lado (`DUEL_MAX_PLAYERS` = 2), en el núcleo de la bodega.
+- Gana el primero en **5 rondas** (`DUEL_ROUNDS_TO_WIN`); como mucho se juegan **9** (`DUEL_MAX_ROUNDS`). Rondas de **90 s** (`DUEL_ROUND_S`), con la misma congelación y fin de ronda. Cambio de lado después de la ronda 4.
+- Cada uno aparece en una base, en extremos opuestos de la bodega (`teamSpawns`). Drops del mapa activos (pelear por el francotirador es parte del duelo), nuevos en cada ronda.
+- Para el servidor son dos lados (azul y naranja), pero cada jugador **conserva el color de neón que eligió** (`teamColors: false` en `MODES`): en el HUD, el marcador y la pantalla final cada lado lleva el nombre y el color de su jugador ("GANÓ <nombre>").
+- Si el rival se va, se espera a otro ("ESPERANDO UN RIVAL") jugando libre.
 
 ## Último en pie (estilo Fortnite)
 - Hasta **24 jugadores** (se rellena con bots), sin equipos, **sin reaparecer**.
@@ -122,7 +135,7 @@ En Rey de la Colina va además **Tiempo en la colina** (m:ss) después del jugad
 - En Deathmatch por equipos: agrupado por equipo (azul arriba), con las bajas del equipo en su encabezado.
 - **Rey de la Colina (fase 9):** columna **Tiempo en la colina** (los segundos en que sumaste puntos, en m:ss); el orden es primero por ese tiempo y después como en Deathmatch. Por equipos, el encabezado de cada equipo dice sus **puntos**. La pantalla de fin de partida muestra la misma columna y el tiempo en la colina del MVP.
 
-- En 5v5 y 1v1: agrupado por equipo, con **rondas ganadas** arriba de cada equipo y un icono de calavera para los muertos de la ronda actual.
+- **Por rondas (fase 10):** agrupado por lado, con las **rondas ganadas** en el encabezado de cada uno (en el Duelo, con el nombre y el color de cada jugador) y una **calavera** junto a los muertos de la ronda en juego. La pantalla de fin de partida dice "LLEGÓ A 8 RONDAS" (o "SE JUGARON LAS 15 RONDAS").
 - En Último en pie: ordenado por bajas, con columna de **posición** y contador de "vivos restantes".
 - Asistencia = hacer 40+ de daño a alguien que mató otro.
 - **Kill feed** (asesino, causa —arma, granada, estado, caída o zona—, víctima, icono de headshot).

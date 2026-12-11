@@ -1,13 +1,13 @@
 import type { DamageCause } from '@cybershoot/shared/combat';
 import type { ModeInfo, TeamId } from '@cybershoot/shared/modes';
-import type { HillState, MatchResult } from '@cybershoot/shared/protocol';
+import type { HillState, MatchResult, RoundState } from '@cybershoot/shared/protocol';
 import type { StatusId } from '@cybershoot/shared/status';
 import type { PlayerStats } from '../stats';
 
 // Interfaz común de los modos (docs/modos.md). La sala (server/room.ts) no sabe de reglas: le
 // pregunta al modo activo a qué equipo va cada uno, quién le puede hacer daño a quién, quién
-// reaparece y dónde, cómo cuenta cada muerte, qué pasa en la zona de la colina y cuándo termina la
-// partida. Un archivo por modo.
+// reaparece y dónde, cómo cuenta cada muerte, qué pasa en la zona de la colina, cuándo empieza una
+// ronda y cuándo está todo congelado, y cuándo termina la partida. Un archivo por modo.
 
 /** Lo que un modo ve de un jugador. Las estadísticas son las del marcador (el modo las puede tocar). */
 export interface ModePlayer {
@@ -22,13 +22,18 @@ export interface ModeActor extends ModePlayer {
   readonly body: { readonly x: number; readonly y: number; readonly z: number };
 }
 
-/** Lo que cambió en un tick y hay que avisar: el estado de la partida (`match`) o el marcador (`score`). */
+/**
+ * Lo que cambió en un tick: hay que avisar el estado de la partida (`match`) o el marcador
+ * (`score`); por rondas, empieza una ronda nueva (`newRound`: la sala lleva a todos a su base,
+ * regenera los drops y borra las granadas).
+ */
 export interface ModeChanges {
   match: boolean;
   score: boolean;
+  newRound: boolean;
 }
 
-export const NO_CHANGES: Readonly<ModeChanges> = { match: false, score: false };
+export const NO_CHANGES: Readonly<ModeChanges> = { match: false, score: false, newRound: false };
 
 export interface GameMode {
   readonly info: ModeInfo;
@@ -38,6 +43,7 @@ export interface GameMode {
   onPlayerJoin(others: readonly ModePlayer[]): TeamId | null;
   /** Murió `victim`; `killer` = quien lo mató, o null si fue un suicidio (caída, granada propia). */
   onPlayerDeath(victim: ModePlayer, killer: ModePlayer | null): void;
+  /** ¿Puede reaparecer (o entrar vivo) ahora? Por rondas, no mientras se pelea una ronda. */
   canRespawn(player: ModePlayer): boolean;
   /** ¿`a` y `b` son enemigos? (sin equipos, todos lo son entre sí). */
   areEnemies(a: ModePlayer, b: ModePlayer): boolean;
@@ -55,6 +61,15 @@ export interface GameMode {
   hill(): HillState | null;
   /** ¿Se puede reaparecer en (x, z) (m)? Rey de la Colina no deja aparecer en la zona ni junto a ella. */
   spawnAllowed(x: number, z: number): boolean;
+  /** La base (`teamSpawns` del mapa) donde aparece `team`: por rondas, los equipos cambian de lado a la mitad. */
+  spawnBase(team: TeamId | null): TeamId | null;
+  /** Por rondas: la ronda en juego; null en los demás modos. */
+  round(): RoundState | null;
+  /**
+   * ¿Todo congelado? (congelación al empezar una ronda y pausa al terminarla): se puede mirar
+   * alrededor, recargar y cambiar de arma, pero no caminar, saltar, disparar, lanzar ni recoger.
+   */
+  locked(): boolean;
   /** ¿Terminó la partida? `players` = los que están en la sala. */
   checkWinCondition(players: readonly ModePlayer[]): MatchResult | null;
   /** Empieza una partida nueva: relojes y puntos de equipo a cero. */

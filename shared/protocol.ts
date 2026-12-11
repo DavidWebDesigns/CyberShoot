@@ -249,10 +249,35 @@ export interface HillState {
   contested: boolean;
 }
 
+/** Momento de una ronda (Duelo y Eliminación, docs/modos.md → Rondas). */
+export type RoundPhase = 'waiting' | 'freeze' | 'live' | 'over';
+export const ROUND_PHASES: readonly RoundPhase[] = ['waiting', 'freeze', 'live', 'over'];
+
+/**
+ * La ronda en juego (modos por rondas): `waiting` = falta alguien de un lado (se juega libre, sin
+ * reloj); `freeze` = congelación al empezar (nadie camina ni dispara); `live` = se pelea, sin
+ * reaparecer; `over` = terminó, se ve quién la ganó y todo queda quieto hasta la siguiente.
+ */
+export interface RoundState {
+  /** Número de la ronda (1, 2, …); 0 = todavía no empezó ninguna. */
+  number: number;
+  phase: RoundPhase;
+  /** Segundos que le quedan a la fase (congelación, ronda o pausa; 0 esperando). El cliente los cuenta desde que llegó. */
+  leftS: number;
+  /** Terminada (`over`): el equipo que la ganó (null = empate). */
+  winner: TeamId | null;
+  /** Vivos y jugadores de cada equipo [azul, naranja]. */
+  alive: [number, number];
+  players: [number, number];
+  /** Los equipos cambiaron de lado (de base) a la mitad. */
+  swapped: boolean;
+}
+
 /**
  * A todos: el estado de la partida (docs/modos.md). Llega al entrar, al empezar y al terminar
- * cada partida, cada vez que cambian los puntos de los equipos y, en Rey de la Colina, cada vez
- * que la zona cambia de dueño o de lugar.
+ * cada partida, cada vez que cambian los puntos de los equipos, en Rey de la Colina cada vez que
+ * la zona cambia de dueño o de lugar, y en los modos por rondas cada vez que cambia la ronda o
+ * cuántos quedan vivos.
  */
 export interface MatchMessage {
   t: 'match';
@@ -266,6 +291,8 @@ export interface MatchMessage {
   teamScores: [number, number] | null;
   /** Rey de la Colina: la zona; null en los demás modos. */
   hill: HillState | null;
+  /** Por rondas: la ronda; null en los demás modos. */
+  round: RoundState | null;
   /** Terminada: quién ganó y el MVP. */
   result: MatchResult | null;
 }
@@ -379,6 +406,11 @@ export interface RespawnMessage {
   t: 'respawn';
   /** Hacia dónde mira al aparecer (rad). */
   yaw: number;
+  /**
+   * Conserva lo que llevaba (armas, granadas, botiquines): sobrevivió a la ronda y empieza la
+   * siguiente en su base. Si no, empieza con la pistola.
+   */
+  keep: boolean;
 }
 
 /** Dónde terminó una bala: en el aire (alcance máximo), en un jugador o en una pared. */
@@ -802,8 +834,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return { t: 'kill', killer, victim, cause, headshot };
     }
     case 'respawn': {
-      const yaw = data['yaw'];
-      return isFiniteNumber(yaw) ? { t: 'respawn', yaw } : null;
+      const { yaw, keep } = data;
+      return isFiniteNumber(yaw) && typeof keep === 'boolean' ? { t: 'respawn', yaw, keep } : null;
     }
     case 'shot': {
       const { s: shooter, w: weapon, f: from, e: ends } = data;
@@ -881,7 +913,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return { t: 'blast', id, kind, thrower, x, y, z, pulse, ageS: clamp(ageS, 0, MAX_EVENT_AGE_S), water };
     }
     case 'match': {
-      const { mode, phase, timeLeftS, scoreLimit, teamScores, hill, result } = data;
+      const { mode, phase, timeLeftS, scoreLimit, teamScores, hill, round, result } = data;
       if (!isModeId(mode) || (phase !== 'playing' && phase !== 'ended') || !isFiniteNumber(timeLeftS) || !isNonNegativeInt(scoreLimit)) return null;
       let scores: [number, number] | null = null;
       if (teamScores !== null) {
@@ -896,6 +928,12 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         if ((holderTeam !== null && !isTeamId(holderTeam)) || !isNonNegativeInt(holderId) || typeof contested !== 'boolean') return null;
         hillState = { zone, next, moveInS: Math.max(0, moveInS), holderTeam, holderId, contested };
       }
+      let roundState: RoundState | null = null;
+      if (round !== null) {
+        if (typeof round !== 'object' || round === undefined) return null;
+        roundState = parseRound(round as Record<string, unknown>);
+        if (!roundState) return null;
+      }
       let parsed: MatchResult | null = null;
       if (result !== null) {
         if (typeof result !== 'object' || result === undefined) return null;
@@ -904,7 +942,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         if (winnerTeam !== null && !isTeamId(winnerTeam)) return null;
         parsed = { reason, winner, winnerTeam, mvp };
       }
-      return { t: 'match', mode, phase, timeLeftS: Math.max(0, timeLeftS), scoreLimit, teamScores: scores, hill: hillState, result: parsed };
+      return { t: 'match', mode, phase, timeLeftS: Math.max(0, timeLeftS), scoreLimit, teamScores: scores, hill: hillState, round: roundState, result: parsed };
     }
     case 'error': {
       const { code, message } = data;
@@ -914,6 +952,22 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     default:
       return null;
   }
+}
+
+/** Un par [azul, naranja] de enteros ≥ 0 (vivos o jugadores de cada equipo). */
+function parseTeamPair(value: unknown): [number, number] | null {
+  if (!Array.isArray(value) || value.length !== 2 || !value.every(isNonNegativeInt)) return null;
+  return [value[0] as number, value[1] as number];
+}
+
+function parseRound(data: Record<string, unknown>): RoundState | null {
+  const { number, phase, leftS, winner, alive, players, swapped } = data;
+  if (!isNonNegativeInt(number) || typeof phase !== 'string' || !(ROUND_PHASES as readonly string[]).includes(phase)) return null;
+  if (!isFiniteNumber(leftS) || (winner !== null && !isTeamId(winner)) || typeof swapped !== 'boolean') return null;
+  const aliveCount = parseTeamPair(alive);
+  const playerCount = parseTeamPair(players);
+  if (!aliveCount || !playerCount) return null;
+  return { number, phase: phase as RoundPhase, leftS: Math.max(0, leftS), winner, alive: aliveCount, players: playerCount, swapped };
 }
 
 function parseBody(value: unknown): PlayerBody | null {

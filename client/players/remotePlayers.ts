@@ -250,6 +250,11 @@ export class RemotePlayers {
     return targets;
   }
 
+  /** Pose de un jugador tal como se dibuja ahora: pies (m), hacia dónde mira y si está agachado (null si no se ve o está muerto). */
+  pose(playerId: number): Readonly<{ x: number; y: number; z: number; yaw: number; pitch: number; crouching: boolean }> | null {
+    return this.avatars.get(playerId)?.pose ?? null;
+  }
+
   /** Punto a `heightM` sobre los pies de un jugador tal como se dibuja (null si no se ve). */
   anchor(playerId: number, heightM: number, out: Vector3): Vector3 | null {
     const p = this.avatars.get(playerId)?.pose;

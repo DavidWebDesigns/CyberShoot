@@ -359,6 +359,12 @@ export const COMBAT_FEEL = {
   protectedGlow: { min: 0.15, max: 0.45 },
   /** Cámara al morir: sube y se aleja un poco del cuerpo, mirando al que te eliminó (m, 1/s). */
   deathCam: { riseM: 2.2, backM: 2.5, ease: 2.5 },
+  /**
+   * Espectador (modos por rondas): pasados `delayS` de la cámara de muerte, la cámara sigue a un
+   * compañero vivo desde atrás (`backM`) y arriba de sus ojos (`upM`), mirando `lookM` por delante
+   * de su mira; se acerca a esa posición con `ease` (1/s) y nunca atraviesa una pared.
+   */
+  spectator: { delayS: 2, backM: 2.6, upM: 0.45, lookM: 8, ease: 10 },
 } as const;
 
 /** Nombres sobre los demás jugadores: hasta qué distancia se ven (m) y altura sobre la cabeza. */

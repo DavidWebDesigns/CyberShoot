@@ -221,6 +221,23 @@ export const HILL_ROTATE_S = 60;
 export const HILL_WARNING_S = 10;
 /** Nadie reaparece a menos de esto (m, en horizontal) de la zona activa, si queda otro punto. */
 export const HILL_SPAWN_CLEAR_M = 10;
+/**
+ * Duelo 1v1 (por rondas): jugadores (uno por lado), rondas para ganar, rondas como mucho (si hay
+ * empates puede no llegar nadie: gana el que tenga más) y duración de cada ronda (s).
+ */
+export const DUEL_MAX_PLAYERS = 2;
+export const DUEL_ROUNDS_TO_WIN = 5;
+export const DUEL_MAX_ROUNDS = 9;
+export const DUEL_ROUND_S = 90;
+/** Eliminación 5v5 (por rondas, estilo Counter-Strike): lo mismo que el Duelo. */
+export const ELIM_MAX_PLAYERS = 10;
+export const ELIM_ROUNDS_TO_WIN = 8;
+export const ELIM_MAX_ROUNDS = 15;
+export const ELIM_ROUND_S = 120;
+/** Al empezar cada ronda: "congelación", nadie camina ni dispara (s). */
+export const ROUND_FREEZE_S = 5;
+/** Terminada una ronda: quién la ganó en pantalla, todo quieto, hasta la siguiente (s). */
+export const ROUND_END_S = 5;
 /** Pantalla de fin de partida (marcador final y MVP): a este tiempo empieza la siguiente (s). */
 export const MATCH_END_SCREEN_S = 15;
 /** Un suicidio (caída, granada propia) en los modos por puntos: bajas que resta. */

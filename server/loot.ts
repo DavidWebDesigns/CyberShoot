@@ -69,6 +69,11 @@ export interface LootOptions extends LootPoolOptions {
   /** Puntos de aparición de los jugadores (m): ningún candidato a menos de DROP_MIN_DIST_SPAWN_M. */
   spawns: readonly LootPoint[];
   pools?: readonly LootPoolOptions[];
+  /**
+   * false = lo que se recoge no reaparece (modos por rondas: los drops se regeneran enteros al
+   * empezar cada ronda). Por defecto, sí.
+   */
+  respawns?: boolean;
 }
 
 interface Pool {
@@ -106,12 +111,14 @@ export class Loot {
   private readonly items = new Map<number, LootItem>();
   private nextId = 1;
   private readonly pools: Pool[];
+  private readonly respawns: boolean;
   /** Reapariciones pendientes: cuándo toca, de qué grupo y qué punto quedó libre (para no repetirlo). */
   private readonly pending: { at: number; pool: number; vacated: number }[] = [];
 
   constructor(options: LootOptions) {
     this.seed = options.seed;
     this.rng = new Random(options.seed);
+    this.respawns = options.respawns ?? true;
     this.pools = [options, ...(options.pools ?? [])].map((pool) => ({
       options: pool,
       candidates: pool.points.flatMap((p, i) => (options.spawns.every((s) => Math.hypot(p.x - s.x, p.z - s.z) >= DROP_MIN_DIST_SPAWN_M) ? [i] : [])),
@@ -181,13 +188,13 @@ export class Loot {
 
   /**
    * Alguien recogió `id`: sale del piso. Si había salido en un punto del mapa, en DROP_RESPAWN_MIN_S
-   * a DROP_RESPAWN_MAX_S aparece otro en otro punto.
+   * a DROP_RESPAWN_MAX_S aparece otro en otro punto (salvo sin reaparición: modos por rondas).
    */
   take(id: number, now: number): LootItem | null {
     const item = this.items.get(id);
     if (!item) return null;
     this.items.delete(id);
-    if (item.point >= 0) {
+    if (item.point >= 0 && this.respawns) {
       const [min, max] = this.pools[item.pool]!.options.respawnS ?? [DROP_RESPAWN_MIN_S, DROP_RESPAWN_MAX_S];
       this.pending.push({ at: now + (max > min ? this.rng.range(min, max) : min), pool: item.pool, vacated: item.point });
     }
