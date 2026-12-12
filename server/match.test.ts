@@ -17,6 +17,10 @@ import {
   PLAYER_HP,
   RESPAWN_S,
   ROOM_EMPTY_TTL_S,
+  ROYALE_MAX_PLAYERS,
+  ROYALE_SPAWN_GAP_M,
+  ROYALE_SPAWN_MAX_R_M,
+  ZONE_START_RADIUS_M,
   ROUND_END_S,
   ROUND_FREEZE_S,
   SPAWN_PROTECTION_S,
@@ -33,6 +37,7 @@ import { insidePlayArea } from '@cybershoot/shared/playArea';
 import type { InputCommand } from '@cybershoot/shared/playerCommand';
 import type { ServerMessage } from '@cybershoot/shared/protocol';
 import { VoxelGrid } from '@cybershoot/shared/voxelGrid';
+import { zoneDps, type ZoneSchedule } from '@cybershoot/shared/zone';
 import { damageAt, WEAPONS, type LootKind, type WeaponId } from '@cybershoot/shared/weapons';
 import { loadMap, type LoadedMap } from './maps';
 import { Room, type PlayerLink } from './room';
@@ -43,6 +48,8 @@ import { Room, type PlayerLink } from './room';
 // sus puntos, la rotación, dónde se reaparece, el fin de partida y los bots que van a la zona).
 // Fase 10: las rondas (congelación, sin reaparecer, pausa, ronda nueva en la base con drops nuevos,
 // cambio de lado, espectador al entrar a mitad de ronda) y el Duelo y la Eliminación con bots.
+// Fase 11: Último en pie en el mapa completo (spawns al azar, daño de la zona según la etapa, el
+// espectador que ve a todos y una partida completa con 23 bots que termina con un ganador).
 
 const V = VOXEL_SIZE_M;
 const STEPS_PER_TICK = PHYSICS_HZ / TICK_RATE;
@@ -159,7 +166,7 @@ function head(p: TestPlayer): [number, number, number] {
 
 const ticksFor = (seconds: number): number => Math.ceil((seconds * 1000) / TICK_MS) + 1;
 
-function makeRoom(mode: ModeId, options: { practiceTools?: boolean; map?: MapDef; world?: VoxelGrid } = {}) {
+function makeRoom(mode: ModeId, options: { practiceTools?: boolean; map?: MapDef; world?: VoxelGrid; zoneSchedule?: ZoneSchedule } = {}) {
   const clock = { t: 0 };
   let tokens = 0;
   const logs: string[] = [];
@@ -171,6 +178,7 @@ function makeRoom(mode: ModeId, options: { practiceTools?: boolean; map?: MapDef
     newToken: () => (++tokens).toString(16).padStart(32, '0'),
     mode,
     practiceTools: options.practiceTools,
+    zoneSchedule: options.zoneSchedule,
     lootSeed: 1,
     log: (m) => logs.push(m),
   });
@@ -600,19 +608,22 @@ describe('Rey de la Colina en la sala', () => {
     it('van a la zona, la pelean y suman puntos, también después de que se mueve', { timeout: 60_000 }, () => {
       const { room, tick } = makeRoom('teamKingOfTheHill', { map: map.def, world: map.grid });
       expect(room.addBots(8)).toBe(8);
-      const zonesSeen = new Set<number>();
+      // (la zona siguiente sale al azar: puede volver a una anterior, así que se cuentan los cambios)
+      let moves = 0;
+      let zone = room.debugMatch().hill!.zone;
       const scoredIn = new Set<number>();
       let last = [0, 0];
       for (let i = 0; i < ticksFor(150); i++) {
         tick();
         const m = room.debugMatch();
-        zonesSeen.add(m.hill!.zone);
+        if (m.hill!.zone !== zone) moves++;
+        zone = m.hill!.zone;
         const scores = m.teamScores!;
         if (scores[0] + scores[1] > last[0]! + last[1]!) scoredIn.add(m.hill!.zone);
         last = scores;
       }
       const m = room.debugMatch();
-      expect(zonesSeen.size).toBeGreaterThanOrEqual(3);
+      expect(moves).toBeGreaterThanOrEqual(2);
       // Sumaron en más de una zona (la siguieron al moverse).
       expect(scoredIn.size).toBeGreaterThanOrEqual(2);
       expect(m.teamScores![0] + m.teamScores![1]).toBeGreaterThanOrEqual(30);
@@ -814,5 +825,121 @@ describe('rondas en la sala (Duelo y Eliminación)', () => {
       }
       expect(botWins).toBeGreaterThanOrEqual(2);
     });
+  });
+});
+
+describe('Último en pie en la sala (mapa completo)', () => {
+  let map: LoadedMap;
+  beforeAll(() => {
+    map = loadMap('industrial-complex');
+  });
+  /** Una zona rápida para las pruebas: quieta 6 s, se cierra cada 6 s en 2 s. */
+  const FAST: ZoneSchedule = { initialWaitS: 6, intervalS: 6, shrinkS: 2 };
+  const center = () => ({ x: (map.def.size.x * V) / 2, z: (map.def.size.z * V) / 2 });
+
+  /** Pies sobre el primer piso desde el suelo del mapa en la columna (x, z) en metros. */
+  function surfaceAt(x: number, z: number): number {
+    const vx = Math.floor(x / V);
+    const vz = Math.floor(z / V);
+    for (let y = map.def.groundLevel; y < map.def.size.y - 4; y++) {
+      if (map.grid.get(vx, y, vz) === 0 && map.grid.get(vx, y + 1, vz) === 0 && map.grid.get(vx, y + 2, vz) === 0 && map.grid.get(vx, y + 3, vz) === 0) return y * V;
+    }
+    throw new Error('sin piso');
+  }
+
+  it('con dos empieza: cada uno en un spawn al azar dentro de la zona y lejos del otro; afuera, la zona quita vida según la etapa', () => {
+    const { room, pump } = makeRoom('lastStanding', { map: map.def, world: map.grid, practiceTools: true, zoneSchedule: FAST });
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    const b = new TestPlayer(room, 'Beto', '#FF2BD6');
+    pump(2, [a, b]);
+    const match = a.link.last('match')!;
+    expect(match.royale).toMatchObject({ phase: 'live', alive: 2, players: 2, zone: { phase: 'wait', stage: 0 } });
+    const c = center();
+    for (const p of [a, b]) {
+      const d = Math.hypot(p.state.body.x - c.x, p.state.body.z - c.z);
+      expect(d).toBeLessThanOrEqual(ROYALE_SPAWN_MAX_R_M + 1);
+      expect(p.state.alive).toBe(true);
+    }
+    expect(Math.hypot(a.state.body.x - b.state.body.x, a.state.body.z - b.state.body.z)).toBeGreaterThanOrEqual(ROYALE_SPAWN_GAP_M);
+
+    // Ana, afuera (en la esquina del mapa); Beto se queda adentro.
+    const ox = 20;
+    const oz = 20;
+    expect(Math.hypot(ox - c.x, oz - c.z)).toBeGreaterThan(ZONE_START_RADIUS_M);
+    a.teleport(ox, surfaceAt(ox, oz) + 0.05, oz);
+    pump(ticksFor(0.5), [a, b]);
+    const hp0 = a.state.hp;
+    pump(ticksFor(3), [a, b]);
+    const lost0 = hp0 - a.state.hp;
+    expect(lost0).toBeGreaterThanOrEqual(2 * zoneDps(0, FAST));
+    expect(lost0).toBeLessThanOrEqual(4 * zoneDps(0, FAST));
+    expect(b.state.hp).toBe(PLAYER_HP);
+    expect(a.link.all('hurt').at(-1)).toMatchObject({ attacker: 0, cause: 'zone' });
+
+    // En la etapa 1 (quieta, después del primer cierre) duele más.
+    const hold1 = FAST.initialWaitS + FAST.shrinkS + 0.5;
+    pump(ticksFor(hold1 - 4), [a, b]);
+    expect(a.link.last('match')!.royale!.zone).toMatchObject({ phase: 'hold', stage: 1 });
+    const hp1 = a.state.hp;
+    pump(ticksFor(3), [a, b]);
+    const lost1 = hp1 - a.state.hp;
+    expect(lost1).toBeGreaterThanOrEqual(2 * zoneDps(hold1, FAST));
+    expect(lost1).toBeGreaterThan(lost0);
+  });
+
+  it('el eliminado ya no reaparece y mira: el servidor le manda a todos los vivos, también a los lejanos', () => {
+    const { room, pump, tick } = makeRoom('lastStanding', { map: map.def, world: map.grid, practiceTools: true, zoneSchedule: FAST });
+    const a = new TestPlayer(room, 'Ana', '#00E5FF');
+    expect(room.addBots(5)).toBe(5);
+    pump(2, [a]);
+    // Ana se tira a la zona hasta caer.
+    a.teleport(20, surfaceAt(20, 20) + 0.05, 20);
+    for (let i = 0; i < ticksFor(200) && a.state.alive; i++) {
+      a.send(STEPS_PER_TICK);
+      tick();
+    }
+    expect(a.state.alive).toBe(false);
+    expect(a.link.all('kill').at(-1)).toMatchObject({ victim: a.id, killer: 0, cause: 'zone' });
+    pump(ticksFor(RESPAWN_S + 2), [a]);
+    expect(a.state.alive).toBe(false);
+    const alive = [1, 2, 3, 4, 5, 6].filter((id) => id !== a.id && room.debugPlayer(id)?.alive);
+    expect(alive.length).toBeGreaterThan(1);
+    expect(a.link.last('snapshot')!.players.map((p) => p.id).sort()).toEqual(alive.sort());
+  });
+
+  it(`una partida completa con ${BOTS_MAX} bots: la zona los junta, cada uno queda en su puesto y gana el último en pie`, { timeout: 120_000 }, () => {
+    const { room, tick } = makeRoom('lastStanding', { map: map.def, world: map.grid, zoneSchedule: { initialWaitS: 25, intervalS: 15, shrinkS: 5 } });
+    expect(room.addBots(BOTS_MAX)).toBe(ROYALE_MAX_PLAYERS - 1);
+    const watcher = new TestPlayer(room, 'Ana', '#00E5FF');
+    let ticks = 0;
+    let staleTicks = 0;
+    let prevAlive = -1;
+    while (room.debugMatch().phase === 'playing' && ticks < ticksFor(400)) {
+      watcher.send(STEPS_PER_TICK);
+      tick();
+      ticks++;
+      // Los vivos del `match` siguen a los de verdad (con un tick de atraso como mucho).
+      const alive = [...Array(ROYALE_MAX_PLAYERS).keys()].filter((i) => room.debugPlayer(i + 1)?.alive).length;
+      const said = watcher.link.last('match')!.royale!.alive;
+      if (said !== alive && said !== prevAlive) staleTicks++;
+      prevAlive = alive;
+    }
+    expect(staleTicks).toBe(0);
+    const m = room.debugMatch();
+    expect(m.phase).toBe('ended');
+    const final = watcher.link.last('score')!;
+    const places = final.players.map((p) => p.place);
+    // Todos los que jugaron tienen puesto; el ganador es el #1 (o hubo empate en el #1).
+    expect(places.every((p) => p >= 1 && p <= ROYALE_MAX_PLAYERS)).toBe(true);
+    if (m.result!.winner !== 0) {
+      expect(final.players.find((p) => p.id === m.result!.winner)!.place).toBe(1);
+      expect(places.filter((p) => p === 1)).toHaveLength(1);
+    }
+    expect(watcher.link.last('match')).toMatchObject({ phase: 'ended', royale: { phase: 'live', alive: m.result!.winner !== 0 ? 1 : 0 } });
+    // Se mataron entre ellos y la zona terminó el trabajo.
+    const kills = watcher.link.all('kill');
+    expect(kills.filter((k) => k.killer !== 0).length).toBeGreaterThan(0);
+    expect(kills.length).toBeGreaterThanOrEqual(ROYALE_MAX_PLAYERS - 1);
+    for (let id = 1; id <= ROYALE_MAX_PLAYERS - 1; id++) expect(room.debugPlayer(id)!.rejected).toEqual({});
   });
 });

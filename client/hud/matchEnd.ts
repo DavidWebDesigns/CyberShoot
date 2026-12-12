@@ -2,12 +2,13 @@ import type { TeamId } from '@cybershoot/shared/modes';
 import type { MatchResult } from '@cybershoot/shared/protocol';
 import { HUD_STYLE, TEAM_COLORS, TEAM_NAMES } from '../render/style';
 import { formatClock, type SideLabel } from './matchHud';
-import { killDeathRatio, showHillColumns, sortScore, teamLabel, type Objective, type ScoreRow } from './scoreboard';
+import { killDeathRatio, modeColumns, showHillColumns, sortScore, teamLabel, type Objective, type ScoreRow } from './scoreboard';
 
 // Pantalla de fin de partida (docs/modos.md → Fin de partida): quién ganó, el MVP con sus números
 // y el marcador final, con la cuenta hasta la próxima partida (empieza sola). En Rey de la Colina
-// cuentan los puntos y el tiempo en la colina; por rondas, las rondas ganadas. Los nombres siempre
-// como texto (textContent), nunca como HTML.
+// cuentan los puntos y el tiempo en la colina; por rondas, las rondas ganadas. En Último en pie, el
+// puesto en que quedaste ("#3 DE 24", o "¡ÚLTIMO EN PIE!"), tus bajas y quién te eliminó, y la tabla
+// por puesto. Los nombres siempre como texto (textContent), nunca como HTML.
 
 /** Filas que se muestran en el marcador final (las demás quedan en Tab). */
 const FINAL_ROWS = 8;
@@ -25,12 +26,15 @@ export interface MatchEndData {
   maxRounds: number;
   /** Por equipos: cómo se llama y de qué color se ve cada lado (Duelo: cada jugador). */
   sides?: readonly [SideLabel, SideLabel];
+  /** Último en pie: cuántos jugaron la partida y quién te eliminó (null = nadie, o sigues vivo). */
+  royale?: { players: number; eliminatedBy: { name: string; cause: string } | null };
 }
 
 /** Título y color: VICTORIA, DERROTA, EMPATE o GANÓ <nombre>. */
 export function matchTitle(data: MatchEndData): { title: string; subtitle: string; color: string } {
   const { result } = data;
-  const goal = { kills: 'BAJAS', hill: 'PUNTOS', rounds: 'RONDAS' }[data.objective];
+  if (data.objective === 'survival') return royaleTitle(data);
+  const goal = { kills: 'BAJAS', hill: 'PUNTOS', rounds: 'RONDAS', survival: '' }[data.objective];
   const timeUp = data.objective === 'rounds' ? `SE JUGARON LAS ${data.maxRounds} RONDAS` : 'SE ACABÓ EL TIEMPO';
   const reason = result.reason === 'score' ? `LLEGÓ A ${data.scoreLimit} ${goal}` : timeUp;
   if (data.teams) {
@@ -44,6 +48,24 @@ export function matchTitle(data: MatchEndData): { title: string; subtitle: strin
   if (result.winner === data.localId) return { title: 'VICTORIA', subtitle: reason, color: HUD_STYLE.mvp };
   const winner = data.rows.find((r) => r.id === result.winner);
   return { title: `GANÓ ${(winner?.name ?? '—').toUpperCase()}`, subtitle: reason, color: winner?.color ?? HUD_STYLE.text };
+}
+
+/** Último en pie: tu puesto de cuántos, quién ganó, tus bajas y quién te eliminó. */
+function royaleTitle(data: MatchEndData): { title: string; subtitle: string; color: string } {
+  const { result } = data;
+  const me = data.rows.find((r) => r.id === data.localId);
+  const players = data.royale?.players ?? data.rows.length;
+  const winner = data.rows.find((r) => r.id === result.winner);
+  const kills = me ? `${me.kills} ${me.kills === 1 ? 'BAJA' : 'BAJAS'}` : '';
+  const by = data.royale?.eliminatedBy;
+  const eliminated = by ? `TE ELIMINÓ ${by.name.toUpperCase()} (${by.cause})` : '';
+  if (result.winner !== 0 && result.winner === data.localId) {
+    return { title: '¡ÚLTIMO EN PIE!', subtitle: [`GANASTE ENTRE ${players}`, kills].filter(Boolean).join(' · '), color: HUD_STYLE.mvp };
+  }
+  const won = result.winner === 0 ? 'EMPATE: CAYERON LOS ÚLTIMOS JUNTOS' : `GANÓ ${(winner?.name ?? '—').toUpperCase()}`;
+  const subtitle = [won, kills, eliminated].filter(Boolean).join(' · ');
+  if (me && me.place > 0) return { title: `#${me.place} DE ${players}`, subtitle, color: HUD_STYLE.text };
+  return { title: result.winner === 0 ? 'EMPATE' : 'FIN DE LA PARTIDA', subtitle, color: winner?.color ?? HUD_STYLE.text };
 }
 
 export class MatchEndScreen {
@@ -96,6 +118,8 @@ export class MatchEndScreen {
     // Por equipos, primero el ganador; dentro de cada equipo, como el marcador.
     showHillColumns(this.root, data.objective);
     let rows = sortScore(data.rows, data.objective);
+    // Último en pie: por puesto (el ganador primero; los que no jugaron la partida, al final).
+    if (data.objective === 'survival') rows = [...rows].sort((a, b) => (a.place || Infinity) - (b.place || Infinity));
     if (data.teams) {
       const first = data.result.winnerTeam ?? 0;
       rows = [...rows].sort((a, b) => (a.team === first ? 0 : 1) - (b.team === first ? 0 : 1));
@@ -112,8 +136,7 @@ export class MatchEndScreen {
         name.textContent = row.name;
         name.style.setProperty('--c', row.color);
         tr.appendChild(name);
-        const values: (string | number)[] = [row.kills, row.deaths, killDeathRatio(row.kills, row.deaths), row.damage, row.headshots];
-        if (data.objective === 'hill') values.unshift(formatClock(row.hillS));
+        const values: (string | number)[] = [...modeColumns(row, data.objective), row.kills, row.deaths, killDeathRatio(row.kills, row.deaths), row.damage, row.headshots];
         for (const value of values) {
           const td = document.createElement('td');
           td.textContent = String(value);

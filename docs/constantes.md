@@ -11,7 +11,7 @@ Todos estos valores viven en `shared/constants.ts` (y las armas en `shared/weapo
 | `FIRE_TIMING_SLACK_S` (margen de la cadencia por variación de cuadros) | 0.05 s |
 | `FIRE_ORIGIN_TOLERANCE_M` (distancia aceptada entre los ojos del cliente y los del servidor) | 0.75 m |
 | `SCORE_SEND_INTERVAL_S` (el marcador viaja cuando cambia, como mucho cada) | 0.5 s |
-| `INTEREST_RADIUS_M` (jugadores que se envían a cada cliente) | 250 |
+| `INTEREST_RADIUS_M` (jugadores que se envían a cada cliente; a los eliminados de Último en pie, que miran, se les mandan todos los vivos) | 250 |
 | `ROOM_CODE_LENGTH` / `ROOM_CODE_ALPHABET` | 6 / `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (sin O/0, I/1) |
 | `ROOM_MAX_PLAYERS` | 24 |
 | `ROOM_EMPTY_TTL_S` | 120 |
@@ -143,7 +143,7 @@ Drops (`server/loot.ts`; la rareza es `LOOT_TABLE` en `shared/weapons.ts`, la co
 
 | Constante | Valor |
 |---|---|
-| `DROPS_ACTIVE` (drops del mapa a la vez) | 12 (Último en pie: ~20, sin reaparición) |
+| `DROPS_ACTIVE` (drops del mapa a la vez) | 12 (Último en pie: `ROYALE_DROPS_ACTIVE` = 20, sin reaparición) |
 | `DROP_RESPAWN_MIN_S` / `DROP_RESPAWN_MAX_S` (otro sorteo en otro punto tras recoger) | 20 / 40, al azar (por rondas no hay: los drops se regeneran enteros al empezar cada ronda) |
 | `DROP_MIN_DIST_SPAWN_M` (puntos candidatos lejos de los spawns) | 15 |
 | `DROP_MIN_DIST_PLAYER_M` (al reaparecer, lejos de todo jugador) | 15 |
@@ -155,6 +155,7 @@ Drops (`server/loot.ts`; la rareza es `LOOT_TABLE` en `shared/weapons.ts`, la co
 | `PICKUP_SLACK_M` (margen del servidor al validar) | 0.5 |
 | Reserva al recoger un arma principal nueva | 2 cargadores |
 | `AMMO_BOX_MAGS` (caja de munición) | +2 cargadores del arma principal |
+| Rareza en Último en pie (`ROYALE_LOOT_TABLE`: las armas no reaparecen, salen más cajas de munición) | subfusil 30 %, rifle 27 %, escopeta 17 %, francotirador 8 % (máx. 2), munición 18 % |
 
 Cómo se ve lo que hay en el piso (base hexagonal, anillo, flotar, girar, parpadeo, distancia de dibujo) está en `DROP_STYLE` de `client/render/style.ts`.
 
@@ -166,12 +167,22 @@ Cómo se ve lo que hay en el piso (base hexagonal, anillo, flotar, girar, parpad
 | Rey de la Colina, también por equipos (`KOTH_MAX_PLAYERS`, `KOTH_SCORE_LIMIT`, `KOTH_TIME_LIMIT_S`) | hasta 10 | 150 puntos (1/s en la zona) | 10 min; zona rota cada 60 s, aviso 10 s antes |
 | Duelo 1v1 (`DUEL_MAX_PLAYERS`, `DUEL_ROUNDS_TO_WIN`, `DUEL_MAX_ROUNDS`, `DUEL_ROUND_S`) | 2 | 5 rondas (máx. 9) | rondas de 90 s; cambio de lado tras la 4 |
 | Eliminación 5v5 (`ELIM_MAX_PLAYERS`, `ELIM_ROUNDS_TO_WIN`, `ELIM_MAX_ROUNDS`, `ELIM_ROUND_S`) | hasta 10 | 8 rondas (máx. 15) | rondas de 2 min; cambio de lado tras la 7 |
-| Último en pie | hasta 24 | último vivo | ~13 min |
+| Último en pie (`ROYALE_MAX_PLAYERS`) | hasta 24 (se rellena con bots) | último vivo | ~13 min como máximo (la zona llega al mínimo a los 11:30) |
 
 | Constante | Valor |
 |---|---|
 | `MATCH_END_SCREEN_S` (pantalla de fin de partida hasta la próxima, que empieza sola) | 15 s |
-| `SUICIDE_PENALTY` (bajas que resta morir por caída, granada propia o zona; no en práctica libre, Rey de la Colina ni por rondas) | 1 |
+| `SUICIDE_PENALTY` (bajas que resta morir por caída o granada propia; no en práctica libre, Rey de la Colina, por rondas ni Último en pie) | 1 |
+
+Último en pie (`server/modes/lastStanding.ts`):
+
+| Constante | Valor |
+|---|---|
+| `ROYALE_MIN_PLAYERS` (con menos se espera jugando libre, con reaparición y sin zona) | 2 |
+| `ROYALE_JOIN_WINDOW_S` (quien entra a la sala en estos primeros segundos de la partida aparece vivo; después, espectador) | 90 s |
+| `ROYALE_SPAWN_MIN_R_M` / `ROYALE_SPAWN_MAX_R_M` (los spawns al azar, en un anillo alrededor del centro del mapa) | 60 / 420 m |
+| `ROYALE_SPAWN_GAP_M` (cada uno aparece al menos así de lejos de los demás, si hay lugar) | 50 m |
+| `ROYALE_DROPS_ACTIVE` / `ROYALE_GRENADE_DROPS_ACTIVE` / `ROYALE_MEDKITS_ACTIVE` (a la vez, sin reaparición, dentro del primer círculo) | 20 / 10 / 15 |
 
 ## Rondas (Duelo y Eliminación)
 | Constante | Valor |
@@ -214,6 +225,9 @@ Cómo se ve la zona (colores, grilla, borde, columna de luz, parpadeo de disputa
 | `BOT_HUNT_CHANCE` (sin nadie a la vista: van por el enemigo más cercano en vez de pasear) | 0.7 |
 | `BOT_LOOT_RADIUS_M` (buscan un arma así de cerca si solo tienen la pistola) | 30 m |
 | `BOT_HILL_CHANCE` (Rey de la Colina: cada vez que eligen adónde ir, van a la zona) | 0.8 |
+| `BOT_ROYALE_LOOT_RADIUS_M` (Último en pie: buscan un arma así de cerca, si está dentro de la zona) | 90 m |
+| `BOT_ZONE_DEPTH` (Último en pie: fuera del próximo círculo van a un punto al azar hasta esta fracción de su radio) | 0.6 |
+| `BOT_REPLAN_SPREAD_S` (al cambiar la zona, cada bot rehace su camino en un momento al azar de este lapso) | 1.5 s |
 
 ## Zona de Último en pie
 | Constante | Valor |
@@ -224,7 +238,11 @@ Cómo se ve la zona (colores, grilla, borde, columna de luz, parpadeo de disputa
 | `ZONE_SHRINK_STEP_M` | 100 |
 | `ZONE_SHRINK_DURATION_S` | 30 |
 | `ZONE_MIN_AREA_M2` | 100 (radio ≈ 5.6 m) |
-| `ZONE_DPS_BY_PHASE` | 1, 2, 4, 8, 15, 25 (en el mínimo) |
+| `ZONE_DPS_BY_PHASE` (daño por segundo afuera, por etapa) | 1, 2, 4, 8, 15, 25 (en el mínimo) |
+| `ZONE_FINAL_DPS_PER_S` (en el mínimo, el daño sube esto por cada segundo) | 1 |
+| `ZONE_DAMAGE_INTERVAL_S` (el servidor cobra el daño de afuera de a golpes, cada) | 1 s |
+
+Etapas: 500 → 400 → 300 → 200 → 100 m → mínimo (≈ 5.6 m); cada cierre empieza a los 180 + 120·(k−1) s. Cómo se ve (pared de escaneo, wireframe de afuera, franja del borde, tinte rojo) está en `ZONE_STYLE` de `client/render/style.ts`.
 
 ## Interfaz móvil
 | Constante | Valor |
@@ -251,7 +269,7 @@ Cada tipo en `GRENADES` (`shared/weapons.ts`: mecha, radio, duración, daño, si
 | Constante | Valor |
 |---|---|
 | `GRENADE_MAX_CARRY` | 3 en total, de cualquier tipo |
-| `GRENADE_DROPS_ACTIVE` | 5 (Último en pie: ~10) |
+| `GRENADE_DROPS_ACTIVE` | 5 (Último en pie: `ROYALE_GRENADE_DROPS_ACTIVE` = 10, sin reaparición) |
 | `GRENADE_THROW_SPEED` / `GRENADE_SOFT_THROW_SPEED` (normal / corto con clic derecho) | 16 / 6.5 m/s |
 | `GRENADE_THROW_LIFT_DEG` (sale un poco más arriba que la mira) | 7° |
 | `GRENADE_THROW_COOLDOWN_S` (entre dos lanzamientos) | 0.8 |
@@ -262,7 +280,7 @@ Cada tipo en `GRENADES` (`shared/weapons.ts`: mecha, radio, duración, daño, si
 | `GRENADE_MAX_LIFE_S` (se borra si nunca explota) | 12 |
 | `STUN_NEAR_M` / `STUN_FAR_M` / `STUN_MAX_S` / `STUN_MIN_S` (aturdido por fragmentación) | 2 m / 8 m / 4 s / 2 s (4 s hasta 2 m, baja a 2 s en 8 m; más lejos, nada) |
 | `PUDDLE_SPREAD_S` / `PUDDLE_MAX_DROP_M` (charco y fuego: lo que tarda en extenderse / escalón más alto por el que baja) | 1 s / 1 m |
-| Suicidio con granada propia | −1 baja (`SUICIDE_PENALTY`; en práctica libre no resta) |
+| Suicidio con granada propia | −1 baja (`SUICIDE_PENALTY`; no resta en práctica libre, Rey de la Colina, por rondas ni Último en pie) |
 | Rareza de granadas en drops (`GRENADE_LOOT_TABLE`) | fragmentación 22 %, humo 13 %, cegadora 13 %, venenosa 13 %, incendiaria 12 %, criogénica 9 %, pulso 9 %, sensor 9 % |
 
 Colores, tamaños y efectos de cada granada: `GRENADE_STYLE` en `client/render/style.ts`.
@@ -280,7 +298,7 @@ Colores, tamaños y efectos de cada granada: `GRENADE_STYLE` en `client/render/s
 | `MEDKIT_HEAL` | +50 (máx. 100) |
 | `MEDKIT_USE_S` | 2 (un golpe lo interrumpe y no se gasta; el daño de veneno o fuego no) |
 | `MEDKIT_MAX_CARRY` | 2 |
-| `MEDKITS_ACTIVE` | 8 (Último en pie: ~15, sin reaparición) |
+| `MEDKITS_ACTIVE` | 8 (Último en pie: `ROYALE_MEDKITS_ACTIVE` = 15, sin reaparición) |
 | `MEDKIT_RESPAWN_S` | 45 |
 | `MEDKIT_MOVE_MULT` (velocidad mientras se usa) | 50 % |
 | `DROP_SCATTER_M` (al morir, granadas y botiquines quedan en un círculo de este radio) | 0.8 |

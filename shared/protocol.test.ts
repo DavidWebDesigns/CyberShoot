@@ -143,9 +143,9 @@ describe('parseServerMessage', () => {
 
   it('match: el estado de la partida, la zona de la colina, la ronda y el resultado vuelven iguales; un modo desconocido se rechaza', () => {
     const messages: ServerMessage[] = [
-      { t: 'match', mode: 'deathmatch', phase: 'playing', timeLeftS: 512.5, scoreLimit: 25, teamScores: null, hill: null, round: null, result: null },
-      { t: 'match', mode: 'teamDeathmatch', phase: 'ended', timeLeftS: 14, scoreLimit: 50, teamScores: [50, -1], hill: null, round: null, result: { reason: 'score', winner: 0, winnerTeam: 0, mvp: 3 } },
-      { t: 'match', mode: 'deathmatch', phase: 'ended', timeLeftS: 3, scoreLimit: 25, teamScores: null, hill: null, round: null, result: { reason: 'time', winner: 0, winnerTeam: null, mvp: 2 } },
+      { t: 'match', mode: 'deathmatch', phase: 'playing', timeLeftS: 512.5, scoreLimit: 25, teamScores: null, hill: null, round: null, royale: null, result: null },
+      { t: 'match', mode: 'teamDeathmatch', phase: 'ended', timeLeftS: 14, scoreLimit: 50, teamScores: [50, -1], hill: null, round: null, royale: null, result: { reason: 'score', winner: 0, winnerTeam: 0, mvp: 3 } },
+      { t: 'match', mode: 'deathmatch', phase: 'ended', timeLeftS: 3, scoreLimit: 25, teamScores: null, hill: null, round: null, royale: null, result: { reason: 'time', winner: 0, winnerTeam: null, mvp: 2 } },
       {
         t: 'match',
         mode: 'teamKingOfTheHill',
@@ -155,6 +155,7 @@ describe('parseServerMessage', () => {
         teamScores: [12, 40],
         hill: { zone: 2, next: 4, moveInS: 7.5, holderTeam: 1, holderId: 0, contested: false },
         round: null,
+        royale: null,
         result: null,
       },
       {
@@ -166,6 +167,7 @@ describe('parseServerMessage', () => {
         teamScores: null,
         hill: { zone: 0, next: 3, moveInS: 60, holderTeam: null, holderId: 0, contested: true },
         round: null,
+        royale: null,
         result: null,
       },
       {
@@ -177,6 +179,7 @@ describe('parseServerMessage', () => {
         teamScores: [3, 5],
         hill: null,
         round: { number: 9, phase: 'over', leftS: 4.2, winner: 1, alive: [0, 2], players: [5, 4], swapped: true },
+        royale: null,
         result: null,
       },
       {
@@ -188,6 +191,37 @@ describe('parseServerMessage', () => {
         teamScores: [0, 0],
         hill: null,
         round: { number: 0, phase: 'waiting', leftS: 0, winner: null, alive: [1, 0], players: [1, 0], swapped: false },
+        royale: null,
+        result: null,
+      },
+      {
+        t: 'match',
+        mode: 'lastStanding',
+        phase: 'playing',
+        timeLeftS: 0,
+        scoreLimit: 0,
+        teamScores: null,
+        hill: null,
+        round: null,
+        royale: {
+          phase: 'live',
+          alive: 17,
+          players: 24,
+          joinS: 0,
+          zone: { phase: 'shrink', stage: 2, leftS: 12.5, circle: { x: 480, z: 512, r: 400 }, next: { x: 470, z: 530, r: 300 }, dps: 2 },
+        },
+        result: null,
+      },
+      {
+        t: 'match',
+        mode: 'lastStanding',
+        phase: 'playing',
+        timeLeftS: 0,
+        scoreLimit: 0,
+        teamScores: null,
+        hill: null,
+        round: null,
+        royale: { phase: 'waiting', alive: 1, players: 1, joinS: 0, zone: null },
         result: null,
       },
     ];
@@ -205,16 +239,27 @@ describe('parseServerMessage', () => {
     expect(parseServerMessage(JSON.stringify({ ...messages[5], round: { ...round, alive: [1, -1] } }))).toBeNull();
     expect(parseServerMessage(JSON.stringify({ ...messages[5], round: { ...round, players: [5] } }))).toBeNull();
     expect(parseServerMessage(JSON.stringify({ ...messages[5], round: undefined }))).toBeNull();
+    // Último en pie: la zona tiene que ser un círculo válido de una fase conocida.
+    const royale = (messages[7] as unknown as { royale: { zone: Record<string, unknown> } }).royale;
+    expect(parseServerMessage(JSON.stringify({ ...messages[7], royale: undefined }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...messages[7], royale: { ...royale, phase: 'lobby' } }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...messages[7], royale: { ...royale, alive: -1 } }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...messages[7], royale: { ...royale, zone: { ...royale.zone, phase: 'storm' } } }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...messages[7], royale: { ...royale, zone: { ...royale.zone, circle: { x: 1, z: 2, r: 0 } } } }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...messages[7], royale: { ...royale, zone: { ...royale.zone, next: { x: 1, z: 2 } } } }))).toBeNull();
   });
 
   it('hit, hurt, kill, respawn y score vuelven iguales', () => {
     const messages: ServerMessage[] = [
       { t: 'hit', target: 2, damage: 63, head: true, killed: false },
       { t: 'hurt', attacker: 0, x: 12.5, z: -3, damage: 50, hp: 50, cause: 'fall' },
+      { t: 'hurt', attacker: 0, x: 400, z: 380, damage: 4, hp: 46, cause: 'zone' },
+      { t: 'kill', killer: 0, victim: 5, cause: 'zone', headshot: false },
       { t: 'kill', killer: 1, victim: 2, cause: 'sniper', headshot: true },
       { t: 'respawn', yaw: -1.5, keep: false },
       { t: 'respawn', yaw: 0.5, keep: true },
-      { t: 'score', players: [{ id: 1, kills: 3, deaths: 1, assists: 2, damage: 340, headshots: 1, hillS: 75, pingMs: 42 }] },
+      { t: 'score', players: [{ id: 1, kills: 3, deaths: 1, assists: 2, damage: 340, headshots: 1, hillS: 75, pingMs: 42, place: 0 }] },
+      { t: 'score', players: [{ id: 7, kills: 5, deaths: 1, assists: 0, damage: 610, headshots: 2, hillS: 0, pingMs: 0, place: 3 }] },
     ];
     for (const message of messages) expect(parseServerMessage(encodeMessage(message))).toEqual(message);
   });

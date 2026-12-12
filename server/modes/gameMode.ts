@@ -1,13 +1,15 @@
 import type { DamageCause } from '@cybershoot/shared/combat';
 import type { ModeInfo, TeamId } from '@cybershoot/shared/modes';
-import type { HillState, MatchResult, RoundState } from '@cybershoot/shared/protocol';
+import type { HillState, MatchResult, RoundState, RoyaleState } from '@cybershoot/shared/protocol';
 import type { StatusId } from '@cybershoot/shared/status';
+import type { ZoneCircle } from '@cybershoot/shared/zone';
 import type { PlayerStats } from '../stats';
 
 // Interfaz común de los modos (docs/modos.md). La sala (server/room.ts) no sabe de reglas: le
 // pregunta al modo activo a qué equipo va cada uno, quién le puede hacer daño a quién, quién
 // reaparece y dónde, cómo cuenta cada muerte, qué pasa en la zona de la colina, cuándo empieza una
-// ronda y cuándo está todo congelado, y cuándo termina la partida. Un archivo por modo.
+// ronda y cuándo está todo congelado, dónde está la zona que se cierra (Último en pie) y cuándo
+// termina la partida. Un archivo por modo.
 
 /** Lo que un modo ve de un jugador. Las estadísticas son las del marcador (el modo las puede tocar). */
 export interface ModePlayer {
@@ -24,8 +26,8 @@ export interface ModeActor extends ModePlayer {
 
 /**
  * Lo que cambió en un tick: hay que avisar el estado de la partida (`match`) o el marcador
- * (`score`); por rondas, empieza una ronda nueva (`newRound`: la sala lleva a todos a su base,
- * regenera los drops y borra las granadas).
+ * (`score`); por rondas (y al empezar Último en pie), empieza una ronda nueva (`newRound`: la sala
+ * lleva a todos a su punto de partida, regenera los drops y borra las granadas).
  */
 export interface ModeChanges {
   match: boolean;
@@ -70,8 +72,12 @@ export interface GameMode {
    * alrededor, recargar y cambiar de arma, pero no caminar, saltar, disparar, lanzar ni recoger.
    */
   locked(): boolean;
-  /** ¿Terminó la partida? `players` = los que están en la sala. */
-  checkWinCondition(players: readonly ModePlayer[]): MatchResult | null;
+  /** Último en pie: vivos, los que empezaron y la zona (para el mensaje `match`); null en los demás modos. */
+  royale(): RoyaleState | null;
+  /** Último en pie: dónde está ahora el borde de la zona y cuánto daño por segundo hace afuera; null sin zona. */
+  royaleZone(): { circle: ZoneCircle; dps: number } | null;
+  /** ¿Terminó la partida? `players` = los que están en la sala (con quién sigue vivo). */
+  checkWinCondition(players: readonly ModeActor[]): MatchResult | null;
   /** Empieza una partida nueva: relojes y puntos de equipo a cero. */
   reset(): void;
 }

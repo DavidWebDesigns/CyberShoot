@@ -6,8 +6,8 @@ import { teamLabel } from './scoreboard';
 // Rondas (Duelo y Eliminación, docs/modos.md): el cartel del centro de la pantalla y el aviso de
 // espectador. Congelación: "RONDA 3 · EMPIEZA EN 4" (con "CAMBIO DE LADO", "PUNTO DE PARTIDA" o
 // "ÚLTIMA RONDA" cuando toca); al soltarse, "¡A PELEAR!"; al terminar, quién ganó la ronda y cómo
-// va la partida; esperando, a quién falta. Muerto en medio de la ronda, abajo: a quién sigue la
-// cámara y cómo pasar al siguiente. Los nombres siempre como texto (textContent).
+// va la partida; esperando, a quién falta. Muerto en medio de la ronda (o eliminado en Último en
+// pie), abajo: a quién sigue la cámara y cómo pasar al siguiente. Los nombres siempre como texto.
 
 /** Cuánto queda "¡A PELEAR!" en pantalla al terminar la congelación (ms). */
 const FIGHT_BANNER_MS = 1200;
@@ -15,7 +15,7 @@ const FIGHT_BANNER_MS = 1200;
 export interface RoundView {
   myTeam: TeamId | null;
   sides: readonly [SideLabel, SideLabel];
-  /** Muerto en la ronda: a quién sigue la cámara (null = a nadie). */
+  /** Muerto en la ronda (o eliminado en Último en pie): a quién sigue la cámara (null = a nadie). */
   spectating: { name: string; color: string } | null;
 }
 
@@ -47,8 +47,8 @@ export class RoundHud {
 
   update(match: MatchState | null, nowMs: number, view: RoundView): void {
     const round = match?.phase === 'playing' ? match.round : null;
-    this.spectator.hidden = !round || !view.spectating;
-    if (round && view.spectating && this.spectatorName.textContent !== view.spectating.name) {
+    this.spectator.hidden = match?.phase !== 'playing' || !view.spectating;
+    if (view.spectating && this.spectatorName.textContent !== view.spectating.name) {
       this.spectatorName.textContent = view.spectating.name;
       this.spectatorName.style.setProperty('--c', view.spectating.color);
     }

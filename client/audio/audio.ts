@@ -248,6 +248,20 @@ export class GameAudio {
     this.tone(hz * 1.5, 0.2, volume, 'sine', ctx.currentTime + 0.1);
   }
 
+  /**
+   * Último en pie: "glitch" digital al empezar a cerrarse la zona: unos pitidos cuadrados cortos a
+   * saltos de frecuencia, como una señal que se corta.
+   */
+  glitch(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.running) return;
+    const { volume, hz, steps, stepS } = AUDIO_STYLE.glitch;
+    for (let i = 0; i < steps; i++) {
+      const jump = [1, 2.5, 0.75, 3, 1.5, 0.5, 2][i % 7]!;
+      this.tone(hz * jump, stepS * 0.8, volume * (1 - i / (steps * 1.5)), 'square', ctx.currentTime + i * stepS);
+    }
+  }
+
   /** Golpe sordo al recibir daño. */
   hurt(): void {
     const ctx = this.ctx;

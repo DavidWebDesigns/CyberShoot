@@ -10,6 +10,7 @@ import { isRoomCode } from './roomCode';
 import { STATUS_IDS, type StatusId } from './status';
 import { GRENADE_IDS, isGrenadeId, isWeaponId, WEAPONS, type GrenadeId, type WeaponId, type WeaponSlot } from './weapons';
 import type { GrenadeBody } from './grenades';
+import { ZONE_PHASES, type ZoneCircle, type ZonePhase } from './zone';
 
 // Mensajes cliente ↔ servidor. Por ahora JSON; binario después si hace falta.
 // Todo lo que llega por la red se valida aquí antes de usarse: nunca confiar en el otro lado.
@@ -39,6 +40,9 @@ const MAX_SNAPSHOT_STATUSES = 16;
 const MAX_EVENT_AGE_S = 60;
 /** Índices de zona de la colina que se aceptan en un `match` (el mapa tiene muchas menos). */
 const MAX_HILL_ZONES = 64;
+/** Topes que se aceptan en el estado de Último en pie (jugadores, etapas de la zona). */
+const MAX_ROYALE_PLAYERS = 256;
+const MAX_ZONE_STAGES = 64;
 
 // ── Cliente → servidor ──────────────────────────────────────────────
 
@@ -274,10 +278,41 @@ export interface RoundState {
 }
 
 /**
+ * La zona que se cierra (Último en pie, shared/zone.ts). Quieta, `circle` es la zona; cerrándose,
+ * el borde va de `circle` a `next` en ZONE_SHRINK_DURATION_S (el cliente lo mueve con `leftS`).
+ */
+export interface ZoneState {
+  phase: ZonePhase;
+  /** Etapa: cuántos cierres empezaron (0 = el primer círculo). */
+  stage: number;
+  /** Segundos que le quedan a la fase (0 en el mínimo). El cliente los cuenta desde que llegó. */
+  leftS: number;
+  circle: ZoneCircle;
+  /** El círculo siguiente (cerrándose: hacia el que va el borde); null en el mínimo. */
+  next: ZoneCircle | null;
+  /** Daño por segundo afuera cuando se mandó (en el mínimo sigue subiendo ZONE_FINAL_DPS_PER_S por segundo). */
+  dps: number;
+}
+
+/**
+ * Último en pie (docs/modos.md): `waiting` = faltan jugadores (se juega libre, con reaparición,
+ * sin zona); `live` = la partida, sin reaparecer.
+ */
+export interface RoyaleState {
+  phase: 'waiting' | 'live';
+  /** Vivos ahora y cuántos empezaron la partida (los que estuvieron vivos en ella). */
+  alive: number;
+  players: number;
+  /** Segundos que quedan para que quien entra a la sala aparezca vivo (0 = ya entra de espectador). */
+  joinS: number;
+  zone: ZoneState | null;
+}
+
+/**
  * A todos: el estado de la partida (docs/modos.md). Llega al entrar, al empezar y al terminar
  * cada partida, cada vez que cambian los puntos de los equipos, en Rey de la Colina cada vez que
- * la zona cambia de dueño o de lugar, y en los modos por rondas cada vez que cambia la ronda o
- * cuántos quedan vivos.
+ * la zona cambia de dueño o de lugar, en los modos por rondas cada vez que cambia la ronda o
+ * cuántos quedan vivos, y en Último en pie cada vez que la zona cambia de fase o muere alguien.
  */
 export interface MatchMessage {
   t: 'match';
@@ -293,6 +328,8 @@ export interface MatchMessage {
   hill: HillState | null;
   /** Por rondas: la ronda; null en los demás modos. */
   round: RoundState | null;
+  /** Último en pie: vivos y zona; null en los demás modos. */
+  royale: RoyaleState | null;
   /** Terminada: quién ganó y el MVP. */
   result: MatchResult | null;
 }
@@ -460,6 +497,8 @@ export interface ScoreEntry {
   headshots: number;
   /** Rey de la Colina: segundos enteros en la zona sumando (sin equipos, son sus puntos). */
   hillS: number;
+  /** Último en pie: en qué puesto quedó (1 = ganó); 0 = sigue vivo o no aplica. */
+  place: number;
   pingMs: number;
 }
 
@@ -591,7 +630,7 @@ export function encodeMessage(message: ClientMessage | ServerMessage): string {
     case 'score':
       return JSON.stringify({
         t: 'score',
-        p: message.players.map((p) => [p.id, p.kills, p.deaths, p.assists, p.damage, p.headshots, Math.round(p.pingMs), p.hillS]),
+        p: message.players.map((p) => [p.id, p.kills, p.deaths, p.assists, p.damage, p.headshots, Math.round(p.pingMs), p.hillS, p.place]),
       });
     case 'drops':
       // Cada drop: [id, tipo, x, y, z, cargador, reserva, segundos que le quedan]; centímetros alcanzan.
@@ -856,11 +895,12 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (!Array.isArray(players)) return null;
       const list: ScoreEntry[] = [];
       for (const p of players) {
-        if (!Array.isArray(p) || p.length !== 8) return null;
-        const [id, kills, deaths, assists, damage, headshots, pingMs, hillS] = p as unknown[];
+        if (!Array.isArray(p) || p.length !== 9) return null;
+        const [id, kills, deaths, assists, damage, headshots, pingMs, hillS, place] = p as unknown[];
         if (!isNonNegativeInt(id) || !Number.isSafeInteger(kills) || !isNonNegativeInt(deaths) || !isNonNegativeInt(assists)) return null;
         if (!isNonNegativeInt(damage) || !isNonNegativeInt(headshots) || !isNonNegativeInt(pingMs) || !isNonNegativeInt(hillS)) return null;
-        list.push({ id, kills: kills as number, deaths, assists, damage, headshots, hillS, pingMs });
+        if (!isNonNegativeInt(place) || place > MAX_ROYALE_PLAYERS) return null;
+        list.push({ id, kills: kills as number, deaths, assists, damage, headshots, hillS, place, pingMs });
       }
       return { t: 'score', players: list };
     }
@@ -913,7 +953,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return { t: 'blast', id, kind, thrower, x, y, z, pulse, ageS: clamp(ageS, 0, MAX_EVENT_AGE_S), water };
     }
     case 'match': {
-      const { mode, phase, timeLeftS, scoreLimit, teamScores, hill, round, result } = data;
+      const { mode, phase, timeLeftS, scoreLimit, teamScores, hill, round, royale, result } = data;
       if (!isModeId(mode) || (phase !== 'playing' && phase !== 'ended') || !isFiniteNumber(timeLeftS) || !isNonNegativeInt(scoreLimit)) return null;
       let scores: [number, number] | null = null;
       if (teamScores !== null) {
@@ -934,6 +974,12 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         roundState = parseRound(round as Record<string, unknown>);
         if (!roundState) return null;
       }
+      let royaleState: RoyaleState | null = null;
+      if (royale !== null) {
+        if (typeof royale !== 'object' || royale === undefined) return null;
+        royaleState = parseRoyale(royale as Record<string, unknown>);
+        if (!royaleState) return null;
+      }
       let parsed: MatchResult | null = null;
       if (result !== null) {
         if (typeof result !== 'object' || result === undefined) return null;
@@ -942,7 +988,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         if (winnerTeam !== null && !isTeamId(winnerTeam)) return null;
         parsed = { reason, winner, winnerTeam, mvp };
       }
-      return { t: 'match', mode, phase, timeLeftS: Math.max(0, timeLeftS), scoreLimit, teamScores: scores, hill: hillState, round: roundState, result: parsed };
+      return { t: 'match', mode, phase, timeLeftS: Math.max(0, timeLeftS), scoreLimit, teamScores: scores, hill: hillState, round: roundState, royale: royaleState, result: parsed };
     }
     case 'error': {
       const { code, message } = data;
@@ -968,6 +1014,33 @@ function parseRound(data: Record<string, unknown>): RoundState | null {
   const playerCount = parseTeamPair(players);
   if (!aliveCount || !playerCount) return null;
   return { number, phase: phase as RoundPhase, leftS: Math.max(0, leftS), winner, alive: aliveCount, players: playerCount, swapped };
+}
+
+/** Un círculo de la zona {x, z, r} (m) con números finitos y radio positivo. */
+function parseCircle(value: unknown): ZoneCircle | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { x, z, r } = value as Record<string, unknown>;
+  if (!isFiniteNumber(x) || !isFiniteNumber(z) || !isFiniteNumber(r) || r <= 0) return null;
+  return { x, z, r };
+}
+
+function parseRoyale(data: Record<string, unknown>): RoyaleState | null {
+  const { phase, alive, players, joinS, zone } = data;
+  if (phase !== 'waiting' && phase !== 'live') return null;
+  if (!isNonNegativeInt(alive) || alive > MAX_ROYALE_PLAYERS || !isNonNegativeInt(players) || players > MAX_ROYALE_PLAYERS || !isFiniteNumber(joinS)) return null;
+  let zoneState: ZoneState | null = null;
+  if (zone !== null) {
+    if (typeof zone !== 'object' || zone === undefined) return null;
+    const z = zone as Record<string, unknown>;
+    const { stage, leftS, dps } = z;
+    if (typeof z['phase'] !== 'string' || !(ZONE_PHASES as readonly string[]).includes(z['phase'])) return null;
+    if (!isNonNegativeInt(stage) || stage > MAX_ZONE_STAGES || !isFiniteNumber(leftS) || !isFiniteNumber(dps)) return null;
+    const circle = parseCircle(z['circle']);
+    const next = z['next'] === null ? null : parseCircle(z['next']);
+    if (!circle || (z['next'] !== null && !next)) return null;
+    zoneState = { phase: z['phase'] as ZonePhase, stage, leftS: Math.max(0, leftS), circle, next, dps: Math.max(0, dps) };
+  }
+  return { phase, alive, players, joinS: Math.max(0, joinS), zone: zoneState };
 }
 
 function parseBody(value: unknown): PlayerBody | null {

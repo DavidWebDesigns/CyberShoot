@@ -60,13 +60,13 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   /net             → conexión WebSocket (serverUrl.ts: a qué servidor conectarse), sesión de sala (session.ts), predicción e interpolación
   /menu            → menú: nombre, color, crear sala o unirse con código
   /camera          → cámara libre (solo en desarrollo, tecla F)
-  /render          → style.ts, characters.ts, shaders, efectos, arma en primera persona (gunModels.ts, viewmodel.ts), lo del piso (dropModels.ts), granadas y botiquín (grenadeModels.ts), zona de la colina con su columna de luz (hillZone.ts)
+  /render          → style.ts, characters.ts, shaders, efectos, arma en primera persona (gunModels.ts, viewmodel.ts), lo del piso (dropModels.ts), granadas y botiquín (grenadeModels.ts), zona de la colina con su columna de luz (hillZone.ts), pared de escaneo de la zona que se cierra (zoneView.ts; lo de afuera en wireframe va en el shader del mundo, worldMaterial.ts)
   /loot            → lo que hay en el piso (floorDrops.ts): dibujarlo, elegir qué recoger y el aviso "E · CAMBIAR"
   /player          → jugador local, armas en la mano y gafas de visión nocturna
   /grenades        → granadas y botiquines propios (gear.ts) y granadas en pantalla: vuelo, arco con radio y efectos (grenadeView.ts)
   /players         → los demás jugadores: interpolados, sus hitboxes dibujadas, sus pasos y su muerte
   /audio           → sonido con Web Audio: pasos en 3D (footsteps.ts), hitmarker, daño recibido
-  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab), statusHud.ts (granadas, botiquín, estados alterados), matchHud.ts (reloj, puntos y rondas con los vivos de cada lado), roundHud.ts (rondas: cartel de congelación y fin de ronda, placa del espectador), hillHud.ts (Rey de la Colina: flecha a la zona y a la siguiente, quién suma, rotación), matchEnd.ts (fin de partida y MVP)
+  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab), statusHud.ts (granadas, botiquín, estados alterados), matchHud.ts (reloj, puntos y rondas con los vivos de cada lado), roundHud.ts (rondas: cartel de congelación y fin de ronda, placa del espectador), hillHud.ts (Rey de la Colina: flecha a la zona y a la siguiente, quién suma, rotación), zoneHud.ts (Último en pie: vivos, cuenta de la zona, aviso y flecha fuera del borde), matchEnd.ts (fin de partida, MVP y el puesto en Último en pie)
   /world           → mundo voxel en chunks, zonas oscuras y paredes de grid del área jugable (playAreaWalls.ts)
   /training        → muñecos de prueba (solo para probar las armas)
   /public/models   → player.glb, viewmodel.glb, weapons.glb (de Blender)
@@ -83,9 +83,10 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   arsenal.ts       → armas de cada jugador (cadencia, munición, recarga, cambio de arma)
   grenades.ts      → granadas en vuelo, explosiones y zonas (humo, charco, fuego, sensor): daño y estados
   lagCompensation.ts → historial de posiciones para validar los disparos
-  /modes           → un archivo por modo: gameMode.ts (interfaz GameMode y MVP), deathmatch.ts (individual, por equipos y práctica), kingOfTheHill.ts (Rey de la Colina, individual y por equipos), rounds.ts (por rondas: Duelo 1v1 y Eliminación 5v5), index.ts (createMode)
+  /modes           → un archivo por modo: gameMode.ts (interfaz GameMode y MVP), deathmatch.ts (individual, por equipos y práctica), kingOfTheHill.ts (Rey de la Colina, individual y por equipos), rounds.ts (por rondas: Duelo 1v1 y Eliminación 5v5), lastStanding.ts (Último en pie: esperar, sin reaparecer, puestos y la zona), index.ts (createMode)
   bots.ts          → bots de prueba (?bots=N): lo que ven, puntería imperfecta, armas y a dónde ir
-  botNav.ts        → camino por el grafo botWaypoints (A*) y cómo girar hacia un punto
+  botNav.ts        → grafo de caminos (NavGraph: A*, puntos cercanos) y cómo girar hacia un punto
+  navGrid.ts       → grafo automático del mapa completo y spawns al azar de Último en pie
   loot.ts          → drops aleatorios con semilla: sorteo por rareza, reaparición y lo soltado
   stats.ts         → estadísticas del marcador
 /shared          → lo que usan cliente y servidor
@@ -103,6 +104,7 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   modes.ts         → los modos para el menú y el HUD: nombre, equipos, metas, objetivo, rondas (y cuándo se cambia de lado), reaparición y área jugable (MODES)
   hill.ts          → zona de la colina: quién está dentro, quién la controla, puntos y la siguiente zona
   playArea.ts      → área jugable por modo: el mundo acotado (afuera es pared)
+  zone.ts          → zona que se cierra de Último en pie: radios, calendario, borde, daño y círculos de la partida
   /maps
     industrialComplex.ts → mapa 1
     /industrial    → layout, bodega (con su área, spawns de Deathmatch y zonas de la colina), exteriores, subnivel y botGraph.ts (grafo de los bots)
@@ -130,7 +132,7 @@ Una fase = una sesión de Claude Code = un commit.
 | 8 | ⬜ | Sistema de modos + Deathmatch (y por equipos) + bots + pantalla final | modos | Partida a 25 bajas con bots |
 | 9 | ✅ | Rey de la Colina | modos | La zona rota y suma puntos |
 | 10 | ✅ | Rondas + espectador: Duelo 1v1 y Eliminación 5v5 | modos | Duelo a 5 rondas y 5v5 con bots |
-| 11 | ⬜ | Último en pie: mapa completo, 24 jugadores, zona y su animación | modos, mapa | Partida completa con bots |
+| 11 | ✅ | Último en pie: mapa completo, 24 jugadores, zona y su animación | modos, mapa | Partida completa con bots |
 | 12 | ⬜ | Celular + menú de ajustes | hud-movil-ajustes | Jugar desde un celular contra alguien en PC |
 | 13 | ⬜ | Personajes de Blender: script, exportación, animaciones, gestos y bailes, rueda de gestos, color | personajes, emotes | Jugadores con el modelo de Blender y su color; hacer un baile y verlo desde otra pestaña |
 | 14 | ⬜ | Pulido: sonidos, música y ambiente, efectos, menú principal completo, pantalla de controles de la primera vez | arte, hud-movil-ajustes, red-y-salas | Se siente como juego |

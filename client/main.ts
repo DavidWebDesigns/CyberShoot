@@ -9,6 +9,7 @@ import {
   PLAYER_CROUCH_EYE_HEIGHT_M,
   PLAYER_EYE_HEIGHT_M,
   PLAYER_HP,
+  ROYALE_MAX_PLAYERS,
   STUN_SPREAD_DEG,
   VIEW_DISTANCE_M,
   VOXEL_SIZE_M,
@@ -46,10 +47,11 @@ import { LocalGear } from './grenades/gear';
 import { GrenadeView } from './grenades/grenadeView';
 import { HillHud, hillMoveInS, type HillHolderLabel } from './hud/hillHud';
 import { Hud } from './hud/hud';
-import { KillFeed, type FeedPlayer } from './hud/killFeed';
+import { causeLabel, KillFeed, type FeedPlayer } from './hud/killFeed';
 import { MatchEndScreen } from './hud/matchEnd';
 import { MatchHud, matchSecondsLeft, type MatchHudData, type MatchState, type SideLabel } from './hud/matchHud';
 import { RoundHud } from './hud/roundHud';
+import { liveZoneCircle, ZoneHud } from './hud/zoneHud';
 import { Scoreboard, sortScore, type ScoreRow } from './hud/scoreboard';
 import { StatusHud } from './hud/statusHud';
 import { KeyboardMouseInput, type MouseLookMode } from './input/keyboardMouse';
@@ -88,6 +90,7 @@ import {
 } from './render/style';
 import { Viewmodel } from './render/viewmodel';
 import { createWorldMaterials } from './render/worldMaterial';
+import { ZoneView } from './render/zoneView';
 import { TrainingDummies } from './training/dummies';
 import { inDarkZone } from './world/darkness';
 import { PlayAreaWalls } from './world/playAreaWalls';
@@ -186,6 +189,9 @@ const hillZones = map.hillZones ?? [];
 const hillView = new HillZoneView(grid);
 const nextHillView = new HillZoneView(grid);
 scene.add(hillView.root, nextHillView.root);
+/** Último en pie: la pared de escaneo de la zona que se cierra y el borde del próximo círculo. */
+const zoneView = new ZoneView();
+scene.add(zoneView.root);
 
 // ── Jugador, armas, gafas, muñecos de prueba y cámara libre ─────────
 const input = new KeyboardMouseInput(renderer.domElement);
@@ -328,8 +334,15 @@ let lobby: LobbyMessage | null = null;
 let lastSentNv = false;
 /** ?at=lugar: al aparecer, ir a ese lugar del mapa (herramienta de prueba, solo en práctica libre). */
 const startAt = new URLSearchParams(location.search).get('at');
-/** ?bots=N: la sala que se crea se llena con N bots de prueba (docs/red-y-salas.md → Bots). */
-const botsParam = Math.max(0, Math.min(BOTS_MAX, Number.parseInt(new URLSearchParams(location.search).get('bots') ?? '', 10) || 0));
+/**
+ * ?bots=N: la sala que se crea se llena con N bots de prueba (docs/red-y-salas.md → Bots). Sin
+ * ?bots, Último en pie se rellena hasta ROYALE_MAX_PLAYERS (con ?bots=0, sin bots).
+ */
+const botsQuery = new URLSearchParams(location.search).get('bots');
+const botsParam = botsQuery === null ? null : Math.max(0, Math.min(BOTS_MAX, Number.parseInt(botsQuery, 10) || 0));
+function botsFor(mode: ModeId): number {
+  return botsParam ?? (mode === 'lastStanding' ? Math.min(BOTS_MAX, ROYALE_MAX_PLAYERS - 1) : 0);
+}
 
 // ── Modo y partida: área jugable, equipos, reloj, fin y MVP (docs/modos.md) ─
 /** Modo de la sala en la que se está (práctica libre fuera de una sala). */
@@ -342,6 +355,9 @@ const matchHud = new MatchHud(getElement('match-hud'));
 const matchEnd = new MatchEndScreen(getElement('match-end'));
 const hillHud = new HillHud(getElement('hill-hud'));
 const roundHud = new RoundHud(getElement('round-banner'), getElement('spectator'));
+const zoneHud = new ZoneHud(getElement('zone-hud'), getElement('fx-zone'));
+/** Último en pie: quién te eliminó en esta partida (para la pantalla final). */
+let eliminatedBy: { name: string; cause: string } | null = null;
 /** Ya se avisó que la zona actual se va a mover (se vuelve a avisar en la próxima). */
 let hillWarned = false;
 /** Cómo se ven los dos lados por defecto: el azul y el naranja, sin nombre. */
@@ -369,6 +385,7 @@ function setRoomMode(id: ModeId): void {
   playAreaWalls.setArea(area);
   dummies.root.visible = practiceTools();
   document.body.classList.toggle('hill-mode', MODES[id].objective === 'hill');
+  document.body.classList.toggle('royale-mode', MODES[id].objective === 'survival');
   // "Lugar" es de la herramienta de ir de un lugar a otro (P): fuera de práctica no dice nada útil.
   placeEl.hidden = !practiceTools();
   for (const el of helpEl.querySelectorAll<HTMLElement>('[data-practice]')) el.hidden = !practiceTools();
@@ -382,6 +399,11 @@ function displayColor(p: LobbyPlayer): string {
 /** Modo por rondas (Duelo, Eliminación): sin reaparecer en la ronda, congelación, espectador. */
 function roundMode(): boolean {
   return MODES[roomMode].objective === 'rounds';
+}
+
+/** Último en pie, con la partida en juego (no esperando jugadores). */
+function royaleLive(): boolean {
+  return match?.phase === 'playing' && match.royale?.phase === 'live';
 }
 
 /** Por rondas, todo congelado (congelación al empezar, pausa al terminar): se mira, no se camina ni dispara. */
@@ -421,6 +443,7 @@ function showMatchEnd(): void {
     objective: MODES[match.mode].objective,
     maxRounds: MODES[match.mode].maxRounds,
     sides: sideLabels(),
+    royale: match.royale ? { players: match.royale.players, eliminatedBy } : undefined,
   });
 }
 
@@ -443,7 +466,19 @@ function onMatch(message: MatchState): void {
       matchEnd.hide();
       grenadeView.clear();
       killFeed.clear();
+      eliminatedBy = null;
       hud.showHint('¡NUEVA PARTIDA!', 2);
+    }
+    // Último en pie: empezó la partida (había con quién) o la zona empezó a cerrarse.
+    const royale = message.royale;
+    if (royale?.phase === 'live' && previous?.royale?.phase === 'waiting') {
+      eliminatedBy = null;
+      grenadeView.clear();
+      hud.showHint(`¡EMPIEZA LA PARTIDA! · ${royale.players} JUGADORES · SIN REAPARECER`, 3);
+    }
+    if (royale?.zone?.phase === 'shrink' && previous?.royale?.zone?.phase !== 'shrink' && previous?.phase === 'playing') {
+      audio.glitch();
+      hud.showHint('LA RED SE ESTÁ CERRANDO', 2);
     }
     matchEnd.hide();
     // Por rondas: empezó otra ronda; el servidor ya borró las granadas y el humo.
@@ -456,6 +491,23 @@ function onMatch(message: MatchState): void {
     }
   }
   refreshScoreboard();
+}
+
+/**
+ * Último en pie, cada cuadro: el borde de la zona (la pared de escaneo, lo de afuera en
+ * wireframe en el shader del mundo) y el HUD con la cuenta, los vivos y el aviso de afuera.
+ */
+function updateZone(current: MatchState | null, nowMs: number, timeS: number, living: boolean): void {
+  const zone = current?.phase === 'playing' ? (current.royale?.zone ?? null) : current?.phase === 'ended' ? (current.royale?.zone ?? null) : null;
+  const circle = current && zone ? liveZoneCircle(current, zone, nowMs) : null;
+  materials.setZone(circle);
+  zoneView.update(circle, zone?.phase === 'final' ? null : (zone?.next ?? null), timeS, zone?.phase === 'final');
+  const mine = score.find((r) => r.id === localId);
+  zoneHud.update(current, nowMs, {
+    myKills: mine?.kills ?? 0,
+    viewer: living && mode === 'player' ? { x: player.body.x, z: player.body.z, yaw: Math.atan2(-cameraDir.x, -cameraDir.z) } : null,
+    circle,
+  });
 }
 
 /** Quién controla la zona de la colina, como lo muestran el HUD y el dibujo. */
@@ -564,7 +616,7 @@ function scoreRows(): ScoreRow[] {
   // Recién entrados que todavía no están en el último `score`.
   for (const p of lobby?.players ?? []) {
     if (!seen.has(p.id)) {
-      rows.push({ id: p.id, kills: 0, deaths: 0, assists: 0, damage: 0, headshots: 0, hillS: 0, pingMs: 0, name: p.name, color: displayColor(p), team: p.team });
+      rows.push({ id: p.id, kills: 0, deaths: 0, assists: 0, damage: 0, headshots: 0, hillS: 0, pingMs: 0, place: 0, name: p.name, color: displayColor(p), team: p.team });
     }
   }
   return rows;
@@ -574,7 +626,8 @@ function refreshScoreboard(): void {
   const rows = scoreRows();
   const objective = MODES[roomMode].objective;
   const sides = sideLabels();
-  scoreboard.set(rows, localId, match?.teamScores ?? null, objective, { sides, dead: roundMode() ? deadIds : undefined });
+  const alive = royaleLive() ? (match?.royale?.alive ?? null) : null;
+  scoreboard.set(rows, localId, match?.teamScores ?? null, objective, { sides, dead: roundMode() ? deadIds : undefined, alive });
   // Arriba al centro: tus puntos y los del que va primero (sin contarte a ti): bajas, o puntos de la colina.
   const points = (r: ScoreRow): number => (objective === 'hill' ? hillPoints(r.hillS) : r.kills);
   const mine = rows.find((r) => r.id === localId);
@@ -638,7 +691,7 @@ function updateDeathCam(dt: number): void {
   camera.lookAt(look);
 }
 
-/** A quién puede seguir el espectador: los compañeros vivos (si no queda ninguno, cualquiera vivo), en orden. */
+/** A quién puede seguir el espectador: los compañeros vivos (si no queda ninguno, cualquiera vivo), en orden. Sin equipos, cualquiera vivo. */
 function spectateCandidates(): number[] {
   const mine = teams.get(localId) ?? null;
   const living = (lobby?.players ?? []).filter((p) => p.id !== localId && remotePlayers.pose(p.id) !== null);
@@ -647,7 +700,8 @@ function spectateCandidates(): number[] {
 }
 
 /**
- * Espectador (rondas, docs/modos.md → Eliminación): la cámara sigue a un compañero vivo desde
+ * Espectador (rondas, docs/modos.md → Eliminación; y los eliminados de Último en pie, a quien
+ * sea, porque el servidor les manda a todos los vivos): la cámara sigue a un compañero vivo desde
  * atrás y un poco arriba, mirando hacia donde apunta, sin atravesar paredes. `next` pasa al
  * siguiente (clic o espacio). Si no queda nadie vivo, la cámara de muerte. Devuelve a quién sigue.
  */
@@ -810,8 +864,9 @@ function useMedkit(pressed: boolean): boolean {
 // El menú va antes que la sesión: la conexión avisa su estado apenas se crea.
 const menu = new Menu({
   create: (profile, mode) => {
-    menu.setBusy(botsParam > 0 ? `Creando la sala con ${botsParam} bots…` : 'Creando la sala…');
-    session.create(profile, { mode, bots: botsParam });
+    const bots = botsFor(mode);
+    menu.setBusy(bots > 0 ? `Creando la sala con ${bots} bots…` : 'Creando la sala…');
+    session.create(profile, { mode, bots });
   },
   join: (code, profile) => {
     menu.setBusy(`Entrando a la sala ${code}…`);
@@ -876,7 +931,7 @@ const session = new GameSession({
         player.eyePosition(deathCam.eye);
         deathCam.to.copy(deathCam.eye);
         deathCam.killer = 0;
-        if (roundMode()) spectator.deadS = COMBAT_FEEL.spectator.delayS;
+        if (roundMode() || royaleLive()) spectator.deadS = COMBAT_FEEL.spectator.delayS;
         else hud.showDeath({ killer: null, cause: null, headshot: false });
       }
     } else if (respawnPending && !snapshot.me.dead) {
@@ -933,6 +988,7 @@ const session = new GameSession({
     if (kill.victim === localId) {
       deathCam.killer = kill.killer;
       hud.showDeath({ killer, cause: kill.cause, headshot: kill.headshot });
+      if (royaleLive()) eliminatedBy = { name: killer?.name ?? (kill.cause === 'zone' ? 'LA ZONA' : 'TI MISMO'), cause: causeLabel(kill.cause) };
     } else if (kill.killer === localId) {
       hud.showHint(`ELIMINASTE A ${victim.name.toUpperCase()}${kill.headshot ? ' · HEADSHOT' : ''}`, 2);
     }
@@ -989,6 +1045,7 @@ function resetCombat(): void {
   respawnKeep = false;
   spectator.target = 0;
   spectator.deadS = 0;
+  eliminatedBy = null;
   deadIds = new Set();
   deadKey = '';
   lastCombatSeq = 0;
@@ -1275,9 +1332,12 @@ renderer.setAnimationLoop((now) => {
   const living = playing && alive() && !frozen;
   /** Por rondas: congelación o pausa entre rondas (se mira, no se camina ni dispara). */
   const locked = living && roundLocked();
-  /** Por rondas: muerto en medio de la ronda, mirando como espectador hasta la siguiente. */
+  /**
+   * Por rondas: muerto en medio de la ronda, mirando como espectador hasta la siguiente. En Último
+   * en pie: eliminado (no se reaparece hasta la próxima partida).
+   */
   const roundPhase = match?.phase === 'playing' ? match.round?.phase : undefined;
-  const outOfRound = playing && !alive() && !frozen && roundMode() && (roundPhase === 'live' || roundPhase === 'over');
+  const outOfRound = playing && !alive() && !frozen && ((roundMode() && (roundPhase === 'live' || roundPhase === 'over')) || royaleLive());
   if (living && practiceTools() && input.wasPressed('nextPlace')) {
     placeIndex = (placeIndex + 1) % places.length;
     goTo(places[placeIndex]!);
@@ -1407,6 +1467,7 @@ renderer.setAnimationLoop((now) => {
     spectating: outOfRound && spectator.target ? playerInfo(spectator.target) : null,
   });
   updateHill(playing && !frozen ? match : null, now, elapsed);
+  updateZone(playing ? match : null, now, elapsed, living);
   if (frozen && match) matchEnd.setCountdown(matchSecondsLeft(match, now));
   playAreaWalls.update(elapsed);
 

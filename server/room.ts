@@ -25,6 +25,10 @@ import {
   PLAYER_HP,
   RECONNECT_WINDOW_S,
   ROOM_EMPTY_TTL_S,
+  ROYALE_DROPS_ACTIVE,
+  ROYALE_GRENADE_DROPS_ACTIVE,
+  ROYALE_MEDKITS_ACTIVE,
+  ROYALE_SPAWN_GAP_M,
   SCORE_SEND_INTERVAL_S,
   SPAWN_FAR_FRACTION,
   SPAWN_PROTECTION_S,
@@ -32,6 +36,8 @@ import {
   TICK_MS,
   TICK_RATE,
   VOXEL_SIZE_M,
+  ZONE_DAMAGE_INTERVAL_S,
+  ZONE_START_RADIUS_M,
 } from '@cybershoot/shared/constants';
 import { hillCenter, wholeSeconds } from '@cybershoot/shared/hill';
 import { fireShot, soldierHitboxes, type BulletResult, type HitTarget } from '@cybershoot/shared/hitscan';
@@ -78,13 +84,27 @@ import {
   type StatusEffect,
   type StatusId,
 } from '@cybershoot/shared/status';
-import { GRENADE_LOOT_TABLE, isGrenadeId, spreadDeg, WEAPONS, type GrenadeId, type LootKind, type WeaponId, type WeaponSlot } from '@cybershoot/shared/weapons';
+import {
+  GRENADE_LOOT_TABLE,
+  isGrenadeId,
+  LOOT_TABLE,
+  ROYALE_LOOT_TABLE,
+  spreadDeg,
+  WEAPONS,
+  type GrenadeId,
+  type LootKind,
+  type WeaponId,
+  type WeaponSlot,
+} from '@cybershoot/shared/weapons';
+import { outsideZone, type ZoneSchedule } from '@cybershoot/shared/zone';
 import { Arsenal, type FireRejection } from './arsenal';
-import { BotBrain, botIdentity, type BotEnemy, type BotObjective, type BotView } from './bots';
+import type { NavGraph } from './botNav';
+import { BotBrain, botIdentity, type BotEnemy, type BotObjective, type BotView, type BotZone } from './bots';
 import { GrenadeSystem, type GrenadeEffects, type GrenadeTarget } from './grenades';
 import { PoseHistory, type Pose } from './lagCompensation';
 import { Loot, type LootContext, type LootItem, type LootPoint } from './loot';
 import { createMode, type GameMode, type ModePlayer } from './modes/index';
+import { mapNav, royaleNav } from './navGrid';
 import { createStats, recordKill, type PlayerStats } from './stats';
 
 // Una sala: sus jugadores y su propio bucle de TICK_RATE ticks por segundo (docs/red-y-salas.md).
@@ -99,8 +119,11 @@ import { createStats, recordKill, type PlayerStats } from './stats';
 // terminar se muestra el marcador final MATCH_END_SCREEN_S y empieza otra partida. En los modos por
 // rondas el modo dice cuándo empieza cada ronda (todos a su base, drops nuevos, sin granadas) y
 // cuándo está todo congelado (se puede mirar, no caminar ni disparar). El modo también elige el
-// área jugable: fuera de ella el mundo es pared (shared/playArea.ts). Los bots de prueba
-// (server/bots.ts) son jugadores más: mandan comandos y disparos por el mismo camino que un cliente.
+// área jugable: fuera de ella el mundo es pared (shared/playArea.ts). En Último en pie la sala
+// reparte a todos en spawns al azar por el mapa completo, pone más drops (sin reaparición), aplica
+// el daño de la zona que se cierra (el modo dice dónde está el borde) y a los eliminados les manda
+// a todos los vivos, para que puedan seguir a cualquiera. Los bots de prueba (server/bots.ts) son
+// jugadores más: mandan comandos y disparos por el mismo camino que un cliente.
 
 /** Pasos de física por tick (60 / 30 = 2). */
 const STEPS_PER_TICK = PHYSICS_HZ / TICK_RATE;
@@ -147,6 +170,8 @@ export interface RoomOptions {
   practiceTools?: boolean;
   /** Semilla de los drops de la partida (para repetir una partida al depurar); sin ella, al azar. */
   lootSeed?: number;
+  /** Último en pie: tiempos de la zona (las pruebas usan unos más cortos). */
+  zoneSchedule?: ZoneSchedule;
   log?: (message: string) => void;
 }
 
@@ -238,8 +263,16 @@ export class Room {
   /** El mapa visto desde el modo: pared fuera del área jugable. */
   private readonly world: BoundedWorld;
   private readonly practiceTools: boolean;
-  /** Puntos de aparición dentro del área del modo. */
+  /** Puntos de aparición dentro del área del modo (Último en pie: los del mapa completo). */
   private readonly spawns: SpawnPoint[];
+  /** Último en pie: mapa completo, zona que se cierra, sin reaparecer. */
+  private readonly royale: boolean;
+  /** Grafo de caminos de los bots (el de la bodega, o el del mapa completo en Último en pie). */
+  private readonly nav: NavGraph;
+  /** Último en pie: segundos juntados para el próximo golpe de la zona. */
+  private zoneClock = 0;
+  /** Último en pie: cuántos bots pidió quien creó la sala (al empezar cada partida se rellena). */
+  private botTarget = 0;
   /** Azar de la sala (spawns, bots): con semilla, para repetir una partida al depurar. */
   private readonly rng: Random;
   /** Partida en juego, o terminada mostrando el marcador final hasta `restartAt` (ms). */
@@ -293,8 +326,9 @@ export class Room {
     this.emptySince = options.now();
     const seed = options.lootSeed ?? Math.floor(Math.random() * 2 ** 32);
     this.rng = new Random(seed ^ 0x5bd1e995);
-    this.mode = createMode(options.mode ?? 'practice', options.map, () => this.rng.next());
+    this.mode = createMode(options.mode ?? 'practice', options.map, () => this.rng.next(), { zoneSchedule: options.zoneSchedule });
     const info = this.mode.info;
+    this.royale = info.id === 'lastStanding';
     this.practiceTools = options.practiceTools ?? info.practiceTools;
     // Área jugable del modo (si el mapa la tiene): fuera de ella todo es pared.
     const area: readonly Box3[] | null = (info.playArea && options.map.playAreas?.[info.playArea]?.boxes) || null;
@@ -305,6 +339,15 @@ export class Room {
     const spawns = area ? [...options.map.spawns, ...(options.map.ffaSpawns ?? [])] : [...options.map.spawns];
     this.spawns = spawns.filter((s) => inArea(s.pos));
     if (this.spawns.length === 0) this.spawns = [...options.map.spawns];
+    if (this.royale) {
+      // El grafo de la superficie y los spawns al azar se arman una vez por mapa (tarda un poco).
+      const built = royaleNav(options.map, options.world);
+      if (built.spawns.length > 0) this.spawns = built.spawns;
+      this.nav = built.nav;
+      this.log(`[sala ${options.code}] grafo del mapa completo: ${built.nav.size} puntos, ${built.spawns.length} spawns (${Math.round(built.buildMs)} ms)`);
+    } else {
+      this.nav = mapNav(options.map);
+    }
     this.grenades = new GrenadeSystem(this.world);
     this.loot = this.createLoot(seed);
     this.log(`[sala ${options.code}] ${info.name}, drops con semilla ${seed}`);
@@ -322,23 +365,28 @@ export class Room {
       const z = (p.z + 0.5) * V;
       return { x, y: floorBelow(this.world, x, (p.y + 0.5) * V, z), z };
     };
-    const inside = (p: { x: number; y: number; z: number }): boolean => insidePlayArea(area, (p.x + 0.5) * V, (p.y + 0.5) * V, (p.z + 0.5) * V);
+    // Último en pie: solo los puntos dentro del primer círculo de la zona (las esquinas quedan afuera).
+    const mapCenter = { x: (this.options.map.size.x * V) / 2, z: (this.options.map.size.z * V) / 2 };
+    const inZone = (p: { x: number; z: number }): boolean => !this.royale || Math.hypot((p.x + 0.5) * V - mapCenter.x, (p.z + 0.5) * V - mapCenter.z) <= ZONE_START_RADIUS_M;
+    const inside = (p: { x: number; y: number; z: number }): boolean => inZone(p) && insidePlayArea(area, (p.x + 0.5) * V, (p.y + 0.5) * V, (p.z + 0.5) * V);
     const weaponPoints = this.options.map.weaponSpawnPoints.filter(inside).map(center);
     const loot = new Loot({
       seed,
       // Por rondas, lo que se recoge no reaparece: todo se regenera al empezar la ronda siguiente.
-      respawns: this.mode.info.maxRounds === 0,
+      // En Último en pie tampoco (hay más activos desde el principio).
+      respawns: this.mode.info.maxRounds === 0 && !this.royale,
       points: weaponPoints,
       // Los drops quedan lejos de los portones (los spawns del mapa), no de los repartidos.
       spawns: this.options.map.spawns.map((s) => center(s.pos)),
-      active: DROPS_ACTIVE,
+      active: this.royale ? ROYALE_DROPS_ACTIVE : DROPS_ACTIVE,
+      table: this.royale ? ROYALE_LOOT_TABLE : LOOT_TABLE,
       pools: [
         // Paquetes de una granada en los mismos puntos que las armas (nunca dos cosas en un punto).
-        { points: weaponPoints, active: GRENADE_DROPS_ACTIVE, table: GRENADE_LOOT_TABLE },
+        { points: weaponPoints, active: this.royale ? ROYALE_GRENADE_DROPS_ACTIVE : GRENADE_DROPS_ACTIVE, table: GRENADE_LOOT_TABLE },
         // Botiquines escondidos: puntos propios y reaparición fija.
         {
           points: this.options.map.medkitPoints.filter(inside).map(center),
-          active: MEDKITS_ACTIVE,
+          active: this.royale ? ROYALE_MEDKITS_ACTIVE : MEDKITS_ACTIVE,
           table: [{ kind: 'medkit', weight: 1 }],
           respawnS: [MEDKIT_RESPAWN_S, MEDKIT_RESPAWN_S],
         },
@@ -387,6 +435,7 @@ export class Room {
    * Devuelve cuántos entraron.
    */
   addBots(count: number): number {
+    if (this.royale) this.botTarget = Math.max(this.botTarget, Math.min(count, this.mode.info.maxPlayers - 1));
     let added = 0;
     for (let i = 0; i < count && this.players.size < this.mode.info.maxPlayers - 1; i++) {
       const identity = botIdentity(this.botsAdded++);
@@ -489,12 +538,12 @@ export class Room {
     return { ok: true, playerId: player.id, welcome };
   }
 
-  /** Saca un bot para hacerle lugar a una persona (del equipo con más jugadores). */
+  /** Saca un bot para hacerle lugar a una persona (primero uno ya eliminado; del equipo con más jugadores). */
   private kickBot(): void {
     const bots = [...this.players.values()].filter((p) => p.bot);
     if (bots.length === 0) return;
     const size = (team: TeamId | null): number => [...this.players.values()].filter((p) => p.team === team).length;
-    bots.sort((a, b) => size(b.team) - size(a.team) || b.id - a.id);
+    bots.sort((a, b) => Number(a.alive) - Number(b.alive) || size(b.team) - size(a.team) || b.id - a.id);
     this.leave(bots[0]!.id);
   }
 
@@ -562,14 +611,20 @@ export class Room {
     const base = side !== null ? this.allowedSpawns(this.options.map.teamSpawns?.[side] ?? []) : [];
     if (base.length > 0 && (matchStart || enemies.length === 0)) return base[this.teamSpawnTurn[side!]++ % base.length]!;
     const spawns = this.allowedSpawns(this.spawns);
-    if (enemies.length === 0) return spawns[this.joins % spawns.length]!;
     const V = VOXEL_SIZE_M;
+    if (this.royale) {
+      // Último en pie: al azar por el mapa, a más de ROYALE_SPAWN_GAP_M de cualquier vivo (si hay lugar).
+      const open = spawns.filter((s) => enemies.every((p) => Math.hypot(p.body.x - (s.pos.x + 0.5) * V, p.body.z - (s.pos.z + 0.5) * V) >= ROYALE_SPAWN_GAP_M));
+      if (open.length > 0) return this.rng.pick(open);
+    }
+    if (enemies.length === 0) return spawns[this.joins % spawns.length]!;
     const far = spawns.map((spawn) => {
       let nearest = Infinity;
       for (const p of enemies) nearest = Math.min(nearest, Math.hypot(p.body.x - spawn.pos.x * V, p.body.z - spawn.pos.z * V));
       return nearest;
     });
-    const best = Math.max(...far);
+    let best = 0;
+    for (const d of far) best = Math.max(best, d);
     const good = spawns.filter((_, i) => far[i]! >= best * SPAWN_FAR_FRACTION);
     return this.rng.pick(good);
   }
@@ -702,6 +757,7 @@ export class Room {
       // Granadas y zonas (marcan quién pisa el charco), y después el daño de los estados.
       this.grenades.update(STEPS_PER_TICK, this.grenadeTargets(), this.grenadeEffects);
       this.stepStatuses();
+      this.stepZone();
     }
     if (this.phase === 'playing') {
       if (this.loot.update(now / 1000, this.lootContext())) this.lootDirty = true;
@@ -729,7 +785,7 @@ export class Room {
     }
     const name = (id: number): string => this.players.get(id)?.name ?? '—';
     const winner = result.winnerTeam !== null ? `equipo ${result.winnerTeam === 0 ? 'azul' : 'naranja'}` : result.winner ? name(result.winner) : 'empate';
-    const goal = { kills: 'bajas', hill: 'puntos', rounds: 'rondas' }[this.mode.info.objective];
+    const goal = { kills: 'bajas', hill: 'puntos', rounds: 'rondas', survival: 'último en pie' }[this.mode.info.objective];
     this.log(`[sala ${this.code}] fin de la partida (${result.reason === 'score' ? goal : 'tiempo'}): ganó ${winner}, MVP ${name(result.mvp)}`);
     this.broadcastScore();
     this.broadcastMatch();
@@ -755,6 +811,12 @@ export class Room {
       p.bot?.reset();
     }
     for (const p of this.players.values()) this.respawn(p, true);
+    // Último en pie: vuelven los bots que salieron para hacerle lugar a alguien que ya se fue.
+    if (this.royale) {
+      const bots = [...this.players.values()].filter((p) => p.bot).length;
+      if (bots < this.botTarget) this.addBots(this.botTarget - bots);
+    }
+    this.zoneClock = 0;
     this.broadcastScore();
     this.broadcastMatch();
   }
@@ -810,6 +872,7 @@ export class Room {
       teamScores: this.mode.teamScores(),
       hill: this.mode.hill(),
       round: this.mode.round(),
+      royale: this.mode.royale(),
       result: this.result,
     };
   }
@@ -846,7 +909,7 @@ export class Room {
     const { arsenal } = bot;
     return {
       world: this.world,
-      waypoints: this.options.map.botWaypoints ?? [],
+      nav: this.nav,
       timeS: this.tick / TICK_RATE,
       tick: this.tick,
       self: {
@@ -866,7 +929,17 @@ export class Room {
       enemies,
       items: [...this.loot.list()].map((i) => ({ id: i.id, kind: i.kind, x: i.x, y: i.y, z: i.z })),
       objective: this.botObjective(),
+      zone: this.botZone(),
     };
+  }
+
+  /** Último en pie: el borde de la zona ahora y adónde llegar antes de que se cierre (null sin zona). */
+  private botZone(): BotZone | null {
+    const now = this.mode.royaleZone();
+    const state = this.mode.royale()?.zone;
+    if (!now || !state) return null;
+    const safe = state.next ?? state.circle;
+    return { x: now.circle.x, z: now.circle.z, r: now.circle.r, safe: { x: safe.x, z: safe.z, r: safe.r }, key: `${state.phase}:${state.stage}` };
   }
 
   /** Rey de la Colina: la zona activa, para que los bots vayan a ella (null en los demás modos). */
@@ -1197,6 +1270,27 @@ export class Room {
   }
 
   /** Corre los estados de cada uno un tick y aplica su daño (la baja es de quien lanzó la granada). */
+  /**
+   * Último en pie: cada ZONE_DAMAGE_INTERVAL_S, los vivos fuera de la zona pierden lo que diga la
+   * fase (daño por segundo × intervalo). Cuenta como daño en el tiempo (no corta el botiquín) y
+   * sin atacante: morir así no le da la baja a nadie.
+   */
+  private stepZone(): void {
+    const zone = this.mode.royaleZone();
+    if (!zone) {
+      this.zoneClock = 0;
+      return;
+    }
+    this.zoneClock += TICK_MS / 1000;
+    if (this.zoneClock + 1e-9 < ZONE_DAMAGE_INTERVAL_S) return;
+    this.zoneClock -= ZONE_DAMAGE_INTERVAL_S;
+    const amount = zone.dps * ZONE_DAMAGE_INTERVAL_S;
+    for (const p of this.players.values()) {
+      if (!p.link || !p.alive || !outsideZone(zone.circle, p.body.x, p.body.z)) continue;
+      this.damage(p, amount, null, 'zone', false, { overTime: true });
+    }
+  }
+
   private stepStatuses(): void {
     const dt = TICK_MS / 1000;
     for (const p of this.players.values()) {
@@ -1339,7 +1433,8 @@ export class Room {
     const message: ServerMessage = { t: 'shot', shooter: shooter.id, weapon, from: origin, ends };
     for (const other of this.players.values()) {
       if (other === shooter || !other.link) continue;
-      if (Math.hypot(other.body.x - shooter.body.x, other.body.z - shooter.body.z) > INTEREST_RADIUS_M) continue;
+      const far = Math.hypot(other.body.x - shooter.body.x, other.body.z - shooter.body.z) > INTEREST_RADIUS_M;
+      if (far && !this.isSpectator(other)) continue;
       other.link.send(message);
     }
   }
@@ -1371,11 +1466,14 @@ export class Room {
 
   private snapshotFor(player: ServerPlayer, now: number): ServerMessage {
     const players: RemotePlayerState[] = [];
+    // Eliminado en Último en pie: recibe a todos los vivos (sigue a cualquiera, esté donde esté).
+    const spectator = this.isSpectator(player);
     for (const other of this.players.values()) {
       if (other === player || !other.link) continue;
       // Revelado por un sensor: se le envía a quien tiene derecho a verlo aunque esté lejos.
       const revealed = this.isRevealedTo(other, player);
-      if (!revealed && Math.hypot(other.body.x - player.body.x, other.body.z - player.body.z) > INTEREST_RADIUS_M) continue;
+      const far = Math.hypot(other.body.x - player.body.x, other.body.z - player.body.z) > INTEREST_RADIUS_M;
+      if (far && !revealed && !(spectator && other.alive)) continue;
       players.push(remoteState(other, now, revealed));
     }
     const me: SelfState = {
@@ -1390,6 +1488,11 @@ export class Room {
       status: player.status.map((s) => ({ id: s.id, remainingS: s.remainingS, strength: s.strength })),
     };
     return { t: 'snapshot', tick: this.tick, ack: player.ack, you: player.body, me, players };
+  }
+
+  /** Último en pie: eliminado de la partida en juego (mira a los demás hasta la próxima). */
+  private isSpectator(player: ServerPlayer): boolean {
+    return this.royale && !player.alive && !this.mode.canRespawn(player);
   }
 
   /**

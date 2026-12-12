@@ -24,9 +24,10 @@ export interface FeedEntry {
   mine: boolean;
 }
 
-/** Texto de la causa: el nombre del arma o de la granada, o la caída. */
+/** Texto de la causa: el nombre del arma o de la granada, la caída o la zona que se cierra. */
 export function causeLabel(cause: DamageCause): string {
   if (cause === 'fall') return 'CAÍDA';
+  if (cause === 'zone') return 'ZONA';
   if (isGrenadeId(cause)) return `GRANADA ${GRENADES[cause].name.toUpperCase()}`;
   return WEAPONS[cause].name.toUpperCase();
 }

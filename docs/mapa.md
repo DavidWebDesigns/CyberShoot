@@ -26,6 +26,7 @@ interface MapDef {
   playAreas?: Record<string, PlayArea>;      // fase 8: { label, boxes: Box3[] } áreas jugables por modo
   botWaypoints?: BotWaypoint[];     // fase 8: { pos, links[] } grafo por donde caminan los bots
   hillZones?: HillZone[];           // fase 9: { id, label, box } zonas de Rey de la Colina; la primera abre cada partida
+  zoneCenterCandidates?: Vec3[];    // fase 11: dónde puede terminar la zona de Último en pie (voxeles, a la altura de los pies)
 }
 ```
 
@@ -42,7 +43,8 @@ interface MapDef {
   - `estanterias-oeste` **ESTANTERÍAS OESTE** (x 936–960, z 968–980) y `estanterias-este` **ESTANTERÍAS ESTE** (x 1030–1054, z 1020–1032): pasillos entre las estanterías.
   - `pasillo-oscuro` **PASILLO OSCURO** (x 1046–1074, bajo la pasarela): en la oscuridad, con visión nocturna.
   - Las pruebas (`shared/hill.test.ts`, `server/botNav.test.ts`) revisan que sean 5–6, que estén dentro del área jugable sin pisarse, que su centro tenga piso, que cada una deje al menos 8 spawns (y 2 por base de equipo) a 10 m o más, y que los bots puedan llegar a su centro.
-- Se agrega en su fase, en su documento: `zoneCenterCandidates`.
+- **`zoneCenterCandidates` (fase 11, Último en pie, docs/modos.md):** 11 puntos del mapa 1 (`ZONE_CENTER_CANDIDATES` en `industrialComplex.ts`), todos en el piso de los caminos o de la bodega, con luz y a menos de 250 m del centro: el centro de la bodega y el camino al sur, los cruces de caminos del complejo, el patio de contenedores y los caminos que salen hacia los bordes. Al empezar cada partida el servidor elige uno al azar y el último círculo de la zona termina centrado ahí. Una prueba (`server/navGrid.test.ts`) revisa que tengan piso y aire encima, que no estén en zonas oscuras, que se puedan alcanzar desde el primer círculo y que el grafo de los bots llegue a ellos.
+- **Grafo automático del mapa completo (fase 11, `server/navGrid.ts`):** los bots de los modos en la bodega usan `botWaypoints`; en Último en pie el servidor arma, una vez por mapa, un grafo con un punto cada 4 m (8 voxeles) sobre el piso de la superficie (el más bajo desde `groundLevel`, hasta 6 m más arriba: no sube a techos ni contenedores), dentro del primer círculo de la zona. Dos puntos vecinos (también en diagonal) se unen si se camina derecho de uno a otro: sin agua, sin huecos, sin escalones de más de un voxel y con lugar para el cuerpo en todo el trayecto. Se le suma `botWaypoints` (la bodega, con enlaces a los puntos cercanos) y se queda la parte conectada más grande, así todo camino que pida un bot existe. Para leer rápido la grilla, la mira columna por columna como bits. En el mapa 1: ~42 000 puntos, en ~0.6 s al crear la primera sala de Último en pie. De él salen también los **spawns al azar** de Último en pie: un punto por celda de 24 m en el anillo de 60–420 m alrededor del centro, fuera de las zonas oscuras y mirando al centro (~940 en el mapa 1).
 
 Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
 
@@ -63,7 +65,7 @@ Así, agregar un mapa nuevo = agregar un archivo. Nada más cambia.
   - El **subnivel** (laberinto bajo todo el mapa) y la **cuadrícula de canales** dan rutas para cruzar el mapa sin exponerse.
 
 **Áreas jugables por modo** (`playAreas` en el mapa):
-- **Último en pie:** el complejo completo, con la zona que se cierra.
+- **Último en pie (fase 11):** el complejo completo, con la zona que se cierra (sin `playArea`: el borde es la zona, no una pared). Los drops, granadas y botiquines salen solo de los puntos dentro del primer círculo (500 m del centro).
 - **Deathmatch, Rey de la Colina, 5v5 y 1v1:** solo el **núcleo de la bodega** (~100 × 70 m), delimitado por paredes de grid. Así esos modos tienen ritmo rápido de Counter-Strike y no hay que esperar a encontrarse.
 - **El núcleo de la bodega (`playAreas.warehouse`, fase 8):** tres cajas: la bodega del piso al techo (x 900–1100, z 930–1070), el pasillo del sótano y el cuarto frío. Quedan cerrados los portones y puertas de afuera y los pasos del sótano al laberinto del subnivel. Solo valen los puntos de drops y botiquines de adentro.
 - **Paredes de grid (`client/world/playAreaWalls.ts`):** el borde no se dibuja sobre las paredes de verdad, solo donde corta un paso abierto (portones, puertas, pasillos): ahí se ve una pared de grid turquesa translúcida con una franja que sube como un escáner (`PLAY_AREA_WALL_STYLE`). Se ve hacia afuera pero no se cruza; las balas pegan en ella.

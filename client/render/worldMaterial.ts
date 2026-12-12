@@ -4,12 +4,14 @@ import {
   NearestFilter,
   RGBAFormat,
   ShaderMaterial,
+  Vector2,
   Vector3,
   type IUniform,
 } from 'three';
 import { BLOCK_TABLE_SIZE } from '@cybershoot/shared/blocks';
 import { VOXEL_SIZE_M } from '@cybershoot/shared/constants';
-import { BLOCK_STYLES, MISSING_BLOCK_COLOR, type WorldTheme } from './style';
+import type { ZoneCircle } from '@cybershoot/shared/zone';
+import { BLOCK_STYLES, MISSING_BLOCK_COLOR, ZONE_STYLE, type WorldTheme } from './style';
 import { hexToRgb } from './color';
 import { SCENE_UNIFORMS_GLSL, type SceneUniforms } from './sceneUniforms';
 
@@ -20,6 +22,9 @@ import { SCENE_UNIFORMS_GLSL, type SceneUniforms } from './sceneUniforms';
 // Con la visión nocturna (uNv) convierte la luz a brillo, la amplifica, suma el iluminador
 // infrarrojo de las gafas y dibuja el grid en los bordes de los voxeles; el verde lo pone el
 // pase de pantalla (nightVision.ts). Los fogonazos suman luz al instante (sceneUniforms.ts).
+// En Último en pie, lo que queda fuera de la zona que se cierra "se desconecta": solo las líneas
+// del grid de los voxeles, en gris y parpadeando, sin caras (docs/modos.md → "el mundo se
+// des-renderiza"); en la franja del borde los bloques se apagan de a uno, con un brillo rojo.
 
 const VERTEX = /* glsl */ `
 attribute vec4 aLight;
@@ -80,6 +85,11 @@ uniform vec3 uWaterShallow;
 uniform float uWaterAlpha;
 uniform float uWaterReflect;
 uniform float uWaterRipple;
+uniform vec2 uZoneCenter;
+uniform float uZoneRadius;
+uniform float uZoneBand;
+uniform vec3 uZoneWire;
+uniform vec3 uZoneGlow;
 
 varying vec3 vVoxelPos;
 varying vec3 vWorldPos;
@@ -145,6 +155,21 @@ float lineMask(vec2 uv, float size, float halfWidth) {
 vec3 voxelLight() {
   return pow(vLight.rgb, vec3(uLightGamma)) * uLightStrength;
 }
+// Zona que se cierra: cuánto afuera está el píxel (m; negativo = adentro).
+float zoneOutside() {
+  return length(vWorldPos.xz - uZoneCenter) - uZoneRadius;
+}
+// Parpadeo del wireframe de afuera (por celda, a saltos).
+float zoneFlicker(float seed) {
+  return 0.55 + 0.45 * step(0.18, hash12(vec2(floor(uTime * 12.0), seed * 37.0)));
+}
+// Wireframe de afuera: las líneas del grid de la cara; a lo lejos, cuando se amontonan en pocos
+// píxeles, se apagan (si no, la distancia se ve como un ruido blanco). 0 = no se dibuja.
+float zoneWire(vec2 uv) {
+  float density = max(fwidth(uv.x), fwidth(uv.y));
+  float fade = 1.0 - smoothstep(0.1, 0.3, density);
+  return lineMask(uv, 1.0, 0.04) * fade;
+}
 vec3 applyFog(vec3 color, float resist) {
   float f = smoothstep(uFogStart, uFogEnd, vViewDist) * (1.0 - resist);
   // Con visión nocturna, la niebla es negra: lo lejano se pierde.
@@ -153,6 +178,13 @@ vec3 applyFog(vec3 color, float resist) {
 
 #ifdef WATER
 void main() {
+  // Afuera de la zona: el agua también queda en wireframe.
+  if (zoneOutside() > 0.0) {
+    float wire = zoneWire(vVoxelPos.xz);
+    if (wire < 0.5) discard;
+    gl_FragColor = vec4(applyFog(uZoneWire * wire * zoneFlicker(hash12(floor(vVoxelPos.xz))), 0.6), 0.8);
+    return;
+  }
   vec3 viewDir = normalize(cameraPosition - vWorldPos);
   vec2 p = vWorldPos.xz;
   float t = uTime * uWaterRipple;
@@ -182,6 +214,21 @@ void main() {
   vec2 uv = faceUV(vFace, vVoxelPos);
   bool side = vFace != 2 && vFace != 3;
   vec3 cell = floor(vVoxelPos - n * 0.5);
+
+  // Afuera de la zona: solo las líneas del grid (en la franja del borde, algunas celdas siguen enteras).
+  float zone = zoneOutside();
+  float zoneGlow = 0.0;
+  if (zone > 0.0) {
+    float cellSeed = hash13(cell);
+    float band = clamp(zone / uZoneBand, 0.0, 1.0);
+    if (cellSeed < band) {
+      float wire = zoneWire(uv);
+      if (wire < 0.5) discard;
+      gl_FragColor = vec4(applyFog(uZoneWire * wire * zoneFlicker(cellSeed), 0.6), 1.0);
+      return;
+    }
+    zoneGlow = (1.0 - band) * zoneFlicker(cellSeed);
+  }
 
 #ifdef CUTOUT
   bool keep = true;
@@ -270,6 +317,7 @@ void main() {
     color = mix(color, vec3(nv + edges * (0.35 + ir * 1.5)), uNv);
   }
 
+  color += uZoneGlow * zoneGlow * 0.6;
   gl_FragColor = vec4(applyFog(color, 0.0), 1.0);
 }
 #endif
@@ -281,7 +329,12 @@ export interface WorldMaterials {
   water: ShaderMaterial;
   /** Avanza el tiempo de las animaciones (parpadeo, olas, pantallas). */
   update(timeSeconds: number): void;
+  /** Último en pie: el borde de la zona (m); null = sin zona (todo se ve normal). */
+  setZone(circle: ZoneCircle | null): void;
 }
+
+/** Sin zona: un radio tan grande que nada queda afuera. */
+const NO_ZONE_RADIUS = 1e7;
 
 /** Textura de 64 × 2: fila 0 = color + brillo propio; fila 1 = patrón, panel, mojado, parpadeo. */
 function createPaletteTexture(): DataTexture {
@@ -344,6 +397,11 @@ export function createWorldMaterials(theme: WorldTheme, viewDistanceM: number, s
     uWaterAlpha: { value: theme.water.alpha },
     uWaterReflect: { value: theme.water.reflect },
     uWaterRipple: { value: theme.water.ripple },
+    uZoneCenter: { value: new Vector2() },
+    uZoneRadius: { value: NO_ZONE_RADIUS },
+    uZoneBand: { value: ZONE_STYLE.bandM },
+    uZoneWire: { value: rgb(ZONE_STYLE.wire) },
+    uZoneGlow: { value: rgb(ZONE_STYLE.edgeGlow) },
     ...scene,
   };
 
@@ -363,6 +421,10 @@ export function createWorldMaterials(theme: WorldTheme, viewDistanceM: number, s
     water,
     update(timeSeconds) {
       common['uTime']!.value = timeSeconds;
+    },
+    setZone(circle) {
+      (common['uZoneCenter']!.value as Vector2).set(circle?.x ?? 0, circle?.z ?? 0);
+      common['uZoneRadius']!.value = circle ? circle.r : NO_ZONE_RADIUS;
     },
   };
 }

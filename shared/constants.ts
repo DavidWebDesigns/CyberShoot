@@ -243,6 +243,44 @@ export const MATCH_END_SCREEN_S = 15;
 /** Un suicidio (caída, granada propia) en los modos por puntos: bajas que resta. */
 export const SUICIDE_PENALTY = 1;
 
+// ── Último en pie (docs/modos.md → Último en pie) ──────────────────
+
+/** Jugadores como mucho (se rellena con bots). */
+export const ROYALE_MAX_PLAYERS = 24;
+/** Con menos jugadores que esto no empieza: se espera jugando libre, con reaparición. */
+export const ROYALE_MIN_PLAYERS = 2;
+/** Los primeros segundos de la partida, quien entra a la sala aparece vivo (después, de espectador). */
+export const ROYALE_JOIN_WINDOW_S = 90;
+/** Spawns aleatorios en un anillo alrededor del centro del mapa (m, distancia al centro). */
+export const ROYALE_SPAWN_MIN_R_M = 60;
+export const ROYALE_SPAWN_MAX_R_M = 420;
+/** Último en pie: nadie aparece a menos de esto (m) de otro jugador vivo, si hay lugar. */
+export const ROYALE_SPAWN_GAP_M = 50;
+/** Drops activos a la vez (armas y munición, paquetes de granadas, botiquines); nada reaparece. */
+export const ROYALE_DROPS_ACTIVE = 20;
+export const ROYALE_GRENADE_DROPS_ACTIVE = 10;
+export const ROYALE_MEDKITS_ACTIVE = 15;
+
+// ── Zona que se cierra (shared/zone.ts) ─────────────────────────────
+
+/** Radio del primer círculo (m), centrado en el mapa. */
+export const ZONE_START_RADIUS_M = 500;
+/** Al empezar, la zona se queda quieta este tiempo (s): fase de saqueo. */
+export const ZONE_INITIAL_WAIT_S = 180;
+/** Después, cada este tiempo (s) el borde avanza ZONE_SHRINK_STEP_M (m) hacia adentro... */
+export const ZONE_PHASE_INTERVAL_S = 120;
+export const ZONE_SHRINK_STEP_M = 100;
+/** ...moviéndose durante este tiempo (s); el resto del intervalo queda quieta. */
+export const ZONE_SHRINK_DURATION_S = 30;
+/** Nunca se cierra a cero: se detiene en un círculo de esta área (m², radio ≈ 5.6 m). */
+export const ZONE_MIN_AREA_M2 = 100;
+/** Daño por segundo fuera de la zona en cada etapa (la última es el círculo mínimo). */
+export const ZONE_DPS_BY_PHASE: readonly number[] = [1, 2, 4, 8, 15, 25];
+/** En el círculo mínimo el daño sigue subiendo: tanto por cada segundo que pasa allí. */
+export const ZONE_FINAL_DPS_PER_S = 1;
+/** El daño de la zona se aplica de una vez cada este tiempo (s). */
+export const ZONE_DAMAGE_INTERVAL_S = 1;
+
 // ── Bots de prueba (server/bots.ts) ─────────────────────────────────
 
 /** Bots que se pueden pedir con ?bots=N al crear la sala (además, nunca más que el máximo del modo). */
@@ -290,11 +328,20 @@ export const BOT_HUNT_CHANCE = 0.7;
 export const BOT_LOOT_RADIUS_M = 30;
 /** Rey de la Colina: sin nadie a la vista, eligen ir a la zona (o quedarse en ella) con esta probabilidad. */
 export const BOT_HILL_CHANCE = 0.8;
+/** Último en pie: sin arma principal, van por una del piso a menos de esto (m): el mapa es grande. */
+export const BOT_ROYALE_LOOT_RADIUS_M = 90;
+/** Último en pie: se meten en la zona hasta esta fracción del radio (no se quedan en el borde). */
+export const BOT_ZONE_DEPTH = 0.6;
+/**
+ * Último en pie: cuando la zona cambia, cada bot recalcula su camino en algún momento de este
+ * lapso (s), no todos en el mismo tick (el grafo del mapa completo es grande).
+ */
+export const BOT_REPLAN_SPREAD_S = 1.5;
 
 // ── Drops y recogida (server/loot.ts, shared/pickup.ts) ────────────
 // Qué sale y con qué probabilidad está en LOOT_TABLE (shared/weapons.ts).
 
-/** Drops activos a la vez en el mapa (armas y cajas de munición). Último en pie usará ~20. */
+/** Drops activos a la vez en el mapa (armas y cajas de munición). Último en pie: ROYALE_DROPS_ACTIVE. */
 export const DROPS_ACTIVE = 12;
 /** Al recoger un drop, otro aparece en otro punto entre estos tiempos (s, al azar). */
 export const DROP_RESPAWN_MIN_S = 20;
@@ -322,7 +369,7 @@ export const DROP_SCATTER_M = 0.8;
 
 /** Granadas que se cargan como mucho, de cualquier tipo. */
 export const GRENADE_MAX_CARRY = 3;
-/** Paquetes de granadas en el piso a la vez (aparte de las armas). Último en pie usará ~10. */
+/** Paquetes de granadas en el piso a la vez (aparte de las armas). Último en pie: ROYALE_GRENADE_DROPS_ACTIVE. */
 export const GRENADE_DROPS_ACTIVE = 5;
 /** Velocidad del lanzamiento normal y del corto y suave (clic derecho mientras se prepara) (m/s). */
 export const GRENADE_THROW_SPEED = 16;

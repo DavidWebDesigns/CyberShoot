@@ -140,6 +140,14 @@ export class KingOfTheHill implements GameMode {
     return null;
   }
 
+  royale(): null {
+    return null;
+  }
+
+  royaleZone(): null {
+    return null;
+  }
+
   locked(): boolean {
     return false;
   }

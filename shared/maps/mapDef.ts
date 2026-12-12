@@ -131,4 +131,11 @@ export interface MapDef {
    * donde empieza cada partida (pareja para los dos equipos); después rota entre todas.
    */
   hillZones?: readonly HillZone[];
+  /**
+   * Fase 11 (Último en pie): dónde puede terminar la zona que se cierra. Cada partida sortea uno y
+   * los círculos se corren hacia él. Voxeles a la altura de los pies, como un spawn: lugares
+   * abiertos, nunca dentro de una pared ni en una zona oscura (lo revisa una prueba). Sin ellos,
+   * la zona termina en el centro del mapa.
+   */
+  zoneCenterCandidates?: readonly Vec3[];
 }

@@ -249,6 +249,18 @@ export const LOOT_TABLE: readonly LootEntry[] = [
   { kind: 'ammo', weight: 5 },
 ];
 
+/**
+ * Último en pie (docs/modos.md): las armas no reaparecen, así que salen más cajas de munición.
+ * Los pesos suman 100.
+ */
+export const ROYALE_LOOT_TABLE: readonly LootEntry[] = [
+  { kind: 'smg', weight: 30 },
+  { kind: 'rifle', weight: 27 },
+  { kind: 'shotgun', weight: 17 },
+  { kind: 'sniper', weight: 8, maxOnMap: MAX_SNIPERS_ON_MAP },
+  { kind: 'ammo', weight: 18 },
+];
+
 /** Rareza de los paquetes de granadas (un paquete = 1 granada). Los pesos suman 100. */
 export const GRENADE_LOOT_TABLE: readonly LootEntry[] = [
   { kind: 'frag', weight: 22 },

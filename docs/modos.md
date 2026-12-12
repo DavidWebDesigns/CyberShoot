@@ -19,6 +19,8 @@ interface GameMode {
   spawnAllowed(x: number, z: number): boolean;   // Rey de la Colina: no reaparecer en la zona ni junto a ella
   spawnBase(team: TeamId | null): TeamId | null; // en qué base (`teamSpawns`) aparece un equipo: por rondas cambian de lado a la mitad
   round(): RoundState | null;                    // por rondas: número, fase, segundos, quién ganó la última, vivos y jugadores de cada lado, si cambiaron de lado
+  royale(): RoyaleState | null;                  // Último en pie: esperando o jugando, vivos, jugadores, segundos para entrar vivo y la zona
+  royaleZone(): { circle: ZoneCircle; dps: number } | null;  // Último en pie: el borde de la zona ahora y el daño por segundo afuera (la sala lo cobra)
   locked(): boolean;                             // todo congelado (por rondas: congelación y fin de ronda)
   checkWinCondition(players: ModePlayer[]): MatchResult | null;
   reset(): void;                                 // partida nueva
@@ -27,12 +29,12 @@ interface GameMode {
 
 `ModeActor` es un `ModePlayer` con `alive` y `body` (pies en m): lo que el modo necesita para saber quién está en la zona y cuántos quedan vivos de cada lado. Lo que cambia en el mundo al empezar una ronda (llevar a todos a su base, drops nuevos, borrar granadas) lo hace la sala cuando el modo avisa `newRound`; mientras el modo dice `locked()`, la sala no aplica movimiento, saltos, disparos, granadas, botiquines ni recoger, y nadie recibe daño.
 
-`createMode(id, map, random)` (`server/modes/index.ts`) da la clase de cada modo (`map` aporta las `hillZones`; `random` es el generador con semilla de la sala). Hoy (fase 10) existen `deathmatch`, `teamDeathmatch`, `kingOfTheHill`, `teamKingOfTheHill`, `duel` y `elimination` (los dos con la clase `Rounds` de `server/modes/rounds.ts`) y `practice` (práctica libre: la clase de Deathmatch sin límites, en todo el mapa, con las herramientas de prueba). Último en pie se suma en su fase.
+`createMode(id, map, random, options)` (`server/modes/index.ts`) da la clase de cada modo (`map` aporta las `hillZones`, y en Último en pie su tamaño y los `zoneCenterCandidates`; `random` es el generador con semilla de la sala; `options.zoneSchedule` acorta los tiempos de la zona en las pruebas). Hoy (fase 11) existen `deathmatch`, `teamDeathmatch`, `kingOfTheHill`, `teamKingOfTheHill`, `duel` y `elimination` (los dos con la clase `Rounds` de `server/modes/rounds.ts`), `lastStanding` (`server/modes/lastStanding.ts`) y `practice` (práctica libre: la clase de Deathmatch sin límites, en todo el mapa, con las herramientas de prueba).
 
 El modo se elige al crear la sala (menú inicial → modo → "Crear partida" → link para compartir). El menú recuerda el último modo elegido.
 
 ### Flujo de una partida (fase 8)
-1. La sala arranca jugando apenas se crea. Quien entra a mitad de partida aparece enseguida (modos con reaparición); por rondas, queda de espectador hasta la ronda siguiente.
+1. La sala arranca jugando apenas se crea. Quien entra a mitad de partida aparece enseguida (modos con reaparición); por rondas, queda de espectador hasta la ronda siguiente. En Último en pie se espera a tener dos jugadores y después solo se entra vivo en los primeros 90 s.
 2. Cada tick el modo cuenta el tiempo (y en Rey de la Colina, la zona y sus puntos) y la sala le pregunta si alguien ganó (`checkWinCondition`).
 3. **Fin de partida:** la sala pasa a `ended`: nadie se mueve ni dispara (los comandos se confirman pero no se aplican), las granadas y los estados se detienen y todos ven la **pantalla de fin de partida** (quién ganó, el MVP con sus bajas, muertes y daño, el marcador final y la cuenta para la próxima).
 4. **Reinicio automático** a los `MATCH_END_SCREEN_S` (15 s): estadísticas en cero, granadas y zonas borradas, drops nuevos (otra semilla) y todos reaparecen con la pistola (por equipos, en la base de su equipo; por rondas, empieza la ronda 1 con su congelación).
@@ -55,6 +57,7 @@ Para probar los modos sin más personas: abrir el juego con `?bots=N` (por ejemp
 - Salen en la lista y el marcador como "BOT Nombre" con un color propio. Son jugadores como cualquiera para el servidor: mandan sus comandos y disparos por el mismo camino y con la misma validación (cadencia, munición, compensación de lag).
 - **Se mueven** por el grafo `botWaypoints` del mapa (A*), van por un arma si solo tienen la pistola, persiguen al enemigo que vieron (o al más cercano, `BOT_HUNT_CHANCE`) y si no, recorren el mapa. Si se traban, saltan y luego buscan otro camino.
 - **Disparan con puntería imperfecta:** ven en un cono de `BOT_FOV_DEG` hasta `BOT_SIGHT_M` sin paredes en medio (cegados no ven), reaccionan en `BOT_REACTION_MIN_S`–`BOT_REACTION_MAX_S`, apuntan al pecho con un error de `BOT_AIM_ERROR_DEG` que se corrige en `BOT_AIM_SETTLE_S`, con temblor y un giro máximo, y disparan solo cuando la mira está a menos de `BOT_FIRE_CONE_DEG`. Se mueven de lado mientras pelean, recargan y cambian a la pistola si se quedan sin balas.
+- **En Último en pie** usan el grafo automático del mapa completo (`server/navGrid.ts`, docs/mapa.md) en vez de `botWaypoints`. Buscan armas hasta `BOT_ROYALE_LOOT_RADIUS_M` (solo las que están dentro de la zona), persiguen y pasean solo dentro del próximo círculo y, si quedan fuera de él (o del borde), van a un punto al azar dentro (`BOT_ZONE_DEPTH`); si los alcanza el borde peleando, se mueven hacia el centro mientras disparan. Cuando la zona cambia rehacen el camino, cada uno en un momento distinto (`BOT_REPLAN_SPREAD_S`).
 - **En Rey de la Colina** van a la zona casi siempre (`BOT_HILL_CHANCE`), la siguen cuando se mueve, una vez dentro se mueven a otro lugar de la zona y pelean sin salir de ella. Para que lleguen, el centro de cada zona tiene que verse en línea recta desde algún punto del grafo (lo revisa `server/botNav.test.ts`).
 - **Por rondas** pelean como en Deathmatch por equipos; durante la congelación y el fin de ronda no piensan (se quedan quietos) y al empezar cada ronda olvidan a quién perseguían.
 - No lanzan granadas ni usan botiquines (fuera del MVP: "bots inteligentes").
@@ -95,28 +98,31 @@ Para probar los modos sin más personas: abrir el juego con `?bots=N` (por ejemp
 - Si el rival se va, se espera a otro ("ESPERANDO UN RIVAL") jugando libre.
 
 ## Último en pie (estilo Fortnite)
-- Hasta **24 jugadores** (se rellena con bots), sin equipos, **sin reaparecer**.
-- Todos empiezan **solo con pistola** en spawns aleatorios repartidos por el mapa. Las armas se consiguen saqueando: este modo activa **más puntos de drop a la vez** (~20 de los `weaponSpawnPoints`), con más cajas de munición y sin reaparición de armas.
-- **Zona que se cierra** (activada por defecto; se puede desactivar en las opciones de la sala). Valores exactos en docs/constantes.md:
+- Hasta **24 jugadores** (`ROYALE_MAX_PLAYERS`), sin equipos, **sin reaparecer**. Al crear la sala desde el menú se rellena con **23 bots** (sin `?bots` en la URL; `?bots=N` pone N y `?bots=0` ninguno); si entra una persona con la sala llena, sale un bot (primero los eliminados).
+- **Esperando jugadores:** con menos de `ROYALE_MIN_PLAYERS` (2) se juega libre (con reaparición y sin zona; el HUD dice "ESPERANDO JUGADORES"). Al haber dos empieza la partida: todos aparecen a la vez con la pistola, drops nuevos y corre la zona.
+- **Entrar tarde:** quien entra a la sala en los primeros `ROYALE_JOIN_WINDOW_S` (90 s) de la partida aparece vivo en un spawn; después entra de espectador hasta la próxima partida.
+- Todos empiezan **solo con pistola** en **spawns aleatorios** repartidos por el mapa: puntos del grafo automático del mapa (docs/mapa.md) en un anillo de 60–420 m alrededor del centro, al menos a 50 m de los demás (`ROYALE_SPAWN_GAP_M`), mirando al centro. Las armas se consiguen saqueando: este modo activa **más drops a la vez** (`ROYALE_DROPS_ACTIVE` 20 de los `weaponSpawnPoints`, con más cajas de munición: `ROYALE_LOOT_TABLE`), 10 paquetes de granadas y 15 botiquines, solo de los puntos dentro del primer círculo y **sin reaparición** (lo que se suelta al morir sí queda en el piso).
+- **Zona que se cierra** (siempre activa por ahora; falta la opción de la sala para desactivarla). Valores exactos en docs/constantes.md:
   - Empieza como un círculo de **500 m de radio** centrado en el mapa. Las esquinas quedan fuera desde el inicio y ahí no aparece nadie.
   - **3 minutos quieta** (fase de saqueo, con cuenta regresiva en el HUD).
   - Luego, **cada 2 minutos el borde avanza 100 m** hacia adentro (se mueve durante 30 s y queda quieto 90 s, con aviso): 500 → 400 → 300 → 200 → 100 m → mínimo.
   - **Nunca se cierra a cero:** se detiene en un área mínima de **100 m²** (radio ≈ 5.6 m) y ahí el daño de afuera sigue subiendo hasta que quede uno.
   - Cada círculo nuevo queda **dentro** del anterior, y su centro se desplaza hacia un centro final elegido al azar de `zoneCenterCandidates` (nunca dentro de una pared ni de una zona oscura), así no es predecible.
-  - **Daño fuera de la zona** por segundo, según la fase: 1 → 2 → 4 → 8 → 15 → 25 en el mínimo.
-  - Partida completa: ≈ 13 minutos.
-- Gana el **último vivo**. Pantalla final con posición ("#3 de 24"), bajas y quién te eliminó.
-- Los eliminados pasan a espectador libre o siguiendo a otro jugador.
+  - **Daño fuera de la zona** por segundo, según la fase: 1 → 2 → 4 → 8 → 15 → 25 en el mínimo, donde sigue subiendo `ZONE_FINAL_DPS_PER_S` (1) por cada segundo. El servidor lo cobra cada `ZONE_DAMAGE_INTERVAL_S` (1 s) a los vivos con los pies fuera del borde (causa `zone`, sin atacante; no resta bajas).
+  - Partida completa: ≈ 13 minutos como máximo (la zona llega al mínimo a los 11:30). Con 23 bots y la zona real, una partida de prueba terminó a los 9:15.
+  - Código: las cuentas puras (radios, calendario, borde a medio camino, daño, círculos anidados) en `shared/zone.ts`; el modo en `server/modes/lastStanding.ts`; el daño en la sala (`server/room.ts`).
+- Gana el **último vivo**. Cada uno queda en el **puesto** en que cayó (los que caen en el mismo tick lo comparten); si los últimos caen juntos, empate. MVP: el de más bajas. Pantalla final con posición ("#3 DE 24" o "¡ÚLTIMO EN PIE!"), quién ganó, tus bajas y quién te eliminó; la tabla va por puesto. El suicidio (caída, granada propia, zona) no resta bajas.
+- Los eliminados pasan a **espectador siguiendo a otro jugador** (el mismo de las rondas: clic o Espacio para cambiar a quién); el servidor les manda todos los vivos aunque estén lejos. El espectador libre queda para después.
 
 ### Animación de la zona que se cierra: "el mundo se des-renderiza"
 
 Encaja con la estética cyberpunk: lo que queda fuera de la zona se "desconecta" de la red, como si el sistema borrara esa parte del mundo. Tres capas, de la más barata a la más espectacular:
 
-1. **Pared de escaneo:** un cilindro de grid rojo `#FF3B3B` translúcido, con líneas horizontales que suben como un escáner y un zumbido grave al acercarse. Se cruza; afuera haces daño. *(Lo mínimo, fase 11.)*
-2. **El exterior pierde la textura:** todo lo que queda fuera de la zona pasa en 2 s a **wireframe** (solo las líneas del grid, sin caras), en gris y con parpadeos. Se ve claramente qué está "fuera" sin necesidad de minimapa. Se hace en el mismo shader del mundo, con un uniforme de centro y radio de la zona; no cuesta casi nada.
+1. **Pared de escaneo** (`client/render/zoneView.ts`, hecho en la fase 11): un cilindro de grid rojo `#FF3B3B` translúcido, con una franja que sube como un escáner, que se desvanece hacia arriba y con la distancia; el próximo círculo se ve como una pared blanca tenue. Se cruza; afuera haces daño. *(Falta el zumbido grave al acercarse: fase 14.)*
+2. **El exterior pierde la textura** (hecho en la fase 11, en el shader del mundo, `client/render/worldMaterial.ts`, con un uniforme de centro y radio de la zona): todo lo que queda fuera pasa a **wireframe** (solo las líneas del grid de los voxeles, sin caras), en gris y con parpadeos; a lo lejos las líneas se apagan para no hacer ruido. En una franja de ~7 m pasado el borde los bloques se apagan de a uno, con un brillo rojo, así el corte avanza "bloque por bloque". El agua de afuera también. Se ve claramente qué está "fuera" sin necesidad de minimapa.
 3. **El terreno se desintegra y cae:** en el borde que avanza, los bloques se separan en pequeños cubos que **caen al vacío girando y se apagan**, como si el mapa se borrara. Se hace en el shader (desplazamiento por vértice según la distancia al borde), no con física real, así que no afecta el rendimiento. *(Pulido opcional.)*
 
-- **Cuenta regresiva** en el HUD antes de cada fase ("La red se desconecta en 0:15"), y un sonido de "glitch" digital cuando arranca.
+- **Cuenta regresiva** en el HUD antes de cada fase ("LA RED SE DESCONECTA EN 0:15", que parpadea en rojo los últimos 15 s; "LA RED SE ESTÁ CERRANDO" mientras avanza), y un sonido de "glitch" digital cuando arranca (`AUDIO_STYLE.glitch`). Fuera del borde: aviso rojo con flecha hacia adentro, el daño por segundo y los metros que faltan, y la pantalla teñida de rojo; dentro pero fuera del próximo círculo, una flecha tenue hacia él (`client/hud/zoneHud.ts`).
 - Las colisiones y el daño **no dependen de la animación**: el servidor solo usa el centro y el radio de la zona. La animación es puramente visual.
 - Fase final: en el radio mínimo el borde se queda quieto vibrando.
 
@@ -131,12 +137,12 @@ En Rey de la Colina va además **Tiempo en la colina** (m:ss) después del jugad
 
 (En PC el kill feed va arriba a la derecha; la ubicación exacta de cada elemento está en docs/hud-movil-ajustes.md.)
 
-- **Hoy (fase 8):** K/D = bajas ÷ muertes (sin muertes, igual a las bajas). **Daño total** = el daño que de verdad quitaste (no cuenta el que sobra al matar). **Headshots** = bajas con disparo a la cabeza. **Ping** = el último que midió el cliente. Orden: más bajas, luego menos muertes, luego más daño. Morir por caída o por tu propia granada suma una muerte y resta una baja (en práctica libre no resta).
+- **Hoy (fase 8):** K/D = bajas ÷ muertes (sin muertes, igual a las bajas). **Daño total** = el daño que de verdad quitaste (no cuenta el que sobra al matar). **Headshots** = bajas con disparo a la cabeza. **Ping** = el último que midió el cliente. Orden: más bajas, luego menos muertes, luego más daño. Morir por caída o por tu propia granada suma una muerte y resta una baja (en práctica libre, Rey de la Colina, por rondas y Último en pie no resta).
 - En Deathmatch por equipos: agrupado por equipo (azul arriba), con las bajas del equipo en su encabezado.
 - **Rey de la Colina (fase 9):** columna **Tiempo en la colina** (los segundos en que sumaste puntos, en m:ss); el orden es primero por ese tiempo y después como en Deathmatch. Por equipos, el encabezado de cada equipo dice sus **puntos**. La pantalla de fin de partida muestra la misma columna y el tiempo en la colina del MVP.
 
 - **Por rondas (fase 10):** agrupado por lado, con las **rondas ganadas** en el encabezado de cada uno (en el Duelo, con el nombre y el color de cada jugador) y una **calavera** junto a los muertos de la ronda en juego. La pantalla de fin de partida dice "LLEGÓ A 8 RONDAS" (o "SE JUGARON LAS 15 RONDAS").
-- En Último en pie: ordenado por bajas, con columna de **posición** y contador de "vivos restantes".
+- **Último en pie (fase 11):** ordenado por bajas, con columna de **posición** (#3; los vivos, "—") y los vivos que quedan en el título ("MARCADOR · VIVOS 7").
 - Asistencia = hacer 40+ de daño a alguien que mató otro.
 - **Kill feed** (asesino, causa —arma, granada, estado, caída o zona—, víctima, icono de headshot).
 - **Pantalla de fin de partida (fase 8, `client/hud/matchEnd.ts`):** VICTORIA / DERROTA / EMPATE (o "GANÓ <nombre>"), por qué terminó (llegó a la meta o se acabó el tiempo), el MVP con sus números, el marcador final (hasta 8 filas, más la tuya) y "SIGUIENTE PARTIDA EN 0:15".

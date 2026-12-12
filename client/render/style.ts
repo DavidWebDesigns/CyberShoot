@@ -674,6 +674,39 @@ export const HILL_STYLE = {
 } as const;
 
 /**
+ * Zona que se cierra de Último en pie (docs/modos.md → "el mundo se des-renderiza"): una pared de
+ * escaneo roja en el borde (grid translúcido con franjas que suben), el borde del próximo círculo
+ * tenue y, en el shader del mundo, lo de afuera en wireframe gris parpadeante (con una franja de
+ * `bandM` donde los bloques se van desconectando de a uno: al avanzar el borde, unos 2 s).
+ */
+export const ZONE_STYLE = {
+  wall: '#FF3B3B',
+  wallOpacity: 0.42,
+  /** La pared va de `baseM` a `heightM` (m, alturas del mundo). */
+  baseM: -12,
+  heightM: 120,
+  /** Grid de la pared cada `cellM` (m) y franjas que suben cada `scanS` segundos. */
+  cellM: 4,
+  lineWidth: 0.08,
+  scanS: 2.5,
+  /** Lados del cilindro (con 500 m de radio, cada uno mide unos 20 m). */
+  segments: 160,
+  /** De cerca se ve más (a menos de `nearM` m, pleno; a `farM` m, `farOpacity`). */
+  nearM: 30,
+  farM: 400,
+  farOpacity: 0.45,
+  /** El próximo círculo: blanco, tenue. */
+  next: '#FFFFFF',
+  nextOpacity: 0.16,
+  /** Fuera de la zona, en el shader del mundo. */
+  wire: '#9AA0AE',
+  edgeGlow: '#FF3B3B',
+  bandM: 6.7,
+  /** Fuera de la zona, la pantalla se tiñe de rojo así. */
+  outsideTint: 0.16,
+} as const;
+
+/**
  * Sonidos generados con Web Audio (docs/hud-movil-ajustes.md → Sonido). Volúmenes 0–1.
  * Pasos: uno cada `strideM` recorridos; se oyen de lejos hasta FOOTSTEP_HEAR_RADIUS_M
  * (shared/constants.ts) y a máximo volumen dentro de `fullVolumeM`.
@@ -692,6 +725,8 @@ export const AUDIO_STYLE = {
   stun: { muffleHz: 500, ringHz: 3300, ringVolume: 0.05 },
   /** Botiquín terminado. */
   heal: { volume: 0.25, hz: 880 },
+  /** Último en pie: "glitch" digital cuando el borde de la zona empieza a cerrarse. */
+  glitch: { volume: 0.3, hz: 220, steps: 7, stepS: 0.045 },
 } as const;
 
 // ── Bajo el agua ───────────────────────────────────────────────────

@@ -5,7 +5,9 @@ import { formatClock, type SideLabel } from './matchHud';
 
 // Marcador (docs/modos.md → Marcador): se ve mientras se mantiene Tab. Columnas comunes a todos
 // los modos: Jugador | Bajas | Muertes | Asistencias | K/D | Daño total | Headshots | Ping.
-// Rey de la Colina suma, después del nombre, "Tiempo en la colina" (y ordena por ella).
+// Rey de la Colina suma, después del nombre, "Tiempo en la colina" (y ordena por ella). Último en
+// pie suma "Posición" (#3: el puesto en que quedó cada eliminado; los vivos, sin puesto todavía)
+// y los vivos que quedan en el título; ordena por bajas.
 // Las estadísticas las lleva el servidor (server/stats.ts) y llegan en el mensaje `score`. En los
 // modos por equipos se agrupa por equipo, cada uno con sus puntos del modo arriba (por rondas, las
 // rondas ganadas, y una calavera junto a los muertos de la ronda en juego).
@@ -51,12 +53,29 @@ export interface ScoreboardExtras {
   sides?: readonly [SideLabel, SideLabel];
   /** Por rondas: los muertos de la ronda en juego (calavera junto al nombre). */
   dead?: ReadonlySet<number>;
+  /** Último en pie: los vivos que quedan (van en el título). */
+  alive?: number | null;
 }
 
-/** Muestra u oculta las columnas de Rey de la Colina (`th[data-hill]`) de una tabla. */
+/** Muestra u oculta las columnas de Rey de la Colina (`th[data-hill]`) y de Último en pie (`th[data-place]`) de una tabla. */
 export function showHillColumns(table: HTMLElement, objective: Objective): void {
   for (const th of table.querySelectorAll<HTMLElement>('[data-hill]')) th.hidden = objective !== 'hill';
+  for (const th of table.querySelectorAll<HTMLElement>('[data-place]')) th.hidden = objective !== 'survival';
 }
+
+/** Último en pie: "#3", o "—" para quien sigue vivo (todavía sin puesto). */
+export function placeLabel(place: number): string {
+  return place > 0 ? `#${place}` : '—';
+}
+
+/** Columnas que el modo agrega después del nombre (tiempo en la colina, posición). */
+export function modeColumns(row: ScoreEntry, objective: Objective): string[] {
+  if (objective === 'hill') return [formatClock(row.hillS)];
+  if (objective === 'survival') return [placeLabel(row.place)];
+  return [];
+}
+
+const EMPTY_ENTRY: ScoreEntry = { id: 0, kills: 0, deaths: 0, assists: 0, damage: 0, headshots: 0, hillS: 0, pingMs: 0, place: 0 };
 
 export class Scoreboard {
   private readonly body: HTMLElement;
@@ -69,10 +88,13 @@ export class Scoreboard {
   private objective: Objective = 'kills';
   private extras: ScoreboardExtras = {};
 
+  private readonly title: HTMLElement | null;
+
   constructor(private readonly root: HTMLElement) {
     const body = root.querySelector('tbody');
     if (!body) throw new Error('Falta el <tbody> del marcador en index.html');
     this.body = body;
+    this.title = root.querySelector<HTMLElement>('.score-title');
   }
 
   set(rows: ScoreRow[], localId: number, teamScores: [number, number] | null = null, objective: Objective = 'kills', extras: ScoreboardExtras = {}): void {
@@ -95,6 +117,7 @@ export class Scoreboard {
   private render(): void {
     this.dirty = false;
     showHillColumns(this.root, this.objective);
+    if (this.title) this.title.textContent = typeof this.extras.alive === 'number' ? `MARCADOR · VIVOS ${this.extras.alive}` : 'MARCADOR';
     const sorted = sortScore(this.rows, this.objective);
     if (!this.teamScores) {
       this.body.replaceChildren(...sorted.map((row) => this.rowElement(row)));
@@ -106,7 +129,7 @@ export class Scoreboard {
       header.className = 'team-row';
       header.style.setProperty('--c', this.extras.sides?.[team].color ?? TEAM_COLORS[team]);
       const cell = document.createElement('td');
-      cell.colSpan = this.objective === 'hill' ? 9 : 8;
+      cell.colSpan = 8 + modeColumns({ ...EMPTY_ENTRY }, this.objective).length;
       cell.textContent = `${teamLabel(team, this.extras.sides)} · ${pointsLabel(this.teamScores[team], this.objective)}`;
       header.appendChild(cell);
       children.push(header, ...sorted.filter((row) => row.team === team).map((row) => this.rowElement(row)));
@@ -123,8 +146,16 @@ export class Scoreboard {
     name.textContent = row.name; // siempre como texto
     name.style.setProperty('--c', row.color);
     tr.appendChild(name);
-    const values: (string | number)[] = [row.kills, row.deaths, row.assists, killDeathRatio(row.kills, row.deaths), row.damage, row.headshots, `${row.pingMs} ms`];
-    if (this.objective === 'hill') values.unshift(formatClock(row.hillS));
+    const values: (string | number)[] = [
+      ...modeColumns(row, this.objective),
+      row.kills,
+      row.deaths,
+      row.assists,
+      killDeathRatio(row.kills, row.deaths),
+      row.damage,
+      row.headshots,
+      `${row.pingMs} ms`,
+    ];
     for (const value of values) {
       const td = document.createElement('td');
       td.textContent = String(value);

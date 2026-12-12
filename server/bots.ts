@@ -15,6 +15,8 @@ import {
   BOT_PERCEPTION_S,
   BOT_REACTION_MAX_S,
   BOT_REACTION_MIN_S,
+  BOT_REPLAN_SPREAD_S,
+  BOT_ROYALE_LOOT_RADIUS_M,
   BOT_SEMI_AUTO_PAUSE_MAX_S,
   BOT_SEMI_AUTO_PAUSE_MIN_S,
   BOT_SIGHT_M,
@@ -24,13 +26,13 @@ import {
   BOT_STUCK_S,
   BOT_TURN_RATE_DEG_S,
   BOT_WAYPOINT_REACH_M,
+  BOT_ZONE_DEPTH,
   PHYSICS_HZ,
   TICK_RATE,
   WEAPON_SWITCH_S,
 } from '@cybershoot/shared/constants';
 import { hslToRgb, toHexColor } from '@cybershoot/shared/identity';
 import type { Gun } from '@cybershoot/shared/loadout';
-import type { BotWaypoint } from '@cybershoot/shared/maps/mapDef';
 import { eyeHeightM, type PlayerBody, type VoxelSource } from '@cybershoot/shared/physics';
 import { inPickupRange, pickupAction, type Gear } from '@cybershoot/shared/pickup';
 import { CommandButton, wrapAngle, type InputCommand } from '@cybershoot/shared/playerCommand';
@@ -38,11 +40,13 @@ import type { CombatMessage } from '@cybershoot/shared/protocol';
 import { Random } from '@cybershoot/shared/random';
 import { raycastVoxels } from '@cybershoot/shared/raycast';
 import { spreadDeg, WEAPONS, type LootKind, type WeaponId, type WeaponSlot } from '@cybershoot/shared/weapons';
-import { findPath, nearestWaypoint, steer, waypointPos, yawTo } from './botNav';
+import { steer, yawTo, type NavGraph } from './botNav';
 
 // Bots de prueba (?bots=N, fase 8): para probar los modos sin más personas. No son "bots
-// inteligentes" (fuera del MVP): caminan por el grafo `botWaypoints` del mapa, van por un arma si
-// no tienen, en Rey de la Colina van a la zona y se quedan dentro, persiguen a quien vieron y
+// inteligentes" (fuera del MVP): caminan por un grafo de caminos (el `botWaypoints` del mapa o,
+// en Último en pie, el de la superficie que arma server/navGrid.ts), van por un arma si no
+// tienen, en Rey de la Colina van a la zona y se quedan dentro, en Último en pie se quedan dentro
+// de la zona que se cierra (y entran antes de que se cierre), persiguen a quien vieron y
 // disparan con puntería imperfecta (tiempo de reacción, error que se corrige de a poco, temblor y
 // giro limitado). Cada tick mandan sus comandos de
 // movimiento y sus disparos a la sala por el mismo camino que un cliente, así el servidor los
@@ -115,10 +119,23 @@ function insideObjective(o: BotObjective, x: number, y: number, z: number): bool
   return x >= o.minX && x < o.maxX && z >= o.minZ && z < o.maxZ && y >= o.minY - 0.05 && y < o.maxY;
 }
 
+/** Último en pie: la zona que se cierra (m, en el plano). */
+export interface BotZone {
+  /** Dónde está el borde ahora. */
+  x: number;
+  z: number;
+  r: number;
+  /** Adónde hay que llegar antes de que se cierre (el próximo círculo; en la fase final, el último). */
+  safe: { x: number; z: number; r: number };
+  /** Cambia con cada fase de la zona: el bot vuelve a elegir adónde ir. */
+  key: string;
+}
+
 /** Lo que la sala le muestra a un bot cada tick. */
 export interface BotView {
   world: VoxelSource;
-  waypoints: readonly BotWaypoint[];
+  /** El grafo de caminos (con su búsqueda de puntos cercanos y el A*). */
+  nav: NavGraph;
   /** Reloj de la sala (s) y su tick. */
   timeS: number;
   tick: number;
@@ -127,6 +144,8 @@ export interface BotView {
   items: readonly BotItem[];
   /** Rey de la Colina: la zona a la que ir (null en los demás modos). */
   objective: BotObjective | null;
+  /** Último en pie: la zona que se cierra (null en los demás modos). */
+  zone: BotZone | null;
 }
 
 export interface BotOutput {
@@ -190,9 +209,12 @@ export class BotBrain {
   private pathIndex = 0;
   /** Al terminar el camino, ir derecho hasta aquí (un arma del piso o donde vio al enemigo). */
   private finalPoint: { x: number; y: number; z: number } | null = null;
-  private goalKind: 'roam' | 'loot' | 'hunt' | 'hill' = 'roam';
+  private goalKind: 'roam' | 'loot' | 'hunt' | 'hill' | 'zone' = 'roam';
   /** La zona de la colina que conoce (si se mueve, deja de ir a la vieja). */
   private objectiveId: number | null = null;
+  /** La fase de la zona que se cierra que conoce, y cuándo recalcular el camino por el cambio. */
+  private zoneKey: string | null = null;
+  private replanAt: number | null = null;
   /** El arma del piso a la que va (si se atasca yendo, la deja de lado un rato). */
   private goalItem: number | null = null;
   private readonly blockedEdges = new Map<string, number>();
@@ -240,6 +262,8 @@ export class BotBrain {
     this.avoidedStarts.clear();
     this.triedPickups.clear();
     this.objectiveId = null;
+    this.zoneKey = null;
+    this.replanAt = null;
   }
 
   /** Lo que hace este tick: STEPS_PER_TICK comandos iguales y, a veces, un disparo, una recarga o recoger. */
@@ -263,6 +287,17 @@ export class BotBrain {
     if (objectiveId !== this.objectiveId) {
       this.objectiveId = objectiveId;
       if (this.goalKind === 'hill' || this.goalKind === 'roam') this.clearPath();
+    }
+    // Cambió la fase de la zona que se cierra: más tarde o más temprano (cada uno en su momento),
+    // vuelve a elegir adónde ir, salvo que esté yendo por un arma.
+    const zoneKey = view.zone?.key ?? null;
+    if (zoneKey !== this.zoneKey) {
+      this.zoneKey = zoneKey;
+      this.replanAt = t + this.rng.range(0, BOT_REPLAN_SPREAD_S);
+    }
+    if (this.replanAt !== null && t >= this.replanAt) {
+      this.replanAt = null;
+      if (this.goalKind !== 'loot') this.clearPath();
     }
     if (t >= this.nextPerception) {
       this.nextPerception = t + BOT_PERCEPTION_S;
@@ -297,6 +332,13 @@ export class BotBrain {
       // Dentro de la zona de la colina no la deja para acercarse o alejarse: pelea desde ahí.
       const hill = view.objective;
       if (hill && insideObjective(hill, body.x, body.y, body.z)) forward = 0;
+      // Fuera de la zona que se cierra: pelea caminando hacia adentro.
+      const zone = view.zone;
+      if (zone && Math.hypot(body.x - zone.x, body.z - zone.z) > zone.r - 1) {
+        const s = steer(this.yaw, zone.x - body.x, zone.z - body.z);
+        forward = s.forward;
+        strafe = s.strafe;
+      }
       this.lastKnown = { x: target.x, y: target.y, z: target.z };
       fire = t >= this.reactionUntil;
     } else {
@@ -444,8 +486,8 @@ export class BotBrain {
 
   /** Por dónde caminar (dirección en el piso, m) sin un enemigo a la vista, o null para quedarse. */
   private navigate(view: BotView): { dx: number; dz: number } | null {
-    const waypoints = view.waypoints;
-    if (waypoints.length === 0) return null;
+    const nav = view.nav;
+    if (nav.size === 0) return null;
     const body = view.self.body;
     const t = view.timeS;
     if (this.path.length === 0 || this.pathIndex >= this.path.length) {
@@ -467,8 +509,7 @@ export class BotBrain {
         return Math.hypot(dx, dz) > BOT_WAYPOINT_REACH_M * 0.5 ? { dx, dz } : null;
       }
     }
-    const node = waypoints[this.path[this.pathIndex]!]!;
-    const [nx, ny, nz] = waypointPos(node);
+    const [nx, ny, nz] = nav.pos(this.path[this.pathIndex]!);
     const dx = nx - body.x;
     const dz = nz - body.z;
     if (Math.hypot(dx, dz) < BOT_WAYPOINT_REACH_M && Math.abs(ny - body.y) < 1.2) {
@@ -483,9 +524,11 @@ export class BotBrain {
   /**
    * Elige adónde ir: un arma cercana si no tiene principal; en Rey de la Colina, casi siempre la
    * zona (y si ya está dentro, otro lugar dentro de ella); donde vio al enemigo; o un lugar al azar.
+   * En Último en pie, antes que nada entra a la zona si el borde ya lo dejó afuera, y después de
+   * buscar un arma, al próximo círculo; las armas, los enemigos y los paseos, solo dentro de él.
    */
   private plan(view: BotView): void {
-    const waypoints = view.waypoints;
+    const nav = view.nav;
     const body = view.self.body;
     const t = view.timeS;
     for (const [key, until] of this.blockedEdges) if (until <= t) this.blockedEdges.delete(key);
@@ -494,10 +537,18 @@ export class BotBrain {
     const from = this.visibleWaypoint(view, body.x, body.y, body.z, this.avoidedStarts);
     let to = -1;
     this.clearPath();
+    const zone = view.zone;
+    const safe = zone?.safe ?? null;
+    const inSafe = (x: number, z: number, margin = 0): boolean => !safe || Math.hypot(x - safe.x, z - safe.z) <= Math.max(0, safe.r - margin);
+    const outsideBorder = zone !== null && Math.hypot(body.x - zone.x, body.z - zone.z) > zone.r;
+    if (outsideBorder) {
+      this.goToZone(view, from);
+      return;
+    }
     if (!view.self.primary) {
-      let nearest = BOT_LOOT_RADIUS_M;
+      let nearest = zone ? BOT_ROYALE_LOOT_RADIUS_M : BOT_LOOT_RADIUS_M;
       for (const item of view.items) {
-        if (pickupAction(item.kind, view.self.gear) !== 'take' || this.ignoredItems.has(item.id)) continue;
+        if (pickupAction(item.kind, view.self.gear) !== 'take' || this.ignoredItems.has(item.id) || !inSafe(item.x, item.z)) continue;
         const d = Math.hypot(item.x - body.x, item.z - body.z);
         if (d < nearest && Math.abs(item.y - body.y) < 6) {
           nearest = d;
@@ -506,6 +557,10 @@ export class BotBrain {
         }
       }
       if (this.finalPoint) this.goalKind = 'loot';
+    }
+    if (!this.finalPoint && !inSafe(body.x, body.z)) {
+      this.goToZone(view, from);
+      return;
     }
     const hill = view.objective;
     if (!this.finalPoint && hill && this.rng.chance(BOT_HILL_CHANCE)) {
@@ -522,25 +577,56 @@ export class BotBrain {
       }
       this.finalPoint = { x: hill.x, y: hill.y, z: hill.z };
     }
-    if (!this.finalPoint && this.lastKnown && this.targetId !== null) {
+    if (!this.finalPoint && this.lastKnown && this.targetId !== null && inSafe(this.lastKnown.x, this.lastKnown.z)) {
       this.finalPoint = this.lastKnown;
       this.goalKind = 'hunt';
     }
+    const enemies = view.enemies.filter((e) => inSafe(e.x, e.z));
     if (this.finalPoint) {
       to = this.visibleWaypoint(view, this.finalPoint.x, this.finalPoint.y, this.finalPoint.z);
-    } else if (view.enemies.length > 0 && this.rng.chance(BOT_HUNT_CHANCE)) {
+    } else if (enemies.length > 0 && this.rng.chance(BOT_HUNT_CHANCE)) {
       // Van hacia el enemigo más cercano (saben más o menos dónde anda, como si lo oyeran).
-      let nearest: BotEnemy = view.enemies[0]!;
-      for (const e of view.enemies) if (Math.hypot(e.x - body.x, e.z - body.z) < Math.hypot(nearest.x - body.x, nearest.z - body.z)) nearest = e;
-      to = nearestWaypoint(waypoints, nearest.x, nearest.y, nearest.z);
+      let nearest: BotEnemy = enemies[0]!;
+      for (const e of enemies) if (Math.hypot(e.x - body.x, e.z - body.z) < Math.hypot(nearest.x - body.x, nearest.z - body.z)) nearest = e;
+      to = nav.nearest(nearest.x, nearest.y, nearest.z);
     } else {
-      for (let tries = 0; tries < 8; tries++) {
-        to = this.rng.int(0, waypoints.length - 1);
-        const [wx, , wz] = waypointPos(waypoints[to]!);
-        if (Math.hypot(wx - body.x, wz - body.z) >= ROAM_MIN_M) break;
+      // Un lugar al azar (dentro de la zona): lejos si se puede; si la zona ya es chica, cualquiera.
+      const roamMin = safe ? Math.min(ROAM_MIN_M, safe.r * 0.5) : ROAM_MIN_M;
+      for (let tries = 0; tries < 12; tries++) {
+        const pick = this.rng.int(0, nav.size - 1);
+        const [wx, , wz] = nav.pos(pick);
+        if (!inSafe(wx, wz, 2)) continue;
+        to = pick;
+        if (Math.hypot(wx - body.x, wz - body.z) >= roamMin) break;
+      }
+      if (to < 0) {
+        this.goToZone(view, from);
+        return;
       }
     }
-    const path = findPath(waypoints, from, to, (a, b) => this.blockedEdges.has(`${a}-${b}`));
+    const path = nav.findPath(from, to, (a, b) => this.blockedEdges.has(`${a}-${b}`));
+    this.path = path ?? [from];
+    this.pathIndex = 0;
+  }
+
+  /**
+   * Último en pie: a un lugar al azar bien adentro del próximo círculo (BOT_ZONE_DEPTH del radio).
+   * Si el círculo ya es chico, al centro, derecho desde el último punto del camino.
+   */
+  private goToZone(view: BotView, from: number): void {
+    const safe = view.zone!.safe;
+    const body = view.self.body;
+    const angle = this.rng.next() * Math.PI * 2;
+    const reach = Math.sqrt(this.rng.next()) * safe.r * BOT_ZONE_DEPTH;
+    const x = safe.x + Math.sin(angle) * reach;
+    const z = safe.z + Math.cos(angle) * reach;
+    this.goalKind = 'zone';
+    let to = view.nav.nearest(x, body.y, z);
+    if (safe.r < BOT_WAYPOINT_REACH_M * 4) {
+      this.finalPoint = { x: safe.x, y: body.y, z: safe.z };
+      to = this.visibleWaypoint(view, safe.x, body.y, safe.z);
+    }
+    const path = view.nav.findPath(from, to, (a, b) => this.blockedEdges.has(`${a}-${b}`));
     this.path = path ?? [from];
     this.pathIndex = 0;
   }
@@ -564,15 +650,12 @@ export class BotBrain {
    * pero no pasar). Si ninguno de los más cercanos lo cumple, el más cercano. `avoid` = los que no.
    */
   private visibleWaypoint(view: BotView, x: number, y: number, z: number, avoid?: ReadonlyMap<number, number>): number {
-    const ranked = view.waypoints
-      .map((w, i) => {
-        const [wx, wy, wz] = waypointPos(w);
-        return { i, x: wx, y: wy, z: wz, cost: Math.hypot(wx - x, wz - z) + 2 * Math.abs(wy - y) };
-      })
+    const ranked = view.nav
+      .ranked(x, y, z, 8 + (avoid?.size ?? 0))
       .filter((w) => !avoid?.has(w.i))
-      .sort((a, b) => a.cost - b.cost);
-    if (ranked.length === 0) return nearestWaypoint(view.waypoints, x, y, z);
-    for (const w of ranked.slice(0, 8)) if (clearWalk(view.world, x, y, z, w.x, w.y, w.z)) return w.i;
+      .slice(0, 8);
+    if (ranked.length === 0) return view.nav.nearest(x, y, z);
+    for (const w of ranked) if (clearWalk(view.world, x, y, z, w.x, w.y, w.z)) return w.i;
     return ranked[0]!.i;
   }
 

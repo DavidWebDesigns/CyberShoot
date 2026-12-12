@@ -5,12 +5,12 @@ import { GRENADE_IDS, type GrenadeId, type WeaponId } from './weapons';
 // causas de daño que muestra el kill feed. El servidor las aplica; el cliente solo las muestra.
 
 /**
- * Qué hizo el daño: un arma, una caída o una granada (también el veneno de su charco y el fuego:
- * cuentan como de la granada que los dejó). Más adelante: la zona.
+ * Qué hizo el daño: un arma, una caída, una granada (también el veneno de su charco y el fuego:
+ * cuentan como de la granada que los dejó) o la zona que se cierra (Último en pie).
  */
-export type DamageCause = WeaponId | 'fall' | GrenadeId;
+export type DamageCause = WeaponId | 'fall' | 'zone' | GrenadeId;
 
-export const DAMAGE_CAUSES: readonly DamageCause[] = ['pistol', 'smg', 'rifle', 'shotgun', 'sniper', 'fall', ...GRENADE_IDS];
+export const DAMAGE_CAUSES: readonly DamageCause[] = ['pistol', 'smg', 'rifle', 'shotgun', 'sniper', 'fall', 'zone', ...GRENADE_IDS];
 
 export function isDamageCause(value: unknown): value is DamageCause {
   return typeof value === 'string' && (DAMAGE_CAUSES as readonly string[]).includes(value);

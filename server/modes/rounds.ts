@@ -198,6 +198,14 @@ export class Rounds implements GameMode {
     };
   }
 
+  royale(): null {
+    return null;
+  }
+
+  royaleZone(): null {
+    return null;
+  }
+
   locked(): boolean {
     return this.phase === 'freeze' || this.phase === 'over';
   }

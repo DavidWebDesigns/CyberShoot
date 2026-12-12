@@ -813,6 +813,92 @@
         font-size: 10px;
         color: var(--hud-dim);
       }
+      /* ── Último en pie (fase 11): vivos, cuenta de la zona y aviso de afuera (colores en style.ts → ZONE_STYLE) ── */
+      #zone-hud {
+        position: fixed;
+        left: 50%;
+        top: 10px;
+        transform: translateX(-50%);
+        min-width: 300px;
+        padding: 4px 14px 6px;
+        text-align: center;
+        letter-spacing: 0.12em;
+        white-space: nowrap;
+        border-bottom: 2px solid var(--zone);
+        pointer-events: none;
+        user-select: none;
+      }
+      #zone-hud[hidden],
+      #zone-hud [hidden] {
+        display: none;
+      }
+      .zone-top {
+        display: flex;
+        justify-content: center;
+        align-items: baseline;
+        gap: 14px;
+      }
+      .zone-alive {
+        font-size: 20px;
+        color: var(--hud-text);
+        text-shadow: 0 0 8px var(--zone);
+      }
+      .zone-kills {
+        font-size: 12px;
+        color: var(--hud-accent);
+      }
+      .zone-timer {
+        margin-top: 2px;
+        font-size: 13px;
+        color: var(--hud-text);
+      }
+      .zone-timer.warn,
+      .zone-timer.closing {
+        color: var(--zone);
+        text-shadow: 0 0 6px var(--zone);
+      }
+      .zone-timer.warn {
+        animation: warn-blink 0.4s infinite alternate;
+      }
+      .zone-info {
+        display: flex;
+        justify-content: center;
+        gap: 12px;
+        font-size: 10px;
+        color: var(--hud-dim);
+      }
+      .zone-guide {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 8px;
+        margin-top: 4px;
+        padding-top: 4px;
+        border-top: 1px solid rgba(216, 228, 255, 0.18);
+        font-size: 12px;
+        color: var(--hud-text);
+      }
+      .zone-guide.outside {
+        font-size: 14px;
+        color: var(--zone);
+        text-shadow: 0 0 8px var(--zone);
+        animation: warn-blink 0.35s infinite alternate;
+      }
+      .zone-arrow {
+        width: 0;
+        height: 0;
+        border-left: 6px solid transparent;
+        border-right: 6px solid transparent;
+        border-bottom: 13px solid currentColor;
+        filter: drop-shadow(0 0 4px currentColor);
+      }
+      #fx-zone {
+        background: radial-gradient(ellipse at center, transparent 35%, var(--c) 140%);
+        transition: opacity 0.4s;
+      }
+      body.royale-mode #status-icons {
+        top: 120px;
+      }
       /* ── Rey de la Colina (fase 9): flecha a la zona, quién la controla y cuándo se mueve ── */
       #hill-hud {
         position: fixed;
@@ -1095,6 +1181,7 @@
       body.match-ended #grenade-warn,
       body.match-ended #damage-dirs,
       body.match-ended #hill-hud,
+      body.match-ended #zone-hud,
       body.match-ended #round-banner,
       body.match-ended #spectator,
       body.in-menu #round-banner,
@@ -1102,6 +1189,7 @@
       body.in-menu #status-icons,
       body.in-menu #match-hud,
       body.in-menu #hill-hud,
+      body.in-menu #zone-hud,
       body.in-menu #match-end,
       body.in-menu #grenade-warn,
       body.in-menu .fx,
@@ -1441,6 +1529,7 @@
     <div id="fx-burn" class="fx"></div>
     <div id="fx-frost" class="fx"></div>
     <div id="fx-static" class="fx" hidden></div>
+    <div id="fx-zone" class="fx"></div>
     <div id="hud">
       <div class="title">CYBERSHOOT</div>
       <div id="server-status" data-state="connecting">Servidor: conectando…</div>
@@ -1501,6 +1590,7 @@
     <div id="kill-feed"></div>
     <div id="match-hud" hidden></div>
     <div id="hill-hud" class="plate" hidden></div>
+    <div id="zone-hud" class="plate" hidden></div>
     <div id="round-banner" hidden>
       <b class="round-title"></b>
       <span class="round-subtitle"></span>
@@ -1518,7 +1608,7 @@
         <div class="end-mvp"></div>
         <table>
           <thead>
-            <tr><th>JUGADOR</th><th data-hill hidden>EN LA COLINA</th><th>BAJAS</th><th>MUERTES</th><th>K/D</th><th>DAÑO</th><th>HEADSHOTS</th></tr>
+            <tr><th>JUGADOR</th><th data-hill hidden>EN LA COLINA</th><th data-place hidden>POS.</th><th>BAJAS</th><th>MUERTES</th><th>K/D</th><th>DAÑO</th><th>HEADSHOTS</th></tr>
           </thead>
           <tbody></tbody>
         </table>
@@ -1532,6 +1622,7 @@
           <tr>
             <th>JUGADOR</th>
             <th data-hill hidden>TIEMPO EN LA COLINA</th>
+            <th data-place hidden>POSICIÓN</th>
             <th>BAJAS</th>
             <th>MUERTES</th>
             <th>ASISTENCIAS</th>

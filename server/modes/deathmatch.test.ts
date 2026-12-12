@@ -3,14 +3,14 @@ import { DM_SCORE_LIMIT, DM_TIME_LIMIT_S, SUICIDE_PENALTY, TDM_SCORE_LIMIT } fro
 import { MODES, type TeamId } from '@cybershoot/shared/modes';
 import { createStats } from '../stats';
 import { Deathmatch } from './deathmatch';
-import { pickMvp, type ModePlayer } from './gameMode';
+import { pickMvp, type ModeActor, type ModePlayer } from './gameMode';
 import { createMode } from './index';
 
 // Reglas de Deathmatch y Deathmatch por equipos (docs/modos.md), sin sala: equipos, cómo cuenta
 // cada baja, fuego amigo, cuándo termina la partida y quién es el MVP.
 
-function player(id: number, team: TeamId | null = null, stats: Partial<ReturnType<typeof createStats>> = {}): ModePlayer {
-  return { id, team, stats: { ...createStats(), ...stats } };
+function player(id: number, team: TeamId | null = null, stats: Partial<ReturnType<typeof createStats>> = {}): ModeActor {
+  return { id, team, stats: { ...createStats(), ...stats }, alive: true, body: { x: 0, y: 0, z: 0 } };
 }
 
 describe('Deathmatch', () => {

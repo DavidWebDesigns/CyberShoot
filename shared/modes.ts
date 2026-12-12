@@ -16,6 +16,7 @@ import {
   KOTH_TIME_LIMIT_S,
   RESPAWN_S,
   ROOM_MAX_PLAYERS,
+  ROYALE_MAX_PLAYERS,
   TDM_MAX_PLAYERS,
   TDM_SCORE_LIMIT,
 } from './constants';
@@ -25,7 +26,7 @@ import {
 // Las reglas viven en server/modes/ (una clase por modo); el cliente solo necesita esto para el
 // menú y el HUD.
 
-export type ModeId = 'practice' | 'deathmatch' | 'teamDeathmatch' | 'kingOfTheHill' | 'teamKingOfTheHill' | 'duel' | 'elimination';
+export type ModeId = 'practice' | 'deathmatch' | 'teamDeathmatch' | 'kingOfTheHill' | 'teamKingOfTheHill' | 'duel' | 'elimination' | 'lastStanding';
 
 /** Equipo: 0 = azul (A), 1 = naranja (B). Los colores están en client/render/style.ts. */
 export type TeamId = 0 | 1;
@@ -44,10 +45,10 @@ export interface ModeInfo {
   teamColors: boolean;
   maxPlayers: number;
   /**
-   * Qué suma puntos: las bajas (Deathmatch), el tiempo en la zona (Rey de la Colina) o las rondas
-   * ganadas (Duelo y Eliminación).
+   * Qué suma puntos: las bajas (Deathmatch), el tiempo en la zona (Rey de la Colina), las rondas
+   * ganadas (Duelo y Eliminación) o seguir vivo (Último en pie: gana el último, sin reaparecer).
    */
-  objective: 'kills' | 'hill' | 'rounds';
+  objective: 'kills' | 'hill' | 'rounds' | 'survival';
   /** Puntos (bajas, puntos de la colina o rondas, del jugador o del equipo) para ganar; 0 = sin fin. */
   scoreLimit: number;
   /** Duración de la partida (s); 0 = sin fin (los modos por rondas no tienen reloj de partida). */
@@ -159,6 +160,22 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
     respawnS: RESPAWN_S,
     practiceTools: false,
   },
+  lastStanding: {
+    id: 'lastStanding',
+    name: 'Último en pie',
+    description: `Todos contra todos en el mapa completo, sin reaparecer · la zona se cierra`,
+    teams: false,
+    teamColors: false,
+    maxPlayers: ROYALE_MAX_PLAYERS,
+    objective: 'survival',
+    scoreLimit: 0,
+    timeLimitS: 0,
+    ...NO_ROUNDS,
+    playArea: null,
+    // Solo mientras se espera a que haya con quién jugar (después no se reaparece).
+    respawnS: RESPAWN_S,
+    practiceTools: false,
+  },
   practice: {
     id: 'practice',
     name: 'Práctica libre',
@@ -177,7 +194,7 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
 };
 
 /** En el orden del menú. */
-export const MODE_IDS: readonly ModeId[] = ['deathmatch', 'teamDeathmatch', 'kingOfTheHill', 'teamKingOfTheHill', 'duel', 'elimination', 'practice'];
+export const MODE_IDS: readonly ModeId[] = ['deathmatch', 'teamDeathmatch', 'kingOfTheHill', 'teamKingOfTheHill', 'duel', 'elimination', 'lastStanding', 'practice'];
 
 export function isModeId(value: unknown): value is ModeId {
   return typeof value === 'string' && (MODE_IDS as readonly string[]).includes(value);

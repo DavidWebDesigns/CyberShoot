@@ -165,6 +165,29 @@ const MEDKIT_POINTS: Vec3[] = [
   { x: 865, y: G, z: 990 },
 ];
 
+/**
+ * Último en pie (fase 11): dónde puede terminar la zona. Lugares abiertos del complejo y de los
+ * caminos de afuera, con luz, todos a menos de 250 m del centro del mapa (así el centro del último
+ * círculo no queda en una esquina). La zona se corre hacia uno al azar.
+ */
+const ZONE_CENTER_CANDIDATES: Vec3[] = [
+  // Centro de la bodega y el camino al sur de ella.
+  { x: 1000, y: G, z: 1000 },
+  { x: 1000, y: G, z: 911 },
+  // Cruces de caminos dentro del complejo (oeste, junto a la zona de carga, y este, junto al depósito).
+  { x: 783, y: G, z: 1087 },
+  { x: 783, y: G, z: 911 },
+  { x: 1267, y: G, z: 1000 },
+  { x: 1267, y: G, z: 1087 },
+  // Patio de contenedores, al pie de la torre de agua.
+  { x: 1000, y: G, z: 1140 },
+  // Caminos que salen del complejo hacia los bordes.
+  { x: 620, y: G, z: 1000 },
+  { x: 1420, y: G, z: 1000 },
+  { x: 783, y: G, z: 1380 },
+  { x: 1267, y: G, z: 620 },
+];
+
 // Subnivel: armas en una de cada 6 salas y botiquines en otras (lejos de los spawns, como el resto).
 const SPAWN_POSITIONS = SPAWNS.map((s) => s.pos);
 const SUB_MIN_DIST = DROP_MIN_DIST_SPAWN_M / VOXEL_SIZE_M + 2;
@@ -195,4 +218,5 @@ export const industrialComplex: MapDef = {
   playAreas: { warehouse: WAREHOUSE_PLAY_AREA },
   botWaypoints: WAREHOUSE_BOT_WAYPOINTS,
   hillZones: WAREHOUSE_HILL_ZONES,
+  zoneCenterCandidates: ZONE_CENTER_CANDIDATES,
 };
