@@ -34,6 +34,8 @@ export type TeamId = 0 | 1;
 export interface ModeInfo {
   id: ModeId;
   name: string;
+  /** Nombre que cabe en un botón del menú en el celular. */
+  shortName: string;
   /** Texto corto para el menú. */
   description: string;
   /**
@@ -71,6 +73,7 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
   deathmatch: {
     id: 'deathmatch',
     name: 'Deathmatch',
+    shortName: 'Deathmatch',
     description: `Todos contra todos en la bodega · ${DM_SCORE_LIMIT} bajas`,
     teams: false,
     teamColors: false,
@@ -86,6 +89,7 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
   teamDeathmatch: {
     id: 'teamDeathmatch',
     name: 'Deathmatch por equipos',
+    shortName: 'Deathmatch equipos',
     description: `Azul contra naranja en la bodega · ${TDM_SCORE_LIMIT} bajas`,
     teams: true,
     teamColors: true,
@@ -101,6 +105,7 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
   kingOfTheHill: {
     id: 'kingOfTheHill',
     name: 'Rey de la Colina',
+    shortName: 'Rey de la Colina',
     description: `Todos contra todos por la zona que rota · ${KOTH_SCORE_LIMIT} puntos`,
     teams: false,
     teamColors: false,
@@ -116,6 +121,7 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
   teamKingOfTheHill: {
     id: 'teamKingOfTheHill',
     name: 'Rey de la Colina por equipos',
+    shortName: 'Colina por equipos',
     description: `Azul contra naranja por la zona que rota · ${KOTH_SCORE_LIMIT} puntos`,
     teams: true,
     teamColors: true,
@@ -131,6 +137,7 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
   duel: {
     id: 'duel',
     name: 'Duelo 1 contra 1',
+    shortName: 'Duelo 1v1',
     description: `Uno contra uno por rondas, sin reaparecer · ${DUEL_ROUNDS_TO_WIN} rondas`,
     teams: true,
     teamColors: false,
@@ -147,6 +154,7 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
   elimination: {
     id: 'elimination',
     name: 'Eliminación 5 contra 5',
+    shortName: 'Eliminación 5v5',
     description: `Azul contra naranja por rondas, sin reaparecer · ${ELIM_ROUNDS_TO_WIN} rondas`,
     teams: true,
     teamColors: true,
@@ -163,6 +171,7 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
   lastStanding: {
     id: 'lastStanding',
     name: 'Último en pie',
+    shortName: 'Último en pie',
     description: `Todos contra todos en el mapa completo, sin reaparecer · la zona se cierra`,
     teams: false,
     teamColors: false,
@@ -179,6 +188,7 @@ export const MODES: Readonly<Record<ModeId, ModeInfo>> = {
   practice: {
     id: 'practice',
     name: 'Práctica libre',
+    shortName: 'Práctica libre',
     description: 'Todo el mapa, sin fin, con herramientas de prueba',
     teams: false,
     teamColors: false,

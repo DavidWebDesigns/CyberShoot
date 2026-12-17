@@ -244,13 +244,30 @@ Cómo se ve la zona (colores, grilla, borde, columna de luz, parpadeo de disputa
 
 Etapas: 500 → 400 → 300 → 200 → 100 m → mínimo (≈ 5.6 m); cada cierre empieza a los 180 + 120·(k−1) s. Cómo se ve (pared de escaneo, wireframe de afuera, franja del borde, tinte rojo) está en `ZONE_STYLE` de `client/render/style.ts`.
 
-## Interfaz móvil
+## Interfaz móvil y ajustes
 | Constante | Valor |
 |---|---|
-| Opacidad de botones | 35 % reposo / 70 % al tocar (ajustable 20–80 %) |
-| Zona central libre | 60 % de la pantalla |
-| Botón de disparo / otros | ~80 px / mínimo 56 px |
-| Desvanecer kill feed y avisos | 4 s |
+| `MOBILE_MAX_SHORT_SIDE_PX` (pantalla táctil con el lado corto hasta aquí = Móvil) | 1100 px |
+| `TOUCH_OPACITY_REST` / `TOUCH_OPACITY_PRESSED` (ajustable `TOUCH_OPACITY_MIN`–`TOUCH_OPACITY_MAX`) | 50 % reposo / 70 % al tocar (20–80 %) |
+| `TOUCH_FREE_CENTER` (zona central libre: círculo alrededor de la mira, fracción del alto) | 60 % |
+| `TOUCH_FIRE_PX` / `TOUCH_BUTTON_PX` (botón de disparo / otros; tamaño ajustable ×1–1.5) | 80 px / mínimo 56 px |
+| `TOUCH_ICON_PX` (iconos de los menús y del minimapa) | 44 px |
+| `JOYSTICK_RADIUS_PX` / `JOYSTICK_DEADZONE` / `JOYSTICK_WALK_MAX` (recorrido; zona muerta; hasta dónde se camina en silencio) | 56 px / 15 % / 70 % |
+| `TOUCH_GRENADE_HOLD_S` (dejar apretada la granada la prepara; un toque más corto cambia de tipo) | 0.2 s |
+| `TOUCH_VIBRATE_MS` | 12 ms |
+| `MOBILE_FEED_LINES` / `MOBILE_NOTICE_S` (líneas del kill feed; desvanecer kill feed y avisos) | 3 / 4 s |
+| `AIM_ASSIST_CONE_DEG` / `AIM_ASSIST_SLOWDOWN` / `AIM_ASSIST_RANGE_M` (asistencia de puntería: ángulo desde el enemigo, giro que queda encima de él, alcance) | 4° / 50 % / 60 m |
+| `FOV_DEFAULT_DEG` (rango `FOV_MIN_DEG`–`FOV_MAX_DEG`) | 75° (70–110°) |
+| `FOV_REF_ASPECT` (en Móvil, más ancho que esto conserva lo que se ve a los lados) | 16:9 |
+| `MINIMAP_RANGE_M` / `MINIMAP_RANGE_ROYALE_M` (del centro al borde) | 45 m / 140 m (Último en pie) |
+
+Calidad de gráficos (`GRAPHICS_PRESETS` en `client/render/style.ts`; de fábrica, Baja en Móvil y Alta en PC). Los rangos y valores de fábrica de los demás ajustes están en `client/settings/settings.ts`.
+
+| Preset | Distancia de visión | Resolución interna | Sombra de contacto y reflejos | Visión nocturna |
+|---|---|---|---|---|
+| Baja | 100 m | 75 % | no | solo el cambio de color |
+| Media | 150 m | 90 % | sí | completa |
+| Alta | 200 m | 100 % | sí | completa |
 
 ## Granadas
 Cada tipo en `GRENADES` (`shared/weapons.ts`: mecha, radio, duración, daño, si se pega); el resto en `shared/constants.ts`.

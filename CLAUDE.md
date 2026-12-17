@@ -56,19 +56,23 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
 ```
 /client          → Vite + Three.js (render, input, HUD, predicción)
   main.ts          → arranque del cliente
-  /input           → capa de entrada común (teclado+mouse, táctil)
+  /input           → capa de entrada común: keyboardMouse.ts, touch.ts (controles táctiles), touchLayout.ts (cuánto caben los botones), joystick.ts (joystick flotante), aimAssist.ts (asistencia de puntería y disparo automático), combinedInput.ts (junta las dos)
+  /device          → PC o Móvil (device.ts), pantalla completa, bloqueo horizontal, campo de visión en pantallas anchas y aviso de iPhone (screen.ts)
+  /settings        → Ajustes: valores guardados en el navegador (settings.ts), teclas (keys.ts) y la pantalla (settingsMenu.ts)
   /net             → conexión WebSocket (serverUrl.ts: a qué servidor conectarse), sesión de sala (session.ts), predicción e interpolación
-  /menu            → menú: nombre, color, crear sala o unirse con código
+  /menu            → menú: nombre, color, crear sala o unirse con código; pause.ts (pausa y sala creada)
   /camera          → cámara libre (solo en desarrollo, tecla F)
-  /render          → style.ts, characters.ts, shaders, efectos, arma en primera persona (gunModels.ts, viewmodel.ts), lo del piso (dropModels.ts), granadas y botiquín (grenadeModels.ts), zona de la colina con su columna de luz (hillZone.ts), pared de escaneo de la zona que se cierra (zoneView.ts; lo de afuera en wireframe va en el shader del mundo, worldMaterial.ts)
+  /render          → style.ts, characters.ts, shaders, efectos, arma en primera persona (gunModels.ts, viewmodel.ts), lo del piso (dropModels.ts), granadas y botiquín (grenadeModels.ts), zona de la colina con su columna de luz (hillZone.ts), pared de escaneo de la zona que se cierra (zoneView.ts; lo de afuera en wireframe va en el shader del mundo, worldMaterial.ts), sombra bajo los personajes (contactShadow.ts)
   /loot            → lo que hay en el piso (floorDrops.ts): dibujarlo, elegir qué recoger y el aviso "E · CAMBIAR"
   /player          → jugador local, armas en la mano y gafas de visión nocturna
   /grenades        → granadas y botiquines propios (gear.ts) y granadas en pantalla: vuelo, arco con radio y efectos (grenadeView.ts)
   /players         → los demás jugadores: interpolados, sus hitboxes dibujadas, sus pasos y su muerte
   /audio           → sonido con Web Audio: pasos en 3D (footsteps.ts), hitmarker, daño recibido
-  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab), statusHud.ts (granadas, botiquín, estados alterados), matchHud.ts (reloj, puntos y rondas con los vivos de cada lado), roundHud.ts (rondas: cartel de congelación y fin de ronda, placa del espectador), hillHud.ts (Rey de la Colina: flecha a la zona y a la siguiente, quién suma, rotación), zoneHud.ts (Último en pie: vivos, cuenta de la zona, aviso y flecha fuera del borde), matchEnd.ts (fin de partida, MVP y el puesto en Último en pie)
+  /hud             → HUD (mira, vida, munición, batería, daño recibido, muerte), killFeed.ts, scoreboard.ts (Tab), statusHud.ts (granadas, botiquín, estados alterados), matchHud.ts (reloj, puntos y rondas con los vivos de cada lado), roundHud.ts (rondas: cartel de congelación y fin de ronda, placa del espectador), hillHud.ts (Rey de la Colina: flecha a la zona y a la siguiente, quién suma, rotación), zoneHud.ts (Último en pie: vivos, cuenta de la zona, aviso y flecha fuera del borde), minimap.ts (minimapa), matchEnd.ts (fin de partida, MVP y el puesto en Último en pie)
   /world           → mundo voxel en chunks, zonas oscuras y paredes de grid del área jugable (playAreaWalls.ts)
   /training        → muñecos de prueba (solo para probar las armas)
+  /styles          → CSS de los menús (menus.css) y de los controles táctiles (touch.css)
+  /public          → manifest.json e iconos de la PWA
   /public/models   → player.glb, viewmodel.glb, weapons.glb (de Blender)
 /server          → Node + ws (un solo puerto, 3000 o $PORT; WebSocket en /ws)
   app.ts           → servidor HTTP + WebSocket
@@ -101,6 +105,7 @@ TypeScript en todo · Cliente: Three.js + Vite · Servidor: Node.js + `ws` · C�
   pickup.ts        → reglas de recoger del piso (alcance, recoger solo o con E, caja de munición, granadas, botiquines)
   identity.ts      → nombre y color del jugador (validación y separación de colores)
   roomCode.ts      → códigos de sala
+  emotes.ts        → lista de gestos y bailes (por ahora solo la usan los Ajustes)
   modes.ts         → los modos para el menú y el HUD: nombre, equipos, metas, objetivo, rondas (y cuándo se cambia de lado), reaparición y área jugable (MODES)
   hill.ts          → zona de la colina: quién está dentro, quién la controla, puntos y la siguiente zona
   playArea.ts      → área jugable por modo: el mundo acotado (afuera es pared)

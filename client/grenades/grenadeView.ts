@@ -22,6 +22,7 @@ import { GRENADE_MAX_LIFE_S, PHYSICS_DT, PUDDLE_SPREAD_S, SENSOR_PULSE_INTERVAL_
 import { predictGrenadePath, spreadPuddle, stepGrenade, type GrenadeBody, type GrenadePath, type PuddleCell } from '@cybershoot/shared/grenades';
 import type { VoxelSource } from '@cybershoot/shared/physics';
 import type { BlastMessage, GrenadeMessage } from '@cybershoot/shared/protocol';
+import type { Ray } from '@cybershoot/shared/raycast';
 import { GRENADES, type GrenadeId } from '@cybershoot/shared/weapons';
 import { hexToRgb } from '../render/color';
 import type { DropModels } from '../render/dropModels';
@@ -645,6 +646,17 @@ export class GrenadeView {
       amount = Math.max(amount, Math.min(1, Math.max(0, inside) * 2.2) * cloud.fill);
     }
     return amount;
+  }
+
+  /** ¿Hay humo entre el ojo y un punto a `distM` en esa dirección? (ayudas de puntería táctiles). */
+  smokeBlocks(ray: Ray, distM: number): boolean {
+    for (const { center, radius, fill } of this.smokes) {
+      if (fill < 0.3) continue;
+      const along = (center.x - ray.ox) * ray.dx + (center.y - ray.oy) * ray.dy + (center.z - ray.oz) * ray.dz;
+      const t = Math.min(distM, Math.max(0, along));
+      if (Math.hypot(ray.ox + ray.dx * t - center.x, ray.oy + ray.dy * t - center.y, ray.oz + ray.dz * t - center.z) < radius * 0.8) return true;
+    }
+    return false;
   }
 
   /** Estado para pruebas en desarrollo. */

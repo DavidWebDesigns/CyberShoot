@@ -90,26 +90,32 @@ export class FloorDrops {
     return nearestPickup(this.visibleItems(), feet, gear, { onlyAutomatic: !pressed, skip: new Set(this.pending.keys()) });
   }
 
-  /** Aviso para el HUD cuando hay algo al alcance que no se recoge solo, o null. */
-  prompt(feet: Feet, primary: WeaponId | null, gear: Gear): { text: string; color: string } | null {
+  /**
+   * Aviso para el HUD cuando hay algo al alcance que no se recoge solo, o null. `action` = se
+   * recoge con la tecla `key` (en celular, con el botón RECOGER); si no, es solo una explicación.
+   */
+  prompt(feet: Feet, primary: WeaponId | null, gear: Gear, key = 'E'): { text: string; color: string; action: boolean } | null {
     const skip = new Set(this.pending.keys());
     const choice = nearestPickup(this.visibleItems(), feet, gear, { skip });
-    if (choice?.action === 'medkit') return { text: 'E · RECOGER BOTIQUÍN', color: DropModels.color('medkit') };
+    // En táctil no hay tecla que nombrar: está el botón de recoger.
+    const lead = key ? `${key} · ` : '';
+    if (choice?.action === 'medkit') return { text: `${lead}RECOGER BOTIQUÍN`, color: DropModels.color('medkit'), action: true };
     if (choice?.action === 'swap' && primary) {
       const kind = choice.item.kind as WeaponId;
       return {
-        text: `E · CAMBIAR ${WEAPONS[primary].name.toUpperCase()} POR ${WEAPONS[kind].name.toUpperCase()}`,
+        text: `${lead}CAMBIAR ${WEAPONS[primary].name.toUpperCase()} POR ${WEAPONS[kind].name.toUpperCase()}`,
         color: DropModels.color(kind),
+        action: true,
       };
     }
     for (const item of this.visibleItems()) {
       if (skip.has(item.id) || !inPickupRange(feet, item)) continue;
-      if (item.kind === 'ammo' && !primary) return { text: 'MUNICIÓN · PRIMERO RECOGE UN ARMA PRINCIPAL', color: DropModels.color('ammo') };
+      if (item.kind === 'ammo' && !primary) return { text: 'MUNICIÓN · PRIMERO RECOGE UN ARMA PRINCIPAL', color: DropModels.color('ammo'), action: false };
       if (isGrenadeId(item.kind) && gear.grenades >= GRENADE_MAX_CARRY) {
-        return { text: `${GRENADES[item.kind].name.toUpperCase()} · YA LLEVAS ${GRENADE_MAX_CARRY} GRANADAS`, color: DropModels.color(item.kind) };
+        return { text: `${GRENADES[item.kind].name.toUpperCase()} · YA LLEVAS ${GRENADE_MAX_CARRY} GRANADAS`, color: DropModels.color(item.kind), action: false };
       }
       if (item.kind === 'medkit' && gear.medkits >= MEDKIT_MAX_CARRY) {
-        return { text: `BOTIQUÍN · YA LLEVAS ${MEDKIT_MAX_CARRY}`, color: DropModels.color('medkit') };
+        return { text: `BOTIQUÍN · YA LLEVAS ${MEDKIT_MAX_CARRY}`, color: DropModels.color('medkit'), action: false };
       }
     }
     return null;

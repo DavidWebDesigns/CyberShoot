@@ -55,6 +55,7 @@ export class Menu {
   private readonly roomPlayers = el('room-players');
   private readonly roomMode = el('room-mode');
   private readonly modePicker = el('mode-picker');
+  private readonly modeNote = el('mode-note');
   private readonly modeButtons: HTMLButtonElement[] = [];
   private modeValue: ModeId;
   private readonly leaveRoom = el<HTMLButtonElement>('leave-room');
@@ -79,7 +80,13 @@ export class Menu {
       button.setAttribute('role', 'radio');
       button.dataset['mode'] = id;
       const name = document.createElement('b');
-      name.textContent = info.name.toUpperCase();
+      // En el celular va el nombre corto (menus.css y touch.css muestran uno u otro).
+      for (const [kind, text] of [['full', info.name], ['short', info.shortName]] as const) {
+        const span = document.createElement('span');
+        span.className = `mode-${kind}`;
+        span.textContent = text.toUpperCase();
+        name.append(span);
+      }
       const description = document.createElement('span');
       description.textContent = info.description;
       button.append(name, description);
@@ -161,6 +168,7 @@ export class Menu {
     this.modeValue = id;
     localStorage.setItem(MODE_KEY, id);
     for (const button of this.modeButtons) button.setAttribute('aria-checked', String(button.dataset['mode'] === id));
+    this.modeNote.textContent = MODES[id].description;
   }
 
   private setColor(hex: string, custom = false): void {
@@ -206,7 +214,9 @@ export class Menu {
     this.createRoom.textContent = code ? 'CREAR OTRA PARTIDA' : 'CREAR PARTIDA';
     this.createRoom.classList.toggle('primary', code === null);
     this.setBusy(null);
-    if (!this.nameInput.value) this.nameInput.focus();
+    this.root.classList.toggle('has-link', code !== null);
+    // En pantallas táctiles no: abriría el teclado encima del menú.
+    if (!this.nameInput.value && !matchMedia('(pointer: coarse)').matches) this.nameInput.focus();
   }
 
   hide(): void {

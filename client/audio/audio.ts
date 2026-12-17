@@ -12,11 +12,22 @@ import type { StepSound } from './footsteps';
 
 type HitKind = 'body' | 'head' | 'kill';
 
+/** Volúmenes de Ajustes → Audio (0–1). Música y ambiente no están: todavía no hay sonidos de esos. */
+export interface Volumes {
+  master: number;
+  effects: number;
+  ui: number;
+}
+
 const NOISE_S = 1;
 
 export class GameAudio {
   private ctx: AudioContext | null = null;
+  /** Volumen general; de aquí cuelgan los efectos del mundo y los sonidos de la interfaz. */
+  private output: GainNode | null = null;
   private master: GainNode | null = null;
+  private ui: GainNode | null = null;
+  private volumes: Volumes = { master: 1, effects: 1, ui: 1 };
   private muffle: BiquadFilterNode | null = null;
   private ring: { osc: OscillatorNode; gain: GainNode } | null = null;
   private noise: AudioBuffer | null = null;
@@ -41,13 +52,17 @@ export class GameAudio {
       } catch {
         return;
       }
+      this.output = this.ctx.createGain();
       this.master = this.ctx.createGain();
-      this.master.gain.value = AUDIO_STYLE.master;
+      this.ui = this.ctx.createGain();
+      this.master.connect(this.output);
+      this.ui.connect(this.output);
+      this.applyVolumes();
       // Todo pasa por un filtro que el aturdido cierra; el zumbido va aparte (no se apaga).
       this.muffle = this.ctx.createBiquadFilter();
       this.muffle.type = 'lowpass';
       this.muffle.frequency.value = 20000;
-      this.master.connect(this.muffle).connect(this.ctx.destination);
+      this.output.connect(this.muffle).connect(this.ctx.destination);
       const osc = this.ctx.createOscillator();
       osc.frequency.value = AUDIO_STYLE.stun.ringHz;
       const gain = this.ctx.createGain();
@@ -62,6 +77,18 @@ export class GameAudio {
       for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
+  }
+
+  setVolumes(volumes: Volumes): void {
+    this.volumes = { ...volumes };
+    this.applyVolumes();
+  }
+
+  private applyVolumes(): void {
+    if (!this.output || !this.master || !this.ui) return;
+    this.output.gain.value = AUDIO_STYLE.master * this.volumes.master;
+    this.master.gain.value = this.volumes.effects;
+    this.ui.gain.value = this.volumes.ui;
   }
 
   private get running(): boolean {
@@ -158,7 +185,7 @@ export class GameAudio {
     }
   }
 
-  /** Confirmación de impacto: clic agudo, más agudo a la cabeza y más grave y largo si mató. */
+  /** Confirmación de impacto (volumen de la interfaz): clic agudo, más agudo a la cabeza y más grave y largo si mató. */
   hitmarker(kind: HitKind): void {
     const ctx = this.ctx;
     if (!ctx || !this.master || !this.running) return;
@@ -178,7 +205,7 @@ export class GameAudio {
     const t = ctx.currentTime;
     const a = Math.min(1, Math.max(0, amount));
     this.muffle.frequency.setTargetAtTime(20000 * Math.pow(AUDIO_STYLE.stun.muffleHz / 20000, a), t, 0.05);
-    this.ring.gain.gain.setTargetAtTime(AUDIO_STYLE.stun.ringVolume * a, t, 0.05);
+    this.ring.gain.gain.setTargetAtTime(AUDIO_STYLE.stun.ringVolume * a * this.volumes.master * this.volumes.effects, t, 0.05);
   }
 
   /** Una granada que explota (o se activa) en `pos`: cada tipo con su sonido. */
@@ -267,20 +294,21 @@ export class GameAudio {
     const ctx = this.ctx;
     if (!ctx || !this.running) return;
     const style = AUDIO_STYLE.hurt;
-    this.tone(style.hz, style.lengthS, style.volume, 'sine', ctx.currentTime, style.hz * 0.5);
+    this.tone(style.hz, style.lengthS, style.volume, 'sine', ctx.currentTime, style.hz * 0.5, 'effects');
   }
 
-  private tone(hz: number, lengthS: number, volume: number, type: OscillatorType, at: number, endHz = hz): void {
+  private tone(hz: number, lengthS: number, volume: number, type: OscillatorType, at: number, endHz = hz, bus: 'effects' | 'ui' = 'ui'): void {
     const ctx = this.ctx!;
     const osc = ctx.createOscillator();
     osc.type = type;
     osc.frequency.setValueAtTime(hz, at);
     if (endHz !== hz) osc.frequency.exponentialRampToValueAtTime(endHz, at + lengthS);
     const gain = ctx.createGain();
+    const out = bus === 'ui' ? this.ui! : this.master!;
     gain.gain.setValueAtTime(0, at);
     gain.gain.linearRampToValueAtTime(volume, at + 0.003);
     gain.gain.exponentialRampToValueAtTime(0.001, at + lengthS);
-    osc.connect(gain).connect(this.master!);
+    osc.connect(gain).connect(out);
     osc.start(at);
     osc.stop(at + lengthS + 0.01);
   }

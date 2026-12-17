@@ -1,5 +1,5 @@
 import { Block, BLOCK_TABLE_SIZE, type BlockId } from '@cybershoot/shared/blocks';
-import { ENV_EMISSIVE_MAX } from '@cybershoot/shared/constants';
+import { ENV_EMISSIVE_MAX, VIEW_DISTANCE_LOW_M, VIEW_DISTANCE_M } from '@cybershoot/shared/constants';
 import type { LightTint } from '@cybershoot/shared/maps/mapDef';
 
 // Todo el estilo visual del juego: colores, neones, luz, niebla, cielo, agua, armas, efectos
@@ -623,8 +623,60 @@ export const HUD_STYLE = {
  * Colores de los equipos (docs/arte.md → Prioridad número uno): en los modos por equipos los neones de todos
  * los soldados de un equipo van de su color, sin importar el que eligió cada uno. [azul, naranja].
  */
-export const TEAM_COLORS = [HUD_STYLE.teamBlue, HUD_STYLE.teamOrange] as const;
-export const TEAM_NAMES = ['AZUL', 'NARANJA'] as const;
+export const TEAM_COLORS: [string, string] = [HUD_STYLE.teamBlue, HUD_STYLE.teamOrange];
+export const TEAM_NAMES: [string, string] = ['AZUL', 'NARANJA'];
+
+/**
+ * Modo daltónico (Ajustes → Interfaz): otra pareja de colores para los equipos. Violeta oscuro y
+ * amarillo claro se distinguen por el brillo, no solo por el tono.
+ */
+const COLORBLIND_TEAMS = { colors: ['#8A4DFF', '#FFE14A'], names: ['VIOLETA', 'AMARILLO'] } as const;
+
+/** Cambia la pareja de colores de los equipos; quien ya pintó con ella tiene que repintar. */
+export function setColorblindTeams(on: boolean): void {
+  [TEAM_COLORS[0], TEAM_COLORS[1]] = on ? COLORBLIND_TEAMS.colors : [HUD_STYLE.teamBlue, HUD_STYLE.teamOrange];
+  [TEAM_NAMES[0], TEAM_NAMES[1]] = on ? COLORBLIND_TEAMS.names : ['AZUL', 'NARANJA'];
+}
+
+/** Minimapa (client/hud/minimap.ts): el plano es un corte del mundo a `cutM` metros del piso. */
+export const MINIMAP_STYLE = {
+  cutM: 1.5,
+  background: 'rgba(7, 4, 15, 0.62)',
+  border: 'rgba(0, 229, 255, 0.45)',
+  wallRgba: [150, 170, 215, 165],
+  waterRgba: [0, 120, 170, 120],
+  zone: '#FF3B3B',
+  nextZone: '#FFFFFF',
+} as const;
+
+/** Colores de la mira que ofrece Ajustes → Interfaz (el primero es el normal). */
+export const CROSSHAIR_COLORS = [
+  { name: 'Blanca', color: HUD_STYLE.crosshair },
+  { name: 'Cian', color: '#19F5E1' },
+  { name: 'Verde', color: '#5CFF6A' },
+  { name: 'Amarilla', color: '#FFE14A' },
+  { name: 'Magenta', color: '#FF5CF0' },
+  { name: 'Roja', color: '#FF4B5C' },
+] as const;
+
+/** Calidad de gráficos (Ajustes → Gráficos). En móvil la de fábrica es Baja; en PC, Alta. */
+export interface GraphicsPreset {
+  viewDistanceM: number;
+  /** Resolución interna: fracción de la normal (la de la pantalla con tope MAX_PIXEL_RATIO). */
+  resolution: number;
+  /** Sombra de contacto bajo los personajes. */
+  shadows: boolean;
+  /** Reflejos falsos en el piso mojado y el agua. */
+  reflections: boolean;
+  /** Visión nocturna con grano, líneas, viñeta y suavizado; si no, solo el cambio de color. */
+  fullNightVision: boolean;
+}
+
+export const GRAPHICS_PRESETS: Readonly<Record<'low' | 'medium' | 'high', GraphicsPreset>> = {
+  low: { viewDistanceM: VIEW_DISTANCE_LOW_M, resolution: 0.75, shadows: false, reflections: false, fullNightVision: false },
+  medium: { viewDistanceM: 150, resolution: 0.9, shadows: true, reflections: true, fullNightVision: true },
+  high: { viewDistanceM: VIEW_DISTANCE_M, resolution: 1, shadows: true, reflections: true, fullNightVision: true },
+};
 
 /**
  * Borde del área jugable (docs/mapa.md → Áreas jugables): donde el borde corta un paso abierto
@@ -744,3 +796,6 @@ export function blockEmissionTable(tintToPacked: (hex: string, level: number) =>
   }
   return table;
 }
+
+/** Sombra de contacto bajo los personajes (gráficos en Media y Alta). */
+export const CONTACT_SHADOW = { sizeM: 1.3, opacity: 0.6, maxHeightM: 3 };

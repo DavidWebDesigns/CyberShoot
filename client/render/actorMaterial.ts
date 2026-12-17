@@ -119,8 +119,10 @@ export interface ActorMaterialOptions {
 /** Fábrica de materiales de personaje; todos comparten luz ambiental, niebla y la escena. */
 export class ActorMaterials {
   private readonly shared: Record<string, IUniform>;
+  private readonly fog: WorldTheme['fog'];
 
   constructor(theme: WorldTheme, viewDistanceM: number, scene: SceneUniforms) {
+    this.fog = theme.fog;
     this.shared = {
       uAmbientColor: { value: ambientLightColor(theme) },
       uFogColor: { value: new Vector3(...hexToRgb(theme.fog.color)) },
@@ -131,6 +133,12 @@ export class ActorMaterials {
       uViewmodelKey: { value: new Vector3(...hexToRgb(WEAPON_STYLE.keyLight)) },
       ...scene,
     };
+  }
+
+  /** Distancia de visión (Ajustes → Gráficos): hasta dónde llega la niebla. */
+  setViewDistance(viewDistanceM: number): void {
+    this.shared['uFogStart']!.value = this.fog.start * viewDistanceM;
+    this.shared['uFogEnd']!.value = this.fog.end * viewDistanceM;
   }
 
   create(options: ActorMaterialOptions): ShaderMaterial {

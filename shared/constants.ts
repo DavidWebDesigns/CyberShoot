@@ -469,3 +469,50 @@ export const NV_GLARE_MAX_S = 1;
 export const ENV_EMISSIVE_MAX = 0.6;
 /** Brillo de los neones de los jugadores. */
 export const PLAYER_EMISSIVE = 1.0;
+
+// ── Interfaz móvil y ajustes (docs/hud-movil-ajustes.md) ───────────
+
+/** Pantallas táctiles con el lado corto hasta este tamaño (px CSS) cuentan como móvil. */
+export const MOBILE_MAX_SHORT_SIDE_PX = 1100;
+/** Opacidad de los botones táctiles en reposo y mientras se tocan, y el rango del ajuste. */
+export const TOUCH_OPACITY_REST = 0.5;
+export const TOUCH_OPACITY_PRESSED = 0.7;
+export const TOUCH_OPACITY_MIN = 0.2;
+export const TOUCH_OPACITY_MAX = 0.8;
+/** Área táctil (px CSS) del botón de disparo y mínima de los demás; el tamaño se ajusta con un factor ≥ 1. */
+export const TOUCH_FIRE_PX = 80;
+export const TOUCH_BUTTON_PX = 56;
+/** Iconos de los menús, arriba (gestos, ajustes, marcador, visión nocturna y minimapa). */
+export const TOUCH_ICON_PX = 44;
+/** El centro de la pantalla que queda libre: círculo de este diámetro (fracción del alto) alrededor de la mira. */
+export const TOUCH_FREE_CENTER = 0.6;
+/** Joystick flotante: recorrido del pulgar (px), zona muerta y hasta dónde se camina en silencio (fracción). */
+export const JOYSTICK_RADIUS_PX = 56;
+export const JOYSTICK_DEADZONE = 0.15;
+export const JOYSTICK_WALK_MAX = 0.7;
+/** Dejar apretado el botón de granada este tiempo la prepara; un toque más corto cambia de tipo (s). */
+export const TOUCH_GRENADE_HOLD_S = 0.2;
+/** Vibración al tocar un botón (ms). */
+export const TOUCH_VIBRATE_MS = 12;
+/** En móvil, el kill feed (líneas) y los avisos se desvanecen a este tiempo (s). */
+export const MOBILE_FEED_LINES = 3;
+export const MOBILE_NOTICE_S = 4;
+/**
+ * Asistencia de puntería (solo táctil): con la mira a menos de este ángulo del borde de un enemigo
+ * a la vista, el giro se frena hasta AIM_ASSIST_SLOWDOWN (fracción del giro que queda encima de él).
+ */
+export const AIM_ASSIST_CONE_DEG = 4;
+export const AIM_ASSIST_SLOWDOWN = 0.5;
+export const AIM_ASSIST_RANGE_M = 60;
+/** Campo de visión vertical: por defecto y rango del ajuste (grados). */
+export const FOV_DEFAULT_DEG = 75;
+export const FOV_MIN_DEG = 70;
+export const FOV_MAX_DEG = 110;
+/**
+ * En Móvil, una pantalla más ancha que esto (ancho / alto) no abre más el campo de visión hacia los
+ * lados: se acerca, para que los enemigos no se vean diminutos.
+ */
+export const FOV_REF_ASPECT = 16 / 9;
+/** Minimapa: metros del centro al borde, en el área de los modos rápidos y en el mapa completo. */
+export const MINIMAP_RANGE_M = 45;
+export const MINIMAP_RANGE_ROYALE_M = 140;

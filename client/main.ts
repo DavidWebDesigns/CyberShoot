@@ -2,6 +2,7 @@ import { Color, MathUtils, PerspectiveCamera, Scene, Vector3, WebGLRenderer } fr
 import { BLOCK_OPAQUE } from '@cybershoot/shared/blocks';
 import { aimDirection } from '@cybershoot/shared/combat';
 import {
+  AIM_ASSIST_RANGE_M,
   BOTS_MAX,
   HILL_WARNING_S,
   MEDKIT_MOVE_MULT,
@@ -11,12 +12,11 @@ import {
   PLAYER_HP,
   ROYALE_MAX_PLAYERS,
   STUN_SPREAD_DEG,
-  VIEW_DISTANCE_M,
   VOXEL_SIZE_M,
   WEAPON_SWITCH_S,
 } from '@cybershoot/shared/constants';
 import { launchGrenade } from '@cybershoot/shared/grenades';
-import { hillPoints, insideHill } from '@cybershoot/shared/hill';
+import { hillCenter, hillPoints, insideHill } from '@cybershoot/shared/hill';
 import type { HitPart } from '@cybershoot/shared/hitscan';
 import { activeGun, activeWeapon, currentSpreadDeg, type LoadoutEvents } from '@cybershoot/shared/loadout';
 import { DEFAULT_MAP_ID, getMap } from '@cybershoot/shared/maps/index';
@@ -35,7 +35,7 @@ import {
   type ScoreEntry,
   type SelfState,
 } from '@cybershoot/shared/protocol';
-import { raycastVoxels } from '@cybershoot/shared/raycast';
+import { raycastVoxels, type Ray } from '@cybershoot/shared/raycast';
 import { roomCodeFromHash } from '@cybershoot/shared/roomCode';
 import { findStatus, statusSpeedMult } from '@cybershoot/shared/status';
 import { VoxelGrid } from '@cybershoot/shared/voxelGrid';
@@ -43,20 +43,27 @@ import { GRENADES, isGrenadeId, WEAPONS, type GrenadeId, type WeaponId } from '@
 import { GameAudio } from './audio/audio';
 import { FootstepTracker } from './audio/footsteps';
 import { FreeCamera } from './camera/freeCamera';
+import { readDeviceSignals, resolveDevice, type DeviceKind } from './device/device';
+import { blockPinchZoom, enterFullscreen, mobileFov, showIosTipOnce, wireFullscreen } from './device/screen';
 import { LocalGear } from './grenades/gear';
 import { GrenadeView } from './grenades/grenadeView';
 import { HillHud, hillMoveInS, type HillHolderLabel } from './hud/hillHud';
 import { Hud } from './hud/hud';
-import { causeLabel, KillFeed, type FeedPlayer } from './hud/killFeed';
+import { causeLabel, FEED_MOBILE, FEED_PC, KillFeed, type FeedPlayer } from './hud/killFeed';
 import { MatchEndScreen } from './hud/matchEnd';
 import { MatchHud, matchSecondsLeft, type MatchHudData, type MatchState, type SideLabel } from './hud/matchHud';
+import { Minimap, type MinimapPoint, type MinimapView } from './hud/minimap';
 import { RoundHud } from './hud/roundHud';
 import { liveZoneCircle, ZoneHud } from './hud/zoneHud';
 import { Scoreboard, sortScore, type ScoreRow } from './hud/scoreboard';
 import { StatusHud } from './hud/statusHud';
+import { aimSlowdown, onTarget } from './input/aimAssist';
+import { CombinedInput } from './input/combinedInput';
 import { KeyboardMouseInput, type MouseLookMode } from './input/keyboardMouse';
+import { TouchInput } from './input/touch';
 import { FloorDrops } from './loot/floorDrops';
 import { Menu } from './menu/menu';
+import { PauseMenu } from './menu/pause';
 import type { ConnectionStatus } from './net/connection';
 import { GameSession } from './net/session';
 import { RemotePlayers, remoteTargetId } from './players/remotePlayers';
@@ -77,6 +84,8 @@ import {
   ACTOR_LIGHT,
   AUDIO_STYLE,
   COMBAT_FEEL,
+  GRAPHICS_PRESETS,
+  GRENADE_STYLE,
   HILL_STYLE,
   HUD_STYLE,
   NIGHT_THEME,
@@ -87,10 +96,15 @@ import {
   TEAM_COLORS,
   TEAM_NAMES,
   UNDERWATER_STYLE,
+  setColorblindTeams,
+  type GraphicsPreset,
 } from './render/style';
 import { Viewmodel } from './render/viewmodel';
 import { createWorldMaterials } from './render/worldMaterial';
 import { ZoneView } from './render/zoneView';
+import { codeLabel, keyTable, type RemappableAction } from './settings/keys';
+import { settings, type Settings } from './settings/settings';
+import { SettingsMenu } from './settings/settingsMenu';
 import { TrainingDummies } from './training/dummies';
 import { inDarkZone } from './world/darkness';
 import { PlayAreaWalls } from './world/playAreaWalls';
@@ -116,20 +130,36 @@ const nameTagsEl = getElement('name-tags');
 underwaterEl.style.background = UNDERWATER_STYLE.color;
 underwaterEl.style.opacity = String(UNDERWATER_STYLE.opacity);
 
+// ── Dispositivo y calidad (docs/hud-movil-ajustes.md) ───────────────
+/** PC o móvil: se detecta solo y se puede forzar en Ajustes → Dispositivo. */
+let device: DeviceKind = resolveDevice(settings.current.device, readDeviceSignals());
+
+/** Calidad elegida en Ajustes; en Automática, Baja en el celular y Alta en el PC. */
+function graphicsPreset(): GraphicsPreset {
+  const choice = settings.current.quality;
+  return GRAPHICS_PRESETS[choice === 'auto' ? (device === 'mobile' ? 'low' : 'high') : choice];
+}
+
 // ── Render ──────────────────────────────────────────────────────────
 const MAX_PIXEL_RATIO = 1.5;
 const MAX_FRAME_DT_S = 0.1;
-const CAMERA_FOV = 75;
+/** Campo de visión sin apuntar (Ajustes → Gráficos). */
+let baseFov = settings.current.fovDeg;
 const CAMERA_NEAR_M = 0.05;
 const CAMERA_FAR_M = 3000;
 /** Rayo de la mira para su color adaptativo (m). */
 const CROSSHAIR_PROBE_M = 60;
 
 const map = getMap(DEFAULT_MAP_ID);
-const viewDistanceM = VIEW_DISTANCE_M;
+const viewDistanceM = graphicsPreset().viewDistanceM;
+
+/** Resolución interna: la de la pantalla con un tope, por la fracción de la calidad elegida. */
+function pixelRatio(): number {
+  return Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO) * graphicsPreset().resolution;
+}
 
 const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
+renderer.setPixelRatio(pixelRatio());
 renderer.setSize(window.innerWidth, window.innerHeight);
 // Se limpia a mano: el arma en primera persona se dibuja encima del mundo. Por lo mismo, las
 // estadísticas de dibujo se reinician una vez por cuadro y no en cada render().
@@ -138,7 +168,7 @@ renderer.info.autoReset = false;
 appEl.appendChild(renderer.domElement);
 
 const scene = new Scene();
-const camera = new PerspectiveCamera(CAMERA_FOV, window.innerWidth / window.innerHeight, CAMERA_NEAR_M, CAMERA_FAR_M);
+const camera = new PerspectiveCamera(baseFov, window.innerWidth / window.innerHeight, CAMERA_NEAR_M, CAMERA_FAR_M);
 scene.add(camera);
 scene.add(createSky(NIGHT_THEME));
 scene.add(createSkyline(NIGHT_THEME, { x: (map.size.x * VOXEL_SIZE_M) / 2, z: (map.size.z * VOXEL_SIZE_M) / 2 }));
@@ -161,13 +191,24 @@ const nightVisionPass = new NightVisionPass(renderer, NIGHT_VISION_THEME);
 const effects = new Effects(lighting);
 scene.add(effects.root);
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+/** El lienzo sigue al tamaño de la página: cambia al girar el teléfono o al esconderse las barras. */
+function fitScreen(): void {
+  const width = appEl.clientWidth;
+  const height = appEl.clientHeight;
+  if (width === 0 || height === 0) return;
+  camera.aspect = width / height;
+  baseFov = pickBaseFov();
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(width, height);
   viewmodel.setAspect(camera.aspect);
   nightVisionPass.resize();
-});
+}
+/** El campo de visión elegido en Ajustes, acomodado a las pantallas anchas de los celulares. */
+function pickBaseFov(): number {
+  const fov = settings.current.fovDeg;
+  return device === 'mobile' ? mobileFov(fov, camera.aspect) : fov;
+}
+new ResizeObserver(fitScreen).observe(appEl);
 
 // ── Colisión: el hilo principal genera su propia copia del mapa ─────
 // El worker tiene otra para la luz y las mallas. Las dos salen del mismo código y semilla,
@@ -194,7 +235,18 @@ const zoneView = new ZoneView();
 scene.add(zoneView.root);
 
 // ── Jugador, armas, gafas, muñecos de prueba y cámara libre ─────────
-const input = new KeyboardMouseInput(renderer.domElement);
+const keyboard = new KeyboardMouseInput(renderer.domElement);
+const touch = new TouchInput(getElement('touch'), {
+  openMenu: () => openPause(),
+  emotes: () => hud.showHint('GESTOS · PRÓXIMAMENTE', 1.5),
+  map: () => (minimap.open = !minimap.open),
+  grenadeTap: () => {
+    if (new Set(gear.grenades).size < 2) hud.showHint(gear.grenades.length > 0 ? 'MANTÉN LA GRANADA PARA LANZARLA' : 'NO TIENES GRANADAS', 1.5);
+  },
+});
+/** Lo que lee el juego: teclado + mouse y táctil juntos (docs/hud-movil-ajustes.md). */
+const input = new CombinedInput([keyboard, touch]);
+const minimap = new Minimap(getElement('minimap'), grid, map.spawns[0]!.pos.y);
 const freeCamera = new FreeCamera(camera);
 const hud = new Hud();
 const audio = new GameAudio();
@@ -361,11 +413,16 @@ let eliminatedBy: { name: string; cause: string } | null = null;
 /** Ya se avisó que la zona actual se va a mover (se vuelve a avisar en la próxima). */
 let hillWarned = false;
 /** Cómo se ven los dos lados por defecto: el azul y el naranja, sin nombre. */
-const TEAM_SIDES: readonly [SideLabel, SideLabel] = [
-  { label: '', color: TEAM_COLORS[0] },
-  { label: '', color: TEAM_COLORS[1] },
-];
-let matchHudData: MatchHudData = { mode: 'practice', myScore: 0, leader: null, myTeam: null, sides: TEAM_SIDES };
+function teamSides(): readonly [SideLabel, SideLabel] {
+  return [
+    { label: '', color: TEAM_COLORS[0] },
+    { label: '', color: TEAM_COLORS[1] },
+  ];
+}
+let matchHudData: MatchHudData = { mode: 'practice', myScore: 0, leader: null, myTeam: null, sides: teamSides() };
+/** Para el minimapa: la zona de la colina y los círculos de Último en pie de este cuadro. */
+let minimapHill: MinimapView['hill'] = null;
+let minimapCircles: Pick<MinimapView, 'circle' | 'nextCircle'> = { circle: null, nextCircle: null };
 
 /** Herramientas de prueba (muñecos, tecla P, ?at=): solo en práctica libre o fuera de una sala. */
 function practiceTools(): boolean {
@@ -418,7 +475,7 @@ function roundLocked(): boolean {
  */
 function sideLabels(): readonly [SideLabel, SideLabel] {
   const info = MODES[roomMode];
-  if (!info.teams || info.teamColors) return TEAM_SIDES;
+  if (!info.teams || info.teamColors) return teamSides();
   const side = (team: TeamId): SideLabel => {
     const p = lobby?.players.find((q) => q.team === team);
     return p ? { label: p.name, color: p.color } : { label: '—', color: HUD_STYLE.dim };
@@ -501,7 +558,9 @@ function updateZone(current: MatchState | null, nowMs: number, timeS: number, li
   const zone = current?.phase === 'playing' ? (current.royale?.zone ?? null) : current?.phase === 'ended' ? (current.royale?.zone ?? null) : null;
   const circle = current && zone ? liveZoneCircle(current, zone, nowMs) : null;
   materials.setZone(circle);
-  zoneView.update(circle, zone?.phase === 'final' ? null : (zone?.next ?? null), timeS, zone?.phase === 'final');
+  const nextCircle = zone?.phase === 'final' ? null : (zone?.next ?? null);
+  zoneView.update(circle, nextCircle, timeS, zone?.phase === 'final');
+  minimapCircles = { circle, nextCircle };
   const mine = score.find((r) => r.id === localId);
   zoneHud.update(current, nowMs, {
     myKills: mine?.kills ?? 0,
@@ -535,6 +594,7 @@ function updateHill(current: MatchState | null, nowMs: number, timeS: number): v
   if (!current || !hill || !zone) {
     hillView.setZone(null);
     nextHillView.setZone(null);
+    minimapHill = null;
     hillHud.update(null, nowMs, hillZones, { x: 0, feetY: 0, z: 0, yaw: 0, inside: false }, { text: '', color: HILL_STYLE.neutral, contested: false });
     return;
   }
@@ -545,7 +605,9 @@ function updateHill(current: MatchState | null, nowMs: number, timeS: number): v
   hillView.update(timeS);
   const moveIn = hillMoveInS(current, hill, nowMs);
   const next = hillZones[hill.next];
-  if (next && hill.next !== hill.zone && moveIn <= HILL_WARNING_S) {
+  const moving = next !== undefined && hill.next !== hill.zone && moveIn <= HILL_WARNING_S;
+  minimapHill = { ...hillCenter(zone), color: holder.color, next: moving ? hillCenter(next) : null };
+  if (moving) {
     nextHillView.setZone(next);
     nextHillView.setLook(HILL_STYLE.neutral, HILL_STYLE.nextOpacity * (0.65 + 0.35 * Math.sin(timeS * 6)));
     nextHillView.update(timeS);
@@ -747,12 +809,13 @@ function pickUp(pressed: boolean, nowMs: number): number | null {
   floorDrops.markTaken(item.id, nowMs);
   if (action === 'grenade' && isGrenadeId(item.kind)) {
     gear.predictPickup(item.kind, player.lastSeq);
-    hud.showHint(`+1 GRANADA ${GRENADES[item.kind].name.toUpperCase()} · G CAMBIA · Q LANZA`, 1.8);
+    const how = device === 'mobile' ? 'TOCA PARA CAMBIAR · MANTÉN PARA LANZAR' : `${keyLabel('grenadeNext')} CAMBIA · ${keyLabel('grenadeThrow')} LANZA`;
+    hud.showHint(`+1 GRANADA ${GRENADES[item.kind].name.toUpperCase()} · ${how}`, 1.8);
     return item.id;
   }
   if (action === 'medkit') {
     gear.predictPickup('medkit', player.lastSeq);
-    hud.showHint('RECOGISTE UN BOTIQUÍN · H PARA USARLO', 1.8);
+    hud.showHint(device === 'mobile' ? 'RECOGISTE UN BOTIQUÍN' : `RECOGISTE UN BOTIQUÍN · ${keyLabel('medkit')} PARA USARLO`, 1.8);
     return item.id;
   }
   const previous = weapons.pickup(item, action);
@@ -764,6 +827,12 @@ function pickUp(pressed: boolean, nowMs: number): number | null {
     hud.showHint(previous ? `${name} · DEJASTE ${WEAPONS[previous.weapon].name.toUpperCase()}` : `RECOGISTE ${name}`, 1.5);
   }
   return item.id;
+}
+
+/** La tecla de una acción, como la muestran los avisos (la primera de las que tenga en Ajustes). */
+function keyLabel(action: RemappableAction): string {
+  const code = settings.current.keys[action][0];
+  return code ? codeLabel(code) : '—';
 }
 
 /** Lo que lleva, para decidir qué se puede recoger (las mismas reglas que el servidor). */
@@ -861,14 +930,79 @@ function useMedkit(pressed: boolean): boolean {
   return true;
 }
 
+// ── Pausa, ajustes y pantalla completa ──────────────────────────────
+const settingsMenu = new SettingsMenu(getElement('settings'), settings);
+const pause = new PauseMenu(getElement('pause'), {
+  resume: () => closePause(),
+  settings: () => settingsMenu.open(() => getElement('pause-settings').focus()),
+});
+/** Momento en que se abrió la pausa: el mismo Esc que suelta el mouse no la vuelve a cerrar. */
+let pausedAt = 0;
+/** La sala la acaba de crear este jugador: al entrar se abre la tarjeta con el link para compartir. */
+let justCreated = false;
+/** Móvil: falta pedir pantalla completa (el navegador solo la da con un toque del jugador). */
+let wantsFullscreen = false;
+
+/** La pausa no detiene nada: es multijugador y el juego sigue detrás. */
+function openPause(created = false): void {
+  if (session.current.kind !== 'playing' || pause.visible) return;
+  pausedAt = performance.now();
+  minimap.open = false;
+  pause.open(created);
+  keyboard.letGo();
+}
+
+function closePause(): void {
+  pause.close();
+  if (device === 'mobile') askFullscreen();
+  else keyboard.capture();
+}
+
+function askFullscreen(): void {
+  wantsFullscreen = false;
+  if (device === 'mobile') void enterFullscreen();
+}
+
+keyboard.onRelease = () => openPause();
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.code !== 'Escape') return;
+    if (settingsMenu.visible) {
+      // Mientras espera una tecla nueva, Esc solo cancela ese cambio.
+      if (!settingsMenu.capturing) settingsMenu.close();
+      return;
+    }
+    if (!pause.visible) openPause();
+    else if (performance.now() - pausedAt > 150) closePause();
+  },
+  { capture: true },
+);
+// Quien entra con un link va directo a la sala, sin tocar nada: la pantalla completa va en su primer toque.
+document.addEventListener('pointerup', () => {
+  if (wantsFullscreen && inGame()) askFullscreen();
+});
+for (const id of ['open-settings', 'open-settings-touch']) {
+  getElement(id).addEventListener('click', () => settingsMenu.open(() => getElement(id).focus()));
+}
+// Si el juego se sale de la pantalla completa en plena partida, el siguiente toque la vuelve a pedir.
+wireFullscreen(() => {
+  if (device === 'mobile' && session.current.kind === 'playing') wantsFullscreen = true;
+});
+getElement('score-close').addEventListener('click', () => touch.closeScoreboard());
+
 // El menú va antes que la sesión: la conexión avisa su estado apenas se crea.
 const menu = new Menu({
   create: (profile, mode) => {
     const bots = botsFor(mode);
+    askFullscreen();
+    justCreated = true;
     menu.setBusy(bots > 0 ? `Creando la sala con ${bots} bots…` : 'Creando la sala…');
     session.create(profile, { mode, bots });
   },
   join: (code, profile) => {
+    askFullscreen();
+    justCreated = false;
     menu.setBusy(`Entrando a la sala ${code}…`);
     session.join(code, profile);
   },
@@ -879,6 +1013,24 @@ const menu = new Menu({
     menu.show(null);
   },
 });
+
+/** La sala como la mandó el servidor (cada jugador con su propio color). */
+let rawLobby: LobbyMessage | null = null;
+
+function applyLobby(message: LobbyMessage): void {
+  rawLobby = message;
+  // Por equipos, cada uno se ve (y sale en el kill feed y el marcador) del color de su equipo.
+  const shown: LobbyMessage = { ...message, players: message.players.map((p) => ({ ...p, color: displayColor(p) })) };
+  lobby = shown;
+  for (const p of shown.players) {
+    names.set(p.id, { name: p.name, color: p.color });
+    teams.set(p.id, p.team);
+    if (p.id === localId) localColor = p.color;
+  }
+  remotePlayers.onLobby(shown);
+  menu.setPlayers(shown.players, message.hostId, localId);
+  refreshScoreboard();
+}
 
 const session = new GameSession({
   onStatus: (status) => {
@@ -904,21 +1056,17 @@ const session = new GameSession({
     history.replaceState(null, '', `${location.pathname}${location.search}#${welcome.roomCode}`);
     lastSentNv = false;
     if (goggles.state.on) session.sendNightVision(true);
+    if (device === 'mobile') {
+      wantsFullscreen = !document.fullscreenElement;
+      showIosTipOnce();
+    } else if (!justCreated && keyboard.mouseLook === 'idle') {
+      hud.showHint('CLIC PARA JUGAR · ESC ABRE EL MENÚ', 4);
+    }
+    if (justCreated) openPause(true);
+    justCreated = false;
     if (welcome.colorAdjusted) hud.showHint('TU COLOR SE AJUSTÓ: OTRO JUGADOR TENÍA UNO PARECIDO', 4);
   },
-  onLobby: (message) => {
-    // Por equipos, cada uno se ve (y sale en el kill feed y el marcador) del color de su equipo.
-    const shown: LobbyMessage = { ...message, players: message.players.map((p) => ({ ...p, color: displayColor(p) })) };
-    lobby = shown;
-    for (const p of shown.players) {
-      names.set(p.id, { name: p.name, color: p.color });
-      teams.set(p.id, p.team);
-      if (p.id === localId) localColor = p.color;
-    }
-    remotePlayers.onLobby(shown);
-    menu.setPlayers(shown.players, message.hostId, localId);
-    refreshScoreboard();
-  },
+  onLobby: (message) => applyLobby(message),
   onSnapshot: (snapshot, arrivedAtMs) => {
     const wasDead = self.dead;
     if (awaitingSpawn) {
@@ -1064,6 +1212,7 @@ function leaveToMenu(): void {
   awaitingSpawn = false;
   localId = -1;
   lobby = null;
+  rawLobby = null;
   match = null;
   teams.clear();
   matchEnd.hide();
@@ -1073,7 +1222,10 @@ function leaveToMenu(): void {
   remotePlayers.clear();
   floorDrops.clear();
   grenadeView.clear();
-  if (document.pointerLockElement) document.exitPointerLock();
+  keyboard.letGo();
+  touch.show(false);
+  pause.close();
+  minimap.open = false;
 }
 
 /** Abre la sala del #hash: entra directo si ya hay un nombre guardado; si no, pide nombre y color. */
@@ -1297,7 +1449,68 @@ if (import.meta.env.DEV) {
   });
 }
 
+// ── Ajustes: se aplican al arrancar y en cada cambio ────────────────
+let appliedGraphics = '';
+let appliedColorblind = false;
+
+function applyGraphics(): void {
+  const preset = graphicsPreset();
+  const key = JSON.stringify(preset);
+  if (key === appliedGraphics) return;
+  appliedGraphics = key;
+  renderer.setPixelRatio(pixelRatio());
+  nightVisionPass.resize();
+  nightVisionPass.setFull(preset.fullNightVision);
+  materials.setViewDistance(preset.viewDistanceM);
+  materials.setReflections(preset.reflections);
+  actorMaterials.setViewDistance(preset.viewDistanceM);
+  world.setViewDistance(preset.viewDistanceM);
+  remotePlayers.shadows = preset.shadows;
+}
+
+function applyDevice(s: Readonly<Settings>): void {
+  device = resolveDevice(s.device, readDeviceSignals());
+  const mobile = device === 'mobile';
+  document.body.classList.toggle('touch', mobile);
+  keyboard.mouseEnabled = !mobile;
+  if (mobile) keyboard.letGo();
+  killFeed.limits = mobile ? FEED_MOBILE : FEED_PC;
+  getElement('spectator-hint').textContent = mobile ? 'TOCA: SIGUIENTE' : 'CLIC O ESPACIO: SIGUIENTE';
+  getElement('nv-label').textContent = mobile ? 'VISIÓN NOCTURNA' : `VISIÓN NOCTURNA · ${keyLabel('nightVision')}`;
+}
+
+settings.subscribe((s) => {
+  applyDevice(s);
+  applyGraphics();
+  baseFov = pickBaseFov();
+  keyboard.configure({ keys: keyTable(s.keys), sensitivity: s.mouseSensitivity, invertY: s.invertY });
+  touch.configure({
+    sensitivity: s.touchSensitivity,
+    invertY: s.invertY,
+    vibration: s.vibration,
+    buttonScale: s.buttonScale,
+    buttonOpacity: s.buttonOpacity,
+    leftFire: s.leftFire,
+  });
+  audio.setVolumes({ master: s.volumeMaster, effects: s.volumeEffects, ui: s.volumeUi });
+  const root = document.documentElement.style;
+  root.setProperty('--hud-scale', String(s.hudScale));
+  root.setProperty('--hud-crosshair', s.crosshair);
+  document.body.classList.toggle('show-fps', s.showFps);
+  for (const el of document.querySelectorAll<HTMLElement>('kbd[data-key]')) el.textContent = keyLabel(el.dataset['key'] as RemappableAction);
+  if (s.colorblind !== appliedColorblind) {
+    appliedColorblind = s.colorblind;
+    setColorblindTeams(s.colorblind);
+    // Repinta a todos con la pareja de colores nueva.
+    if (rawLobby) applyLobby(rawLobby);
+    else refreshScoreboard();
+  }
+});
+blockPinchZoom();
+
 // ── Bucle ───────────────────────────────────────────────────────────
+/** Disparo automático con un arma semiautomática: ms con el gatillo apretado y ms suelto. */
+const AUTO_TAP_MS = 60;
 const FPS_REFRESH_S = 0.5;
 const FPS_LOG_S = 5;
 let fpsFrames = 0;
@@ -1343,7 +1556,11 @@ renderer.setAnimationLoop((now) => {
     goTo(places[placeIndex]!);
   }
   if (living && import.meta.env.DEV && input.wasPressed('toggleFly')) setMode(mode === 'fly' ? 'player' : 'fly');
-  const mouseLook = input.mouseLook;
+  const overlayOpen = pause.visible || settingsMenu.visible;
+  input.enabled = !overlayOpen;
+  keyboard.blocked = overlayOpen || menu.visible;
+  touch.show(device === 'mobile' && playing && !overlayOpen);
+  const mouseLook = keyboard.mouseLook;
   if (mouseLook === 'follow' && lastMouseLook !== 'follow') hud.showHint('LA CÁMARA SIGUE AL MOUSE · ESC LA SUELTA', 2.5);
   lastMouseLook = mouseLook;
 
@@ -1364,10 +1581,7 @@ renderer.setAnimationLoop((now) => {
   if (!playing) {
     // Menú (o esperando aparecer): la cámara gira sola por la bodega.
     updateMenuCamera();
-    if (camera.fov !== CAMERA_FOV) {
-      camera.fov = CAMERA_FOV;
-      camera.updateProjectionMatrix();
-    }
+    setCameraFov(baseFov);
     input.consumeLook();
   } else if (frozen) {
     // Fin de partida: la cámara queda donde estaba (muerto, en la cámara de muerte).
@@ -1384,15 +1598,14 @@ renderer.setAnimationLoop((now) => {
     } else {
       updateDeathCam(dt);
     }
-    if (camera.fov !== CAMERA_FOV) {
-      camera.fov = CAMERA_FOV;
-      camera.updateProjectionMatrix();
-    }
+    setCameraFov(baseFov);
   } else if (mode === 'player') {
     // Apuntar acerca la cámara (zoom) y achica el giro del mouse en la misma proporción.
     const aim = loadout.aim * loadout.aim * (3 - 2 * loadout.aim);
-    const fov = MathUtils.lerp(CAMERA_FOV, weapon.aimFovDeg, aim);
-    const lookScale = Math.tan(MathUtils.degToRad(fov / 2)) / Math.tan(MathUtils.degToRad(CAMERA_FOV / 2));
+    const fov = MathUtils.lerp(baseFov, Math.min(baseFov, weapon.aimFovDeg), aim);
+    const zoomSpeed = MathUtils.lerp(1, settings.current.zoomSensitivity, aim);
+    const lookScale = (Math.tan(MathUtils.degToRad(fov / 2)) / Math.tan(MathUtils.degToRad(baseFov / 2))) * zoomSpeed;
+    updateTouchAids(now, locked || gear.preparing || gear.healing);
     const seqBefore = player.lastSeq;
     // Ralentizado y botiquín en uso frenan (el servidor aplica el mismo tope).
     const moveMult = statusSpeedMult(self.status) * (gear.healing ? MEDKIT_MOVE_MULT : 1);
@@ -1406,7 +1619,7 @@ renderer.setAnimationLoop((now) => {
     const thrown = updateGrenades(dt, locked);
     const medkit = !locked && useMedkit(input.wasPressed('medkit') || scriptedMedkit);
     scriptedMedkit = false;
-    const events = weapons.update(dt, input, player, () => [...(practiceTools() ? dummies.targets() : []), ...enemyTargets()], handleShot, {
+    const events = weapons.update(dt, input, player, shootTargets, handleShot, {
       ...scriptedWeapons,
       trigger: clickTrigger ?? scriptedWeapons.trigger,
       // Preparando una granada, usando un botiquín o congelado no se dispara ni se apunta.
@@ -1435,16 +1648,10 @@ renderer.setAnimationLoop((now) => {
       camera.rotation.x += Math.sin(w) * amp;
       camera.rotation.y += Math.sin(w * 1.7 + 1) * amp;
     }
-    if (camera.fov !== fov) {
-      camera.fov = fov;
-      camera.updateProjectionMatrix();
-    }
+    setCameraFov(fov);
   } else {
     freeCamera.update(dt, input);
-    if (camera.fov !== CAMERA_FOV) {
-      camera.fov = CAMERA_FOV;
-      camera.updateProjectionMatrix();
-    }
+    setCameraFov(baseFov);
   }
   if (!(living && mode === 'player')) {
     // Muerto, en el menú o con la cámara libre: no se prepara ninguna granada.
@@ -1515,6 +1722,7 @@ renderer.setAnimationLoop((now) => {
   });
 
   const gun = activeGun(loadout);
+  const pickup = living && mode === 'player' ? floorDrops.prompt(player.body, weapons.loadout.primary?.weapon ?? null, currentGear(), device === 'mobile' ? '' : keyLabel('pickup')) : null;
   hud.update(
     dt,
     {
@@ -1539,7 +1747,7 @@ renderer.setAnimationLoop((now) => {
       brightBehindCrosshair: goggles.lookingAtLight(camera.position, cameraDir, CROSSHAIR_PROBE_M),
       respawnS: playing && !alive() && !frozen && !outOfRound ? self.respawnS : null,
       protectedS: playing ? self.protectedS : 0,
-      pickup: living && mode === 'player' ? floorDrops.prompt(player.body, weapons.loadout.primary?.weapon ?? null, currentGear()) : null,
+      pickup,
       crosshairOff: interference || outOfRound,
     },
     camera,
@@ -1557,9 +1765,26 @@ renderer.setAnimationLoop((now) => {
       status,
       smoke: living ? grenadeView.smokeAt(camera.position) : 0,
       warnings: living ? grenadeView.warnings(player.body) : [],
+      keys: { grenadeThrow: keyLabel('grenadeThrow'), grenadeNext: keyLabel('grenadeNext'), medkit: keyLabel('medkit') },
     },
     camera,
   );
+  if (touch.visible) {
+    touch.update({
+      alive: living && mode === 'player',
+      spectating: outOfRound && spectator.target !== 0,
+      weapon: gunDef.id,
+      aimButton: gunDef.scope || settings.current.aimButton,
+      grenades: gear.grenades.length,
+      grenadeLetter: gear.selected ? GRENADE_STYLE.letter[gear.selected] : '',
+      grenadeColor: gear.selected ? GRENADE_STYLE.neon[gear.selected] : '',
+      medkits: gear.medkits,
+      pickup: pickup?.action === true,
+      nightVision: goggles.state.on,
+      aimBlocked: loadout.reloadS > 0 || loadout.switchS > 0 || gear.preparing || gear.healing,
+    });
+  }
+  updateMinimap(now, playing && !frozen);
 
   world.update(camera.position, cameraDir, elapsed);
   materials.update(elapsed);
@@ -1601,6 +1826,67 @@ renderer.setAnimationLoop((now) => {
     worstFrameMs = 0;
   }
 });
+
+function setCameraFov(fov: number): void {
+  if (camera.fov === fov) return;
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+}
+
+/** A quién le pegan los disparos propios: los enemigos y, en práctica, los muñecos. */
+function shootTargets(): ReturnType<typeof enemyTargets> {
+  return [...(practiceTools() ? dummies.targets() : []), ...enemyTargets()];
+}
+
+/** El humo tapa al enemigo: ni la asistencia ni el disparo automático lo encuentran. */
+const behindSmoke = (ray: Ray, distM: number): boolean => grenadeView.smokeBlocks(ray, distM);
+
+/** Ayudas táctiles (Ajustes → Controles): la asistencia frena el giro cerca de un enemigo; el disparo automático aprieta el gatillo. */
+function updateTouchAids(nowMs: number, busy: boolean): void {
+  touch.slowdown = 1;
+  touch.autoTrigger = false;
+  if (!touch.visible) return;
+  const { aimAssist, autoFire } = settings.current;
+  if (!aimAssist && !autoFire) return;
+  const eye = player.eyePosition(tmpB);
+  const [dx, dy, dz] = aimDirection(player.yaw, player.pitch);
+  const ray: Ray = { ox: eye.x, oy: eye.y, oz: eye.z, dx, dy, dz };
+  const targets = shootTargets();
+  if (aimAssist) touch.slowdown = aimSlowdown(playWorld, ray, targets, behindSmoke);
+  const gun = activeWeapon(weapons.loadout);
+  // Las semiautomáticas disparan una vez por apretón: el gatillo se suelta cada tanto.
+  if (autoFire && !busy && (gun.automatic || Math.floor(nowMs / AUTO_TAP_MS) % 2 === 0)) {
+    touch.autoTrigger = onTarget(playWorld, ray, targets, Math.min(gun.rangeM, AIM_ASSIST_RANGE_M), behindSmoke);
+  }
+}
+
+/** Minimapa: tú, la zona y los aliados (en los modos por equipos); los enemigos nunca. */
+function updateMinimap(nowMs: number, visible: boolean): void {
+  minimap.visible = visible;
+  if (!visible || (device === 'mobile' && !minimap.open)) return;
+  const mine = teams.get(localId) ?? null;
+  const allies: MinimapPoint[] = [];
+  if (mine !== null) {
+    for (const [id, team] of teams) {
+      const pose = team === mine && id !== localId ? remotePlayers.pose(id) : null;
+      if (pose) allies.push({ x: pose.x, z: pose.z, color: TEAM_COLORS[mine] });
+    }
+  }
+  const at = alive() && mode === 'player' ? player.body : camera.position;
+  minimap.update(
+    {
+      x: at.x,
+      z: at.z,
+      yaw: Math.atan2(-cameraDir.x, -cameraDir.z),
+      color: localColor,
+      royale: MODES[roomMode].objective === 'survival',
+      allies,
+      hill: minimapHill,
+      ...minimapCircles,
+    },
+    nowMs,
+  );
+}
 
 function playerStatus(): string {
   if (mode === 'fly') return 'Cámara libre';

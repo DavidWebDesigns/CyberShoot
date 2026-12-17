@@ -31,8 +31,8 @@
 - **Recoger (fase 6):** con algo al alcance que se cambia con E, un aviso abajo al centro "E · CAMBIAR RIFLE POR ESCOPETA", con un borde del color del arma del piso; sobre una caja de munición sin arma principal, "MUNICIÓN · PRIMERO RECOGE UN ARMA PRINCIPAL". Al recoger, un aviso corto: "RECOGISTE RIFLE", "ESCOPETA · DEJASTE RIFLE" o "+60 BALAS DE RIFLE". El color del aviso es `HUD_STYLE.pickup`.
 - Fogonazo, trazadoras, partículas de impacto en voxeles, retroceso de cámara
 - Sonidos generados con Web Audio (sin assets externos al principio). El audio se activa con el primer toque, clic o tecla (los navegadores, sobre todo en celular, lo exigen). Hoy (fase 5): pasos en 3D, hitmarker y golpe al recibir daño (`client/audio/`, volúmenes en `AUDIO_STYLE` de `client/render/style.ts`).
-- **Minimapa** (PC: arriba a la izquierda; Móvil: icono que se abre al tocarlo). Muestra tu posición, la zona y los aliados; nunca los enemigos.
-- **Pausa:** si el mouse sale de la pantalla (Esc libera el Pointer Lock) se abre el menú con Ajustes y "Volver al juego". El juego sigue corriendo detrás (es multijugador).
+- **Minimapa** (`client/hud/minimap.ts`; PC: arriba a la izquierda, fijo; Móvil: icono que se abre y se cierra al tocarlo). Muestra el plano alrededor tuyo girado hacia donde miras (paredes y agua a la altura de tus pies, `MINIMAP_RANGE_M` 45 m del centro al borde, 140 m en Último en pie), tu posición, la colina o la zona (y el próximo círculo) y los aliados; nunca los enemigos.
+- **Pausa** (`client/menu/pause.ts`): si el mouse sale de la pantalla (Esc libera el Pointer Lock), o con el engranaje en Móvil, se abre el menú con "Volver al juego", Ajustes, el código y el link de la sala con quiénes están, y "Salir al menú". Al crear una sala sale este mismo panel como "SALA CREADA". El juego sigue corriendo detrás (es multijugador).
 
 ## Música y sonido ambiente
 - **Música:** synthwave / electrónica oscura, solo en el **menú, la sala de espera y la pantalla final** (durante la partida distrae y tapa los pasos). Pistas con licencia libre para uso comercial (por ejemplo, de autores que publican con licencia CC0 o CC-BY, citando al autor en los créditos) o generada con Web Audio. Nunca música con derechos de autor sin licencia.
@@ -50,12 +50,16 @@ El juego se juega igual de bien en computador y en celular (navegador). Ambos ju
 ### Modo de dispositivo
 - Al abrir el juego se **detecta solo** (pantalla táctil + tamaño de pantalla) y se elige **PC** o **Móvil**.
 - En **Ajustes → Dispositivo** se puede forzar: `Automático` / `PC (teclado y mouse)` / `Móvil (táctil)`. Se guarda en el navegador.
+- Cómo se detecta (`client/device/device.ts`): hay toques, el puntero principal es el dedo (o el navegador dice ser de un celular) y el lado corto de la pantalla mide hasta `MOBILE_MAX_SHORT_SIDE_PX`. Un portátil con pantalla táctil y mouse sigue siendo PC. En Móvil el teclado también funciona, por si se conecta uno.
 
 ### Modo Móvil
 **Pantalla completa y orientación:**
-- Al tocar "Jugar" (o "Unirse") el juego entra en **pantalla completa** (Fullscreen API) y bloquea la orientación **horizontal** (`screen.orientation.lock('landscape')`).
-- Si el celular está en vertical, se muestra un aviso "Gira tu teléfono" con una animación simple.
-- **Limitación de iPhone:** Safari en iPhone no deja poner una página en pantalla completa de verdad. La solución es que el juego sea una **PWA** (archivo `manifest.json` con `"display": "fullscreen"`): el jugador toca "Compartir → Agregar a pantalla de inicio" y el juego abre a pantalla completa como una app. El juego muestra esa instrucción la primera vez en iPhone. En Android funciona directo.
+- Al tocar "Jugar" (o "Unirse") el juego entra en **pantalla completa** (Fullscreen API) y bloquea la orientación **horizontal** (`screen.orientation.lock('landscape')`); también al volver de la pausa, por si se salió (`client/device/screen.ts`).
+- **Todo está diseñado con el teléfono acostado**, desde **640 × 270 px**: es lo que deja libre un celular común con las barras del navegador puestas. Parado no hay diseño: un aviso **"Gira tu teléfono"** tapa toda la pantalla (menú, pausa, ajustes y partida), con un botón **GIRAR Y PANTALLA COMPLETA** que en Android gira la pantalla solo, aunque el giro automático esté apagado, y una ayuda por si no gira (en iPhone, apagar el bloqueo de orientación).
+- Mientras el juego no esté en pantalla completa y el navegador lo permita, el menú y la pausa muestran el botón **PANTALLA COMPLETA**. Si el jugador se sale en plena partida, el siguiente toque la vuelve a pedir.
+- El lienzo y la interfaz siguen el tamaño real de la página (`fitScreen` en `client/main.ts`): se reacomodan al girar y al esconderse las barras del navegador.
+- **Campo de visión:** un celular acostado es mucho más ancho que un monitor (hasta 2.5 a 1). Pasado 16:9 (`FOV_REF_ASPECT`) la imagen se acerca y conserva lo que se ve hacia los lados, para que los enemigos no salgan diminutos (`mobileFov` en `client/device/screen.ts`).
+- **Limitación de iPhone:** Safari en iPhone no deja poner una página en pantalla completa de verdad. La solución es que el juego sea una **PWA** (archivo `manifest.json` con `"display": "fullscreen"`): el jugador toca "Compartir → Agregar a pantalla de inicio" y el juego abre a pantalla completa como una app. El juego muestra esa instrucción la primera vez en iPhone. En Android funciona directo. **Por la red local (HTTP con la IP del PC)** el navegador no considera segura la página: la pantalla completa, el bloqueo del giro y la vibración siguen disponibles, pero no el menú de compartir, el portapapeles moderno ni la instalación de la PWA en Android (queda un acceso directo que abre el navegador). En el link público (HTTPS) sí están.
 - Evitar gestos del navegador: `touch-action: none`, sin zoom con dos dedos, sin "jalar para recargar", y respetar las muescas de la pantalla (`env(safe-area-inset-*)`).
 
 **Controles táctiles (diseño estándar de shooters móviles, como CoD Mobile o PUBG Mobile):**
@@ -63,60 +67,61 @@ El juego se juega igual de bien en computador y en celular (navegador). Ambos ju
 - **Mitad derecha:** arrastrar el dedo para **apuntar** (cámara).
 - **Botón de disparo grande** a la derecha; se puede arrastrar sobre él para apuntar mientras disparas. Segundo botón de disparo pequeño a la izquierda (opcional).
 - Botones secundarios alrededor del pulgar derecho: **saltar, agacharse, recargar, mira/zoom** (francotirador).
-- Arriba: **visión nocturna** (V), **cambiar arma** (tocando el icono del arma), **marcador** (Tab).
-- Botón **"Recoger"** que aparece solo cuando hay un arma cerca.
-- Botones de mínimo **56 px** de área táctil, con vibración corta al tocar (`navigator.vibrate`, donde exista).
+- Arriba: **gestos**, **ajustes**, **marcador** (Tab) y **visión nocturna** (V).
+- **Granada:** un toque corto cambia de tipo; dejarlo apretado (`TOUCH_GRENADE_HOLD_S`) la prepara, muestra el arco y, sin soltar, arrastrar apunta; al soltar se lanza. **Arma:** tocar el icono la cambia. **Mira/zoom:** tocar la pone y la quita.
+- Botón **"Recoger"** que aparece solo cuando hay un arma cerca, con lo que se cambia ("CAMBIAR RIFLE POR ESCOPETA").
+- Botones de combate de mínimo **56 px** (los iconos de arriba, 44 px), con vibración corta al tocar (`navigator.vibrate`, donde exista).
 
 **Distribución de pantalla en Móvil (prioridad: que el juego ocupe casi toda la pantalla):**
-- **Translucidez:** todos los botones al **35 % de opacidad** en reposo y 70 % mientras se tocan; solo contorno fino y un icono, sin fondos sólidos. El joystick izquierdo es **invisible** hasta que pones el pulgar (solo aparece un círculo tenue donde tocas). La opacidad se ajusta en Ajustes (20–80 %).
-- **El centro siempre libre:** ningún botón ni texto en el **60 % central** de la pantalla, donde está la mira y la acción. Todo va pegado a los bordes y esquinas.
+- **Translucidez:** todos los botones al **50 % de opacidad** en reposo y 70 % mientras se tocan: contorno fino, un icono y un fondo oscuro tenue que los separa de las paredes claras (más tenues o sin fondo se pierden). El joystick izquierdo es **invisible** hasta que pones el pulgar (solo aparece un círculo tenue donde tocas). La opacidad se ajusta en Ajustes (20–80 %).
+- **El centro siempre libre:** ningún botón ni texto fijo en el **60 % central** de la pantalla, donde está la mira y la acción: un círculo alrededor de la mira con el 60 % del alto (`TOUCH_FREE_CENTER`). Todo va pegado a los bordes y esquinas.
 - **Esquinas, según dónde caen los pulgares en horizontal:**
 
 ```
 ┌───────────────────────────────────────────────────────────┐
-│ [vida/munición]      kill feed (3 líneas)   [☺][⚙][Tab][V]│
-│                                                           │
-│                                                           │
-│                                                           │
+│ [vida]                reloj y puntos      [☺][⚙][Tab][V]  │
+│ [arma y munición]   kill feed (2–3 líneas)                │
+│ [mapa]                                                    │
+│                                    [botiq] [RECOG] [mira] │
 │                         +  (mira)                         │
-│                                                           │
-│ (zona del joystick:   [botiquín] [granada]  [recargar]    │
-│  invisible, aparece                  [agach] [saltar]     │
-│  donde pones el pulgar)       [arma]     ( DISPARO )      │
+│                                    [granada][agach][salt] │
+│ (zona del joystick:                                       │
+│  invisible, aparece                                       │
+│  donde pones el pulgar)        [recargar] [arma] (DISPARO)│
 └───────────────────────────────────────────────────────────┘
 ```
 
   - **Abajo a la izquierda:** zona del joystick flotante (todo el cuarto inferior izquierdo, sin nada dibujado).
-  - **Abajo a la derecha:** botón de disparo (el único grande, ~80 px) y en arco a su alrededor saltar, agacharse, recargar, **granada** y **botiquín** (~56 px, con un número de cuántos te quedan; el de botiquín solo aparece si tienes uno), al alcance del pulgar sin moverlo mucho.
-  - **Abajo al centro-derecha:** icono del arma actual (tocar = cambiar arma).
-  - **Arriba a la derecha:** botones pequeños de uso ocasional: gestos, visión nocturna, marcador y ajustes.
-  - **Arriba a la izquierda:** vida y munición en barras finas.
-  - **Arriba al centro:** kill feed corto y, en Último en pie, cuenta regresiva de la zona y jugadores vivos.
-  - El botón **"Recoger"** aparece solo cuando hay un arma cerca, encima del botón de disparo.
-  - Los botones de mira/zoom y disparo izquierdo solo aparecen si el arma o los ajustes los usan.
+  - **Abajo a la derecha:** el botón de disparo en la esquina (el único grande, 80 px) y a su lado **arma** (tocar = cambiar) y **recargar**; encima, **saltar**, **agacharse** y **granada**. Son dos filas fijas, no un muro de botones.
+  - **Tercera fila, solo cuando sirve:** **mira/zoom** (si el arma la usa), **RECOGER** (con un arma cerca) y **botiquín** (si tienes uno). La granada y el botiquín llevan el número de los que quedan.
+  - **Arriba a la derecha:** iconos de uso ocasional (`TOUCH_ICON_PX`): gestos, ajustes, marcador y visión nocturna.
+  - **Arriba a la izquierda:** vida y munición en barras finas, y debajo el icono del minimapa.
+  - **Arriba al centro:** reloj y puntos, con el kill feed debajo; en Último en pie, jugadores vivos y la cuenta de la zona. Va centrado en el hueco que dejan la vida y los iconos. La meta de la partida está en el marcador.
+  - El disparo izquierdo solo aparece si se activa en Ajustes.
 - **Información que se esconde sola:** el kill feed y los avisos se desvanecen a los 4 s; el minimapa es un icono que se abre al tocarlo, no está fijo en pantalla.
-- **Se adapta al tamaño:** posiciones en porcentajes de la pantalla + márgenes de las muescas (`safe-area`), para que funcione igual en celulares pequeños, grandes y tablets.
-- **Ayudas para táctil** (activables en ajustes): asistencia de puntería suave (la mira frena un poco sobre los enemigos) y **disparo automático** opcional cuando la mira está sobre un enemigo.
+- **Se adapta al tamaño:** los botones van pegados a las esquinas + márgenes de las muescas (`safe-area`), y `client/input/touchLayout.ts` decide cuánto caben: desde 280 px de alto entran a tamaño completo, y el tamaño pedido en Ajustes se recorta a lo que deja el alto y el centro libre. Igual en celulares pequeños, grandes y tablets.
+- **Ayudas para táctil** (activables en ajustes, `client/input/aimAssist.ts`): asistencia de puntería suave (la mira frena un poco sobre los enemigos: a menos de `AIM_ASSIST_CONE_DEG` el giro baja hasta la mitad; nunca mueve la mira sola; de fábrica, encendida) y **disparo automático** opcional cuando la mira está sobre un enemigo (de fábrica, apagado). Ninguna funciona a través de paredes ni del humo.
 
 **Interfaz en Móvil:**
-- Textos y barras más grandes; marcador a pantalla completa con botón de cerrar.
-- Kill feed más corto (3 líneas) para no tapar la pantalla.
-- Menús con botones grandes y una columna, pensados para el pulgar.
+- Ningún texto de la partida por debajo de 12 px, placas más opacas para leerlas al sol; marcador a pantalla completa con botón de cerrar.
+- Kill feed más corto: 3 líneas, 2 si hay poco alto.
+- **Menú principal en dos columnas y sin desplazarse:** a la izquierda nombre y color (y el soldado girando, si cabe); a la derecha los modos con su nombre corto (`shortName` en `shared/modes.ts`) y una línea que explica el elegido; abajo, CREAR PARTIDA, el código y UNIRSE. Ajustes y Pantalla completa, en la cabecera. No abre el teclado solo.
+- **Pausa** en dos columnas (botones · sala) y **Ajustes** con las pestañas a la izquierda, para que las opciones tengan todo el alto.
 
 **Rendimiento en Móvil (preset de gráficos "Bajo" por defecto):**
-- Distancia de visión de 100 m (en PC 200 m), resolución interna al 75 %, sin sombras, sin postproceso de visión nocturna pesado (solo el cambio de color en el shader).
+- Distancia de visión de 100 m (en PC 200 m), resolución interna al 75 %, sin sombras, sin reflejos en el piso mojado y el agua, sin postproceso de visión nocturna pesado (solo el cambio de color en el shader). Los tres presets están en `GRAPHICS_PRESETS` de `client/render/style.ts`. La única sombra del juego es la mancha de contacto bajo los personajes (`client/render/contactShadow.ts`): la luz del mundo va horneada por voxel.
 - Objetivo: **60 FPS en un celular de gama media** (30 FPS mínimo aceptable).
 
 ### Menú de Ajustes (PC y Móvil)
-Se abre desde el menú principal y con **Esc** (PC) o el botón de engranaje (Móvil) durante la partida. Todo se guarda en el navegador.
+Se abre desde el menú principal y con **Esc** (PC) o el botón de engranaje (Móvil) durante la partida, desde la pausa. Todo se guarda en el navegador (`client/settings/`: valores, rangos y validación en `settings.ts`, teclas en `keys.ts`, la pantalla en `settingsMenu.ts`) y se aplica al momento; cada sección tiene un botón para volver a los valores de fábrica.
 
 | Sección | Opciones |
 |---|---|
 | Dispositivo | Automático / PC / Móvil |
-| Controles | Cambiar teclas (PC), sensibilidad (mouse y táctil por separado), invertir eje vertical, sensibilidad con zoom, asistencia de puntería y disparo automático (Móvil), tamaño y opacidad de los botones (Móvil) |
-| Gráficos | Calidad Baja / Media / Alta (distancia de visión, sombras, resolución interna), campo de visión (FOV) 70–110, mostrar FPS |
-| Audio | Volumen general, efectos, música, ambiente, interfaz |
-| Gestos | Elegir los 8 gestos de la rueda y los 4 favoritos (teclas 5–8) |
-| Interfaz | Color de la mira, tamaño del HUD, modo daltónico (cambia el naranja/azul por otra pareja de colores) |
+| Controles | Cambiar teclas (PC), sensibilidad (mouse y táctil por separado), invertir eje vertical, sensibilidad con zoom, asistencia de puntería y disparo automático (Móvil), segundo botón de disparo a la izquierda, botón de mira con todas las armas, vibración, tamaño y opacidad de los botones (Móvil) |
+| Gráficos | Calidad Automática (Baja en Móvil, Alta en PC) / Baja / Media / Alta (distancia de visión, sombras, reflejos, resolución interna), campo de visión (FOV) 70–110, mostrar FPS |
+| Audio | Volumen general, efectos, música, ambiente, interfaz (la música y el ambiente llegan con la fase 14; el valor ya queda guardado) |
+| Gestos | Elegir los 8 gestos de la rueda y los 4 favoritos (teclas 5–8) (los gestos llegan con la fase 13; la elección ya queda guardada) |
+| Interfaz | Color de la mira, tamaño del HUD, modo daltónico (cambia el azul/naranja de los equipos por violeta/amarillo, también en los nombres) |
 
 **Mejora posterior:** editor para mover los botones táctiles a gusto.

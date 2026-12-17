@@ -7,6 +7,13 @@
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
     <meta name="theme-color" content="#07040f" />
+    <!-- En iPhone no hay pantalla completa en la página: agregada a la pantalla de inicio, sí. -->
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Cybershoot" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1 15 8 8 15 1 8Z' fill='%2307040f' stroke='%2300e5ff' stroke-width='1.5'/%3E%3C/svg%3E"
@@ -19,6 +26,7 @@
         height: 100%;
         overflow: hidden;
         background: #07040f;
+        font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
       }
       #app,
       #app canvas {
@@ -1502,10 +1510,6 @@
       #room-players li.me[title]::after {
         content: '(tú) ★';
       }
-      .room-hint {
-        font-size: 11px;
-        color: var(--hud-dim);
-      }
       .name-tag {
         position: absolute;
         left: 0;
@@ -1520,6 +1524,8 @@
         display: none;
       }
     </style>
+    <link rel="stylesheet" href="./styles/menus.css" />
+    <link rel="stylesheet" href="./styles/touch.css" />
   </head>
   <body>
     <div id="app"></div>
@@ -1538,21 +1544,11 @@
       <div id="place"></div>
       <div id="player"></div>
       <div id="net-stats" class="dim"></div>
-      <div id="room-card" class="plate" hidden>
-        <div class="room-row"><span>SALA</span><b id="room-code"></b><span id="room-mode"></span></div>
-        <div class="room-link">
-          <input id="room-link" readonly aria-label="Link de la sala" />
-          <button id="copy-link" class="btn small" type="button">COPIAR LINK</button>
-          <button id="share-link" class="btn small" type="button" hidden>COMPARTIR</button>
-        </div>
-        <ul id="room-players"></ul>
-        <div class="room-hint">Esc suelta el mouse para usar estos botones · clic en el juego para volver</div>
-        <button id="leave-room" class="btn small" type="button">SALIR AL MENÚ</button>
-      </div>
     </div>
     <div id="world-layer" class="hud-layer"></div>
     <div id="name-tags" class="hud-layer"></div>
     <div id="scope" hidden></div>
+    <div id="minimap" hidden><canvas></canvas></div>
     <div id="crosshair" data-tone="normal"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="dot"></i></div>
     <div id="hitmarker" data-kind="body"><i></i><i></i><i></i><i></i></div>
     <div id="vitals" class="plate">
@@ -1599,7 +1595,28 @@
     <div id="spectator" class="plate" hidden>
       <span>ESPECTADOR · SIGUIENDO A</span>
       <b class="spectator-name"></b>
-      <small>CLIC O ESPACIO: SIGUIENTE</small>
+      <small id="spectator-hint">CLIC O ESPACIO: SIGUIENTE</small>
+    </div>
+    <!-- Controles táctiles: la distribución está en styles/touch.css y los gestos en input/touch.ts. -->
+    <div id="touch" hidden>
+      <div class="touch-pad">
+        <button type="button" tabindex="-1" data-touch="fire" aria-label="Disparar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16V9.5C9 6 10.5 3.5 12 2c1.5 1.5 3 4 3 7.5V16zM9 16h6v5H9z" /></svg></button>
+        <button type="button" tabindex="-1" data-touch="fireLeft" aria-label="Disparar (izquierda)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16V9.5C9 6 10.5 3.5 12 2c1.5 1.5 3 4 3 7.5V16zM9 16h6v5H9z" /></svg></button>
+        <button type="button" tabindex="-1" data-touch="aim" aria-label="Mira" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" /><path d="M12 2v6M12 16v6M2 12h6M16 12h6" /></svg></button>
+        <button type="button" tabindex="-1" data-touch="weapon" aria-label="Cambiar de arma"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="w-pistol"><path d="M3 8h17v4h-9l-1 7H5.5L7 12H3z" /></g><g class="w-smg"><path d="M3 9h14v4h-3v6h-3v-6H9l-1 4H5l1-4H3zM17 11h4.5" /></g><g class="w-rifle"><path d="M1.5 9.5H6L7 8h9v2h6.5M1.5 9.5V14l4-1.5h2L6.5 17H9l1-4.5h1.5l1 4.5H15l-1-4.5h3V10" /></g><g class="w-shotgun"><path d="M1.5 10.5l5-1h16v2H7L6 13l-4.5 2zM12 11.5V14h6v-2.5" /></g><g class="w-sniper"><path d="M1.5 11L6 10h16.5M1.5 11v4l5-2h2l-1 3.5H10l1-3.5h3.5v-3M8 10V7h7v3" /></g></svg></button>
+        <button type="button" tabindex="-1" data-touch="jump" aria-label="Saltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l6-6 6 6M6 18l6-6 6 6" /></svg></button>
+        <button type="button" tabindex="-1" data-touch="crouch" aria-label="Agacharse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5l6 6 6-6M5 18h14" /></svg></button>
+        <button type="button" tabindex="-1" data-touch="reload" aria-label="Recargar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 3.5V8h-4.5" /></svg></button>
+        <button type="button" tabindex="-1" data-touch="pickup" aria-label="Recoger" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M4 14v6h16v-6" /></svg></button>
+        <button type="button" tabindex="-1" data-touch="grenade" aria-label="Granada: tocar cambia de tipo, mantener y soltar la lanza" class="empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 8V4.5h5V8M14.5 5.5l4 2.5" /><circle cx="12" cy="14.5" r="6.5" /><text x="12" y="17.7"></text></svg><b>0</b></button>
+        <button type="button" tabindex="-1" data-touch="medkit" aria-label="Usar botiquín" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16v12H4zM9 7.5v-3h6v3M12 10.5v6M9 13.5h6" /></svg><b>0</b></button>
+        <button type="button" tabindex="-1" data-touch="emotes" aria-label="Gestos"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M9 9.5v.5M15 9.5v.5M8 14c1 1.6 2.4 2.5 4 2.5s3-.9 4-2.5" /></svg></button>
+        <button type="button" tabindex="-1" data-touch="settings" aria-label="Pausa y ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2.2" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2" /></svg></button>
+        <button type="button" tabindex="-1" data-touch="scoreboard" aria-label="Marcador"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-8h5v8M9.5 20V5h5v15M15 20v-6h5v6" /></svg></button>
+        <button type="button" tabindex="-1" data-touch="nightVision" aria-label="Visión nocturna"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z" /><circle cx="12" cy="12" r="2.6" /></svg></button>
+        <button type="button" tabindex="-1" data-touch="map" aria-label="Minimapa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14" /></svg></button>
+      </div>
+      <div id="touch-stick" hidden><i></i></div>
     </div>
     <div id="match-end" hidden>
       <div class="plate">
@@ -1616,6 +1633,7 @@
       </div>
     </div>
     <div id="scoreboard" class="plate" hidden>
+      <button id="score-close" class="btn small score-close" type="button">CERRAR</button>
       <div class="score-title">MARCADOR</div>
       <table>
         <thead>
@@ -1639,17 +1657,18 @@
     <div id="fx-blind" class="fx"></div>
     <div id="help">
       <span data-mode="player"
-        ><kbd>Clic</kbd> capturar mouse (si no se puede, la cámara sigue al mouse igual) · <kbd>Esc</kbd> soltar · <kbd>WASD</kbd> mover ·
-        <kbd>Espacio</kbd> saltar · <kbd>Ctrl</kbd>/<kbd>C</kbd> agacharse · <kbd>Shift</kbd> caminar</span
+        ><kbd>Clic</kbd> capturar mouse (si no se puede, la cámara sigue al mouse igual) · <kbd>Esc</kbd> pausa y ajustes ·
+        <kbd data-key="moveForward">W</kbd><kbd data-key="moveLeft">A</kbd><kbd data-key="moveBack">S</kbd><kbd data-key="moveRight">D</kbd> mover · <kbd data-key="jump">Espacio</kbd> saltar ·
+        <kbd data-key="crouch">Ctrl</kbd> agacharse · <kbd data-key="walk">Shift</kbd> caminar</span
       ><span data-mode="player"
-        ><kbd>Clic izq.</kbd> disparar · <kbd>Clic der.</kbd> apuntar · <kbd>R</kbd> recargar · <kbd>1</kbd>/<kbd>2</kbd>/rueda cambiar arma ·
-        <kbd>V</kbd> visión nocturna · <kbd>Tab</kbd> marcador</span
+        ><kbd>Clic izq.</kbd> disparar · <kbd>Clic der.</kbd> apuntar · <kbd data-key="reload">R</kbd> recargar ·
+        <kbd data-key="weaponPrimary">1</kbd>/<kbd data-key="weaponSecondary">2</kbd>/rueda cambiar arma · <kbd data-key="nightVision">V</kbd> visión nocturna · <kbd data-key="scoreboard">Tab</kbd> marcador</span
       ><span data-mode="player"
-        >Pasar por encima recoge un arma (si no tienes principal), la munición y las granadas · <kbd>E</kbd> cambiar tu arma por la del piso o
+        >Pasar por encima recoge un arma (si no tienes principal), la munición y las granadas · <kbd data-key="pickup">E</kbd> cambiar tu arma por la del piso o
         recoger un botiquín<span data-practice> · <kbd>P</kbd> siguiente lugar</span></span
       ><span data-mode="player"
-        ><kbd>G</kbd> tipo de granada · mantener <kbd>Q</kbd> preparar (arco y radio), soltar para lanzar · con <kbd>Clic der.</kbd> sale
-        corta · <kbd>H</kbd> botiquín</span
+        ><kbd data-key="grenadeNext">G</kbd> tipo de granada · mantener <kbd data-key="grenadeThrow">Q</kbd> preparar (arco y radio), soltar para lanzar · con <kbd>Clic der.</kbd> sale
+        corta · <kbd data-key="medkit">H</kbd> botiquín</span
       ><span data-mode="fly" hidden
         ><kbd>WASD</kbd> volar · <kbd>Espacio</kbd>/<kbd>Ctrl</kbd> subir/bajar · <kbd>Shift</kbd> rápido · <kbd>P</kbd> siguiente lugar</span
       ><span data-dev hidden><kbd>F</kbd> cámara libre / jugador</span>
@@ -1657,8 +1676,14 @@
     <div id="loading">GENERANDO MAPA…</div>
     <div id="menu" hidden>
       <div class="menu-panel">
-        <div class="menu-title">CYBERSHOOT</div>
-        <div class="menu-sub">SHOOTER CYBERPUNK · MULTIJUGADOR</div>
+        <div class="menu-head">
+          <div class="menu-title">CYBERSHOOT</div>
+          <div class="menu-sub">SHOOTER CYBERPUNK · MULTIJUGADOR</div>
+          <div class="menu-tools">
+            <button class="btn small fullscreen-btn" type="button">PANTALLA COMPLETA</button>
+            <button id="open-settings-touch" class="btn small" type="button">AJUSTES</button>
+          </div>
+        </div>
         <div class="menu-body">
           <div class="menu-form">
             <label for="name-input">TU NOMBRE</label>
@@ -1672,19 +1697,57 @@
           </div>
           <div id="preview" aria-hidden="true"></div>
         </div>
-        <div class="menu-label">MODO DE LA PARTIDA</div>
-        <div id="mode-picker" role="radiogroup" aria-label="Modo de la partida"></div>
-        <div id="menu-actions">
-          <button id="enter-room" class="btn primary" type="button" hidden></button>
-          <button id="create-room" class="btn primary" type="button">CREAR PARTIDA</button>
-          <div class="join-row">
-            <input id="join-code" type="text" maxlength="6" placeholder="CÓDIGO" autocomplete="off" spellcheck="false" aria-label="Código de sala" />
-            <button id="join-room" class="btn" type="button">UNIRSE</button>
+        <div class="menu-play">
+          <div class="menu-label">MODO DE LA PARTIDA</div>
+          <div id="mode-picker" role="radiogroup" aria-label="Modo de la partida"></div>
+          <div id="mode-note" class="note mode-note"></div>
+          <div id="menu-actions">
+            <button id="enter-room" class="btn primary" type="button" hidden></button>
+            <button id="create-room" class="btn primary" type="button">CREAR PARTIDA</button>
+            <div class="join-row">
+              <input id="join-code" type="text" maxlength="6" placeholder="CÓDIGO" autocomplete="off" spellcheck="false" aria-label="Código de sala" />
+              <button id="join-room" class="btn" type="button">UNIRSE</button>
+            </div>
+            <button id="open-settings" class="btn" type="button">AJUSTES</button>
+          </div>
+          <div id="menu-error" role="alert" hidden></div>
+          <div id="menu-status" class="note"></div>
+        </div>
+      </div>
+    </div>
+    <div id="pause" class="overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+      <div class="menu-panel pause-panel with-room">
+        <div>
+          <h2 id="pause-title" class="pause-title">PAUSA</h2>
+          <div class="note">La partida sigue mientras tanto.</div>
+          <div class="pause-actions">
+            <button id="pause-resume" class="btn primary" type="button">VOLVER AL JUEGO</button>
+            <button id="pause-settings" class="btn" type="button">AJUSTES</button>
+            <button class="btn fullscreen-btn" type="button">PANTALLA COMPLETA</button>
           </div>
         </div>
-        <div id="menu-error" role="alert" hidden></div>
-        <div id="menu-status" class="note"></div>
+        <div id="room-card" class="plate" hidden>
+          <div class="room-row"><span>SALA</span><b id="room-code"></b><span id="room-mode"></span></div>
+          <div class="room-link">
+            <input id="room-link" readonly aria-label="Link de la sala" />
+            <button id="copy-link" class="btn small" type="button">COPIAR LINK</button>
+            <button id="share-link" class="btn small" type="button" hidden>COMPARTIR</button>
+          </div>
+          <ul id="room-players"></ul>
+          <button id="leave-room" class="btn small" type="button">SALIR AL MENÚ</button>
+        </div>
       </div>
+    </div>
+    <div id="settings" class="overlay" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden></div>
+    <div id="ios-tip" role="status" hidden>
+      <span>Para jugar sin las barras del navegador: <b>Compartir → Agregar a pantalla de inicio</b>, y abre Cybershoot desde ahí.</span>
+      <button class="btn small" type="button">ENTENDIDO</button>
+    </div>
+    <div id="rotate" role="status">
+      <i aria-hidden="true"></i>
+      <div>GIRA TU TELÉFONO<small>Cybershoot se juega con el teléfono acostado.</small></div>
+      <button class="btn primary fullscreen-btn" type="button">GIRAR Y PANTALLA COMPLETA</button>
+      <small id="rotate-help">¿No gira? Activa el giro automático en los ajustes rápidos del teléfono.</small>
     </div>
     <script type="module" src="./main.ts"></script>
   </body>

@@ -36,6 +36,8 @@ export interface StatusHudState {
   /** Humo en la cámara (0–1). */
   smoke: number;
   warnings: readonly GrenadeWarning[];
+  /** Nombre de la tecla de cada acción (se cambian en Ajustes). */
+  keys: { grenadeThrow: string; grenadeNext: string; medkit: string };
 }
 
 export class StatusHud {
@@ -72,7 +74,7 @@ export class StatusHud {
 
     // Granadas y botiquines que lleva.
     this.gear.hidden = !s.alive;
-    const key = `${s.grenades.join(',')}|${s.selected}|${s.preparing}|${s.medkits}`;
+    const key = `${s.grenades.join(',')}|${s.selected}|${s.preparing}|${s.medkits}|${s.keys.grenadeNext}|${s.keys.grenadeThrow}|${s.keys.medkit}`;
     if (key !== this.gearKey) {
       this.gearKey = key;
       this.gearGrenades.replaceChildren();
@@ -90,8 +92,8 @@ export class StatusHud {
       if (s.grenades.length === 0) this.gearGrenades.textContent = 'SIN GRANADAS';
       const name = s.selected ? GRENADES[s.selected].name.toUpperCase() : '';
       this.gear.dataset['preparing'] = String(s.preparing);
-      this.gear.querySelector('.gear-name')!.textContent = s.preparing ? `${name} · SUELTA Q` : name ? `${name} · G CAMBIA · Q LANZA` : 'G · Q';
-      this.gearMedkits.textContent = `✚ ${s.medkits}/${MEDKIT_MAX_CARRY} · H`;
+      this.gear.querySelector('.gear-name')!.textContent = s.preparing ? `${name} · SUELTA ${s.keys.grenadeThrow}` : name ? `${name} · ${s.keys.grenadeNext} CAMBIA · ${s.keys.grenadeThrow} LANZA` : 'GRANADAS';
+      this.gearMedkits.textContent = `✚ ${s.medkits}/${MEDKIT_MAX_CARRY} · ${s.keys.medkit}`;
       this.gearMedkits.dataset['empty'] = String(s.medkits === 0);
     }
 

@@ -1,13 +1,20 @@
 import type { DamageCause } from '@cybershoot/shared/combat';
+import { MOBILE_FEED_LINES, MOBILE_NOTICE_S } from '@cybershoot/shared/constants';
 import { GRENADES, isGrenadeId, WEAPONS } from '@cybershoot/shared/weapons';
 
 // Kill feed (docs/modos.md → Marcador): arriba a la derecha, "asesino [causa] víctima" con el
 // color de cada jugador e icono de headshot. Las bajas donde participas se destacan. Cada línea
 // dura unos segundos y se desvanece. Los nombres van siempre como texto, nunca como HTML.
 
-const ENTRY_S = 5;
 const FADE_S = 0.6;
-const MAX_ENTRIES = 5;
+
+/** Cuántas líneas caben y cuánto duran: en celular son menos y más cortas. */
+export interface FeedLimits {
+  lines: number;
+  seconds: number;
+}
+export const FEED_PC: FeedLimits = { lines: 5, seconds: 5 };
+export const FEED_MOBILE: FeedLimits = { lines: MOBILE_FEED_LINES, seconds: MOBILE_NOTICE_S };
 
 export interface FeedPlayer {
   name: string;
@@ -35,6 +42,8 @@ export function causeLabel(cause: DamageCause): string {
 export class KillFeed {
   private readonly lines: { element: HTMLElement; ageS: number }[] = [];
 
+  limits: FeedLimits = FEED_PC;
+
   constructor(private readonly root: HTMLElement) {}
 
   add(entry: FeedEntry): void {
@@ -56,19 +65,19 @@ export class KillFeed {
     line.appendChild(this.name(entry.victim));
     this.root.appendChild(line);
     this.lines.push({ element: line, ageS: 0 });
-    while (this.lines.length > MAX_ENTRIES) this.lines.shift()!.element.remove();
+    while (this.lines.length > this.limits.lines) this.lines.shift()!.element.remove();
   }
 
   update(dt: number): void {
     for (let i = this.lines.length - 1; i >= 0; i--) {
       const line = this.lines[i]!;
       line.ageS += dt;
-      if (line.ageS >= ENTRY_S) {
+      if (line.ageS >= this.limits.seconds) {
         line.element.remove();
         this.lines.splice(i, 1);
         continue;
       }
-      line.element.style.opacity = String(Math.min(1, (ENTRY_S - line.ageS) / FADE_S));
+      line.element.style.opacity = String(Math.min(1, (this.limits.seconds - line.ageS) / FADE_S));
     }
   }
 

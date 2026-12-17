@@ -1,3 +1,4 @@
+import { normalizeCode } from '../settings/keys';
 import type { ButtonAction, InputSource, LookDelta, MoveAxes } from './actions';
 
 // Entrada de PC: teclado + mouse. El teclado funciona siempre que la página tenga el foco.
@@ -9,45 +10,15 @@ import type { ButtonAction, InputSource, LookDelta, MoveAxes } from './actions';
 // poder dar la vuelta entera. Esc deja de seguirlo; cada clic vuelve a intentar capturarlo.
 // Se usa `event.code`, que es la posición física de la tecla: WASD queda igual en teclados en
 // español, inglés o francés.
+// Las teclas se eligen en Ajustes → Controles (client/settings/keys.ts).
 //
-// Agacharse va en Ctrl y también en C: fuera de pantalla completa el navegador se reserva
-// Ctrl+W (cerrar pestaña) y Ctrl+D, así que C es la alternativa segura mientras se camina.
-//
-// Granadas: G elige el tipo y mantener Q prepara (se ve el arco); al soltar Q se lanza, y con el
-// clic derecho apretado sale corta y suave. H usa un botiquín.
-
-const KEY_BINDINGS: Readonly<Record<string, ButtonAction>> = {
-  KeyW: 'moveForward',
-  ArrowUp: 'moveForward',
-  KeyS: 'moveBack',
-  ArrowDown: 'moveBack',
-  KeyA: 'moveLeft',
-  ArrowLeft: 'moveLeft',
-  KeyD: 'moveRight',
-  ArrowRight: 'moveRight',
-  Space: 'jump',
-  ControlLeft: 'crouch',
-  ControlRight: 'crouch',
-  KeyC: 'crouch',
-  ShiftLeft: 'walk',
-  ShiftRight: 'walk',
-  KeyR: 'reload',
-  Digit1: 'weaponPrimary',
-  Digit2: 'weaponSecondary',
-  KeyV: 'nightVision',
-  Tab: 'scoreboard',
-  KeyE: 'pickup',
-  KeyG: 'grenadeNext',
-  KeyQ: 'grenadeThrow',
-  KeyH: 'medkit',
-  KeyP: 'nextPlace',
-  KeyF: 'toggleFly',
-};
+// Granadas: una tecla elige el tipo y mantener la de lanzar prepara (se ve el arco); al soltarla
+// se lanza, y con el clic derecho apretado sale corta y suave.
 
 /** Botones del mouse: 0 = izquierdo, 2 = derecho. */
 const MOUSE_BINDINGS: Readonly<Record<number, ButtonAction>> = { 0: 'fire', 2: 'aim' };
 
-/** Radianes por píxel de mouse (el ajuste de sensibilidad llega con el menú de ajustes). */
+/** Radianes por píxel de mouse con la sensibilidad en 1. */
 const MOUSE_SENSITIVITY = 0.0022;
 /** Sin captura del mouse: franja de cada borde (fracción del ancho) donde la cámara sigue girando. */
 export const EDGE_TURN_MARGIN = 0.1;
@@ -86,42 +57,45 @@ export class KeyboardMouseInput implements InputSource {
   /** Posición del cursor en el ancho de la ventana (0 a 1), o null si está fuera. */
   private cursorX: number | null = null;
   private lastLookAt = performance.now();
+  private keys = new Map<string, ButtonAction>();
+  private sensitivity = 1;
+  private pitchSign = 1;
+  /** En modo táctil el mouse no captura ni apunta: los toques son de los controles táctiles. */
+  mouseEnabled = true;
+  /** Hay un menú abierto: las teclas (Tab, Espacio…) son para moverse por él. */
+  blocked = false;
+  /** El jugador soltó el mouse (Esc o cambiar de ventana) mientras miraba con él. */
+  onRelease: (() => void) | null = null;
 
   constructor(private readonly target: HTMLElement) {
     window.addEventListener('keydown', (event) => {
-      if (event.code === 'Escape' && this.following) this.setFollowing(false);
-      // Escribiendo en el menú, las teclas son del campo de texto.
-      if (isTypingTarget(event.target)) return;
-      const action = KEY_BINDINGS[event.code];
+      if (event.code === 'Escape' && this.following) this.release();
+      // En los menús (y escribiendo en un campo de texto) las teclas son de la página.
+      if (this.blocked || isTypingTarget(event.target)) return;
+      const action = this.keys.get(normalizeCode(event.code));
       if (!action) return;
       event.preventDefault();
       this.press(action);
     });
     window.addEventListener('keyup', (event) => {
-      const action = KEY_BINDINGS[event.code];
+      const action = this.keys.get(normalizeCode(event.code));
       if (action) this.down.delete(action);
     });
     // Al perder el foco no llegan los keyup: soltar todo para que la cámara no siga sola.
     window.addEventListener('blur', () => {
       this.down.clear();
-      this.setFollowing(false);
+      if (this.following) this.release();
     });
 
     target.addEventListener('mousedown', (event) => {
+      if (!this.mouseEnabled) return;
       const action = MOUSE_BINDINGS[event.button];
       // Con el mouse capturado, o siguiéndolo, los clics son del juego.
       if (this.pointerLocked || this.following) {
         if (action) this.press(action);
       }
       if (this.pointerLocked || event.button !== 0) return;
-      // Clic izquierdo sin captura: (re)intentar capturar. Si el navegador se niega, la cámara
-      // sigue al mouse igual. requestPointerLock devuelve una promesa en los navegadores nuevos.
-      try {
-        const request = target.requestPointerLock() as Promise<void> | undefined;
-        request?.catch(() => this.setFollowing(true));
-      } catch {
-        this.setFollowing(true);
-      }
+      this.capture();
     });
     window.addEventListener('mouseup', (event) => {
       const action = MOUSE_BINDINGS[event.button];
@@ -135,6 +109,7 @@ export class KeyboardMouseInput implements InputSource {
         // Al soltar el mouse (Esc) no queda el gatillo apretado.
         this.down.delete('fire');
         this.down.delete('aim');
+        this.onRelease?.();
       }
     });
     // Clic derecho apunta: sin menú contextual sobre el juego.
@@ -150,11 +125,44 @@ export class KeyboardMouseInput implements InputSource {
     document.addEventListener('mousemove', (event) => {
       this.cursorX = event.clientX / Math.max(1, window.innerWidth);
       if (!this.pointerLocked && !this.following) return;
-      this.look.yaw += event.movementX * MOUSE_SENSITIVITY;
-      this.look.pitch -= event.movementY * MOUSE_SENSITIVITY;
+      this.look.yaw += event.movementX * MOUSE_SENSITIVITY * this.sensitivity;
+      this.look.pitch -= event.movementY * MOUSE_SENSITIVITY * this.sensitivity * this.pitchSign;
     });
     // El cursor salió de la ventana: no hay borde que seguir.
     document.documentElement.addEventListener('mouseleave', () => (this.cursorX = null));
+  }
+
+  /** Teclas y sensibilidad de Ajustes. */
+  configure(options: { keys: Map<string, ButtonAction>; sensitivity: number; invertY: boolean }): void {
+    this.keys = options.keys;
+    this.sensitivity = options.sensitivity;
+    this.pitchSign = options.invertY ? -1 : 1;
+    this.down.clear();
+  }
+
+  /**
+   * Captura el mouse (necesita un clic del jugador). Si el navegador se niega, la cámara sigue al
+   * mouse igual. requestPointerLock devuelve una promesa en los navegadores nuevos.
+   */
+  capture(): void {
+    if (!this.mouseEnabled || this.pointerLocked) return;
+    try {
+      const request = this.target.requestPointerLock() as Promise<void> | undefined;
+      request?.catch(() => this.setFollowing(true));
+    } catch {
+      this.setFollowing(true);
+    }
+  }
+
+  /** Deja de mirar con el mouse sin avisar (al salir al menú o abrir la pausa). */
+  letGo(): void {
+    this.setFollowing(false);
+    if (this.pointerLocked) document.exitPointerLock();
+  }
+
+  private release(): void {
+    this.setFollowing(false);
+    this.onRelease?.();
   }
 
   /** Cómo se está mirando con el mouse (para avisos en el HUD). */

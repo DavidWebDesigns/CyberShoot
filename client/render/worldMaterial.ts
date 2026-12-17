@@ -195,8 +195,10 @@ void main() {
   vec3 base = mix(uWaterDeep, uWaterShallow, 0.25 + 0.5 * ripple) * (uAmbientColor * ambient + light * 0.6);
   // Reflejo falso: el cielo cerca del horizonte y la luz de los neones, cortados por las ondas.
   float streak = smoothstep(0.42, 0.85, ripple);
-  vec3 reflection = uSkyHorizon * fres * 0.9 * ambient + light * (0.25 + 0.75 * streak) * uWaterReflect * 0.45;
-  vec3 color = base + reflection;
+  vec3 color = base;
+#ifdef REFLECTIONS
+  color += uSkyHorizon * fres * 0.9 * ambient + light * (0.25 + 0.75 * streak) * uWaterReflect * 0.45;
+#endif
   if (uNv > 0.0) {
     float nv = luma(color) * uNvGain + nvIlluminator(vViewDist) * (0.25 + 0.35 * ripple);
     color = mix(color, vec3(nv), uNv);
@@ -292,6 +294,7 @@ void main() {
   float ao = mix(1.0 - uAoStrength, 1.0, vAo);
   vec3 color = albedo * (uAmbientColor * vLight.a * shade + light * mix(0.7, 1.0, shade)) * ao;
 
+#ifdef REFLECTIONS
   // Piso mojado: charcos que reflejan la luz de los neones (reflejo falso).
   float wet = params.z;
   if (wet > 0.0 && vFace == 2) {
@@ -302,6 +305,7 @@ void main() {
     vec3 reflection = (light * 0.55 + uSkyHorizon * 0.35 * vLight.a) * (0.25 + 0.75 * fres) * shimmer;
     color = mix(color, color * 0.55 + reflection * uWetReflect, puddle * wet);
   }
+#endif
 
   // Grid holográfico tenue (solo pisos y paredes técnicas).
   if (pattern == P_GRID) {
@@ -331,6 +335,10 @@ export interface WorldMaterials {
   update(timeSeconds: number): void;
   /** Último en pie: el borde de la zona (m); null = sin zona (todo se ve normal). */
   setZone(circle: ZoneCircle | null): void;
+  /** Distancia de visión (Ajustes → Gráficos): hasta dónde llega la niebla. */
+  setViewDistance(viewDistanceM: number): void;
+  /** Reflejos falsos del piso mojado y del agua (con los gráficos en Baja van apagados). */
+  setReflections(on: boolean): void;
 }
 
 /** Sin zona: un radio tan grande que nada queda afuera. */
@@ -407,7 +415,7 @@ export function createWorldMaterials(theme: WorldTheme, viewDistanceM: number, s
 
   const make = (defines: Record<string, string>, extra: Partial<ShaderMaterial> = {}): ShaderMaterial =>
     Object.assign(
-      new ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { ...common }, defines }),
+      new ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { ...common }, defines: { ...defines, REFLECTIONS: '' } }),
       extra,
     );
 
@@ -425,6 +433,18 @@ export function createWorldMaterials(theme: WorldTheme, viewDistanceM: number, s
     setZone(circle) {
       (common['uZoneCenter']!.value as Vector2).set(circle?.x ?? 0, circle?.z ?? 0);
       common['uZoneRadius']!.value = circle ? circle.r : NO_ZONE_RADIUS;
+    },
+    setViewDistance(viewDistanceM) {
+      common['uFogStart']!.value = theme.fog.start * viewDistanceM;
+      common['uFogEnd']!.value = theme.fog.end * viewDistanceM;
+    },
+    setReflections(on) {
+      for (const material of [solid, cutout, water]) {
+        if ('REFLECTIONS' in material.defines === on) continue;
+        if (on) material.defines['REFLECTIONS'] = '';
+        else delete material.defines['REFLECTIONS'];
+        material.needsUpdate = true;
+      }
     },
   };
 }

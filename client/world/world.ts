@@ -66,6 +66,12 @@ export class VoxelWorld {
     this.send({ type: 'init', mapId });
   }
 
+  /** Cambia la distancia de visión (Ajustes → Gráficos): se vuelve a decidir qué chunks cargar. */
+  setViewDistance(viewDistanceM: number): void {
+    this.viewDistanceM = viewDistanceM;
+    this.lastPlanPos.set(Infinity, 0, 0);
+  }
+
   get ready(): boolean {
     return this.info !== null;
   }

@@ -143,7 +143,7 @@ Sistema genérico en `shared/status.ts`: cada jugador tiene una lista de estados
 
 - **Dónde:** puntos fijos del mapa (`medkitPoints`), muchos **escondidos o en lugares de riesgo**: sótano oscuro, túnel del pozo, debajo del puente, techos, fondo de contenedores, lo alto de la torre y salas del subnivel. Al empezar la partida se activa una parte al azar (`MEDKITS_ACTIVE`).
 - **Cómo se ven:** caja low poly clara con una **cruz de neón verde azulada** (`#2FD3B0`) que late suave; flota sobre una base hexagonal como las armas, para reconocerla de lejos. (No usar la cruz roja: es un emblema protegido.)
-- **Cómo se usan:** se recogen con E (máximo **2** guardados) y se usan con **H** (celular, fase 12: botón de botiquín al lado del de granada).
+- **Cómo se usan:** se recogen con E (máximo **2** guardados) y se usan con **H** (celular: botón de botiquín al lado del de granada, que aparece solo si llevas uno).
   - Usarlo toma **2 s**: el arma baja, se ve una barra de progreso y no puedes disparar ni lanzar; moverte va al 50 % (la animación del personaje, `use_medkit`, llega en la fase 13). Disparar o lanzar una granada lo cancela.
   - Si recibes un golpe (bala, explosión, caída) durante esos 2 s, se interrumpe y **no se gasta**. El daño del veneno o del fuego no lo interrumpe: así sirve para curarse de ellos.
   - No se usa si no hace falta (vida llena y sin estados que quitar).

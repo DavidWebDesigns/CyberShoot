@@ -1,0 +1,832 @@
+/*
+ * Modo táctil (docs/hud-movil-ajustes.md → Modo Móvil). El cliente pone `body.touch` cuando el
+ * dispositivo es un celular o una tablet (o así está en Ajustes → Dispositivo).
+ *
+ * Todo está pensado con el teléfono acostado y el navegador comiéndose parte del alto: desde
+ * 640 × 270 px. Parado no hay diseño: el aviso "Gira tu teléfono" (menus.css) tapa la pantalla.
+ * client/input/touchLayout.ts decide el tamaño de los botones (--touch-scale) y su margen.
+ */
+
+html,
+body {
+  overscroll-behavior: none;
+}
+body.touch {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --s: var(--touch-scale, 1);
+  --e: var(--touch-edge, 14px);
+  /* Iconos de los menús, arriba: más pequeños que los del combate. */
+  --i: calc(44px * min(var(--s), 1.15));
+  --ig: calc(6px * min(var(--s), 1.15));
+  /* Lo que ocupan la vida (izquierda) y los cuatro iconos (derecha): reloj y kill feed van en medio. */
+  --hud-left: calc(var(--safe-l) + var(--e) + 164px);
+  --hud-right: calc(var(--safe-r) + var(--e) + 4 * var(--i) + 3 * var(--ig) + 6px);
+  --hud-center-x: min(50%, calc(50% + (var(--hud-left) - var(--hud-right)) / 2));
+  --hud-center-w: calc(100vw - var(--hud-left) - var(--hud-right));
+  /* En una pantalla pequeña y al sol, las placas necesitan más fondo para leerse. */
+  --hud-plate: rgba(7, 10, 24, 0.72);
+  --hud-dim: #b4c0de;
+}
+/* El lienzo sigue a lo que se ve, con las barras del navegador puestas o escondidas. */
+body.touch #app {
+  position: fixed;
+  inset: 0;
+}
+
+/* ── Botones ── */
+#touch {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+  --b: calc(56px * var(--s));
+  --f: calc(80px * var(--s));
+  --g: calc(8px * var(--s));
+  --step: calc(var(--b) + var(--g));
+}
+#touch[hidden],
+#touch [hidden],
+body.in-menu #touch,
+body:not(.touch) #touch {
+  display: none;
+}
+.touch-pad {
+  position: absolute;
+  inset: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+  pointer-events: none;
+}
+#touch button {
+  position: absolute;
+  box-sizing: border-box;
+  width: var(--b);
+  height: var(--b);
+  padding: 0;
+  color: #fff;
+  background: rgba(7, 10, 24, 0.45);
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+  opacity: var(--touch-rest, 0.5);
+  pointer-events: auto;
+  touch-action: none;
+}
+#touch button:is(.on, .active) {
+  opacity: max(0.7, var(--touch-rest, 0.5) + 0.2);
+}
+#touch button.active {
+  color: var(--hud-accent);
+}
+#touch button > svg {
+  display: block;
+  width: 56%;
+  height: 56%;
+  margin: auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+#touch button > b {
+  position: absolute;
+  right: -2px;
+  top: -4px;
+  min-width: 14px;
+  padding: 1px 3px;
+  font: 700 12px/1.1 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  text-shadow:
+    0 0 2px #000,
+    0 0 2px #000;
+  pointer-events: none;
+}
+/* Fila del disparo: [recargar] [arma] (DISPARO) */
+#touch [data-touch='fire'] {
+  right: var(--e);
+  bottom: var(--e);
+  width: var(--f);
+  height: var(--f);
+}
+#touch [data-touch='weapon'] {
+  right: calc(var(--e) + var(--f) + var(--g));
+  bottom: var(--e);
+}
+#touch [data-touch='weapon'] > svg {
+  width: 72%;
+  height: 72%;
+}
+#touch [data-touch='weapon'] > svg > g {
+  display: none;
+}
+#touch [data-weapon='pistol'] > svg > .w-pistol,
+#touch [data-weapon='smg'] > svg > .w-smg,
+#touch [data-weapon='rifle'] > svg > .w-rifle,
+#touch [data-weapon='shotgun'] > svg > .w-shotgun,
+#touch [data-weapon='sniper'] > svg > .w-sniper {
+  display: inline;
+}
+#touch [data-touch='reload'] {
+  right: calc(var(--e) + var(--f) + var(--g) + var(--step));
+  bottom: var(--e);
+}
+/* Segunda fila: [granada] [agacharse] [saltar] */
+#touch :is([data-touch='jump'], [data-touch='crouch'], [data-touch='grenade']) {
+  right: var(--e);
+  bottom: calc(var(--e) + var(--f) + var(--g));
+}
+#touch [data-touch='crouch'] {
+  right: calc(var(--e) + var(--step));
+}
+/* Tercera fila, solo cuando sirven: [botiquín] [RECOGER] [mira] */
+#touch :is([data-touch='aim'], [data-touch='pickup'], [data-touch='medkit']) {
+  right: var(--e);
+  bottom: calc(var(--e) + var(--f) + var(--g) + var(--step));
+}
+#touch [data-touch='pickup'] {
+  right: calc(var(--e) + var(--step));
+  color: var(--hud-accent);
+  opacity: max(0.7, var(--touch-rest, 0.5));
+}
+#touch [data-touch='grenade'] {
+  right: calc(var(--e) + 2 * var(--step));
+  color: var(--c, #fff);
+}
+#touch [data-touch='grenade'].empty {
+  color: #fff;
+  opacity: calc(var(--touch-rest, 0.5) * 0.6);
+}
+#touch [data-touch='grenade'] text {
+  font: 700 9px ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  fill: currentColor;
+  stroke: none;
+  text-anchor: middle;
+}
+#touch [data-touch='medkit'] {
+  right: calc(var(--e) + 2 * var(--step));
+  color: #5cff9a;
+}
+/* Arriba a la derecha: [gestos] [ajustes] [marcador] [visión nocturna] */
+#touch :is([data-touch='nightVision'], [data-touch='scoreboard'], [data-touch='settings'], [data-touch='emotes'], [data-touch='map']) {
+  width: var(--i);
+  height: var(--i);
+}
+#touch :is([data-touch='nightVision'], [data-touch='scoreboard'], [data-touch='settings'], [data-touch='emotes']) {
+  right: var(--e);
+  top: var(--e);
+}
+#touch [data-touch='scoreboard'] {
+  right: calc(var(--e) + var(--i) + var(--ig));
+}
+#touch [data-touch='settings'] {
+  right: calc(var(--e) + 2 * (var(--i) + var(--ig)));
+}
+#touch [data-touch='emotes'] {
+  right: calc(var(--e) + 3 * (var(--i) + var(--ig)));
+}
+/* Segundo disparo, en el borde izquierdo (opcional) */
+#touch [data-touch='fireLeft'] {
+  left: var(--e);
+  bottom: 26%;
+}
+/* Con el mapa abierto, baja a la esquina para no taparlo. */
+body.touch.map-open #touch [data-touch='fireLeft'] {
+  bottom: var(--e);
+}
+/* Muerto o mirando: solo quedan los iconos de arriba. */
+#touch.dead button:not([data-touch='settings'], [data-touch='scoreboard']) {
+  display: none;
+}
+/* Joystick flotante: no existe hasta que se apoya el pulgar. */
+#touch-stick {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: max(0.5, var(--touch-rest, 0.5));
+  pointer-events: none;
+}
+#touch-stick::before,
+#touch-stick i {
+  content: '';
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+#touch-stick::before {
+  inset: calc(var(--r) * -1);
+}
+#touch-stick i {
+  inset: calc(var(--r) * -0.42);
+  background: rgba(255, 255, 255, 0.18);
+}
+#touch-stick.walk::before {
+  border-style: dashed;
+}
+
+/* ── HUD en celular ── */
+body.touch:not(.in-menu) #hud > :not(#fps),
+body.touch #help,
+body.touch #gear,
+body.touch #pickup-prompt,
+body.touch #nv-label {
+  display: none;
+}
+body.touch #hud {
+  left: 50%;
+  top: auto;
+  bottom: calc(var(--safe-b) + 4px);
+  transform: translateX(-50%);
+}
+body.touch.in-menu #hud {
+  display: none;
+}
+/* Vida y munición: arriba a la izquierda, en barras finas. */
+body.touch #vitals {
+  left: calc(var(--safe-l) + var(--e));
+  top: calc(var(--safe-t) + var(--e));
+  bottom: auto;
+  width: 160px;
+  padding: 3px 10px 1px;
+  box-sizing: border-box;
+}
+body.touch #vitals .hud-row {
+  margin: 0 0 2px;
+}
+body.touch #vitals .hud-row:nth-of-type(3) {
+  display: none;
+}
+body.touch #hp-value {
+  font-size: 20px;
+  line-height: 1.1;
+}
+body.touch .bar {
+  margin-bottom: 4px;
+}
+body.touch .bar i {
+  height: 5px;
+}
+body.touch .bar.nv i {
+  height: 3px;
+}
+body.touch:not(.in-menu) #weapon {
+  display: flex;
+}
+body.touch #weapon {
+  left: calc(var(--safe-l) + var(--e));
+  right: auto;
+  top: calc(var(--safe-t) + var(--e) + 50px);
+  bottom: auto;
+  justify-content: space-between;
+  align-items: baseline;
+  box-sizing: border-box;
+  width: 160px;
+  min-width: 0;
+  padding: 1px 10px 2px;
+  text-align: left;
+}
+body.touch #weapon-name {
+  overflow: hidden;
+  font-size: 12px;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body.touch .ammo {
+  flex: none;
+}
+body.touch #ammo-mag {
+  font-size: 22px;
+}
+/* Minimapa: un icono que se abre al tocarlo. */
+body.touch #minimap {
+  left: calc(var(--safe-l) + var(--e));
+  top: calc(var(--safe-t) + var(--e) + 88px);
+  width: 140px;
+  height: 140px;
+  zoom: 1;
+}
+body.touch #minimap:not(.open) {
+  display: none;
+}
+#touch [data-touch='map'] {
+  left: var(--e);
+  top: calc(var(--e) + 88px);
+}
+body.map-open #touch [data-touch='map'] {
+  width: 140px;
+  height: 140px;
+  border-radius: 8px;
+  opacity: 0.35;
+}
+body.map-open #touch [data-touch='map'] > svg {
+  display: none;
+}
+/* Arriba al centro: reloj o cuenta de la zona, y debajo el kill feed. */
+body.touch :is(#match-hud, #zone-hud, #kill-feed) {
+  left: var(--hud-center-x);
+  right: auto;
+  transform: translateX(-50%);
+}
+body.touch #match-hud {
+  top: calc(var(--safe-t) + 6px);
+  max-width: var(--hud-center-w);
+  box-sizing: border-box;
+  gap: 10px;
+  padding: 2px 12px 3px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+body.touch .match-clock {
+  font-size: 20px;
+}
+body.touch .match-side {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.touch .match-pips {
+  font-size: 12px;
+}
+/* La meta está en el marcador: aquí solo quitaría sitio. */
+body.touch .match-goal {
+  display: none;
+}
+body.touch #kill-feed {
+  top: calc(var(--safe-t) + 40px);
+  align-items: center;
+  gap: 2px;
+}
+/* El marcador de las rondas (con los vivos de cada lado) es más alto. */
+body.touch:has(#match-hud .match-pips:not([hidden])) #kill-feed {
+  top: calc(var(--safe-t) + 56px);
+}
+body.touch.royale-mode #kill-feed {
+  top: calc(var(--safe-t) + 68px);
+}
+body.touch .feed-line {
+  gap: 7px;
+  padding: 0 9px;
+  font-size: 13px;
+  line-height: 18px;
+}
+@media (max-height: 330px) {
+  /* Con las barras del navegador puestas hay poco alto: solo las dos últimas bajas. */
+  body.touch .feed-line:nth-last-child(n + 3) {
+    display: none;
+  }
+}
+body.touch .feed-cause {
+  font-size: 12px;
+  letter-spacing: 0;
+}
+body.touch .feed-name {
+  max-width: 96px;
+}
+body.touch #zone-hud {
+  top: calc(var(--safe-t) + 6px);
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: var(--hud-center-w);
+  padding: 2px 10px 3px;
+}
+body.touch #zone-hud .zone-info {
+  display: none;
+}
+body.touch #zone-hud .zone-guide {
+  letter-spacing: 0;
+  margin-top: 1px;
+  padding-top: 1px;
+}
+body.touch #hill-hud {
+  left: calc(var(--safe-l) + var(--e) + 52px);
+  top: calc(var(--safe-t) + var(--e) + 88px);
+  transform: none;
+  min-width: 0;
+  padding: 2px 10px 3px;
+  letter-spacing: 0.02em;
+}
+body.touch.map-open #hill-hud {
+  left: calc(var(--safe-l) + var(--e) + 148px);
+}
+body.touch .hill-info {
+  font-size: 12px;
+  flex-direction: column;
+  gap: 0;
+  text-align: center;
+}
+/* Abajo al centro: estados alterados, avisos y protección al reaparecer. */
+body.touch #status-icons {
+  top: auto;
+  bottom: calc(var(--safe-b) + 22px);
+  left: 42%;
+  gap: 4px;
+}
+body.touch .status-icon {
+  padding: 2px 7px;
+  letter-spacing: 0.04em;
+}
+body.touch #hint {
+  bottom: calc(var(--safe-b) + 50px);
+  left: 42%;
+  letter-spacing: 0.06em;
+}
+body.touch #protected {
+  top: auto;
+  bottom: calc(var(--safe-b) + 50px);
+  left: 42%;
+}
+body.touch #medkit-bar {
+  bottom: 24%;
+  width: 180px;
+}
+body.touch #spectator {
+  bottom: calc(var(--safe-b) + 22px);
+}
+body.touch .name-tag {
+  font-size: 12px;
+}
+body.touch :is(#round-banner.small .round-subtitle, #spectator small) {
+  font-size: 12px;
+}
+body.touch #round-banner {
+  top: 26%;
+  max-width: 60vw;
+  padding: 6px 20px 8px;
+}
+body.touch #round-banner .round-title {
+  font-size: 24px;
+}
+/* Marcador y fin de partida: a pantalla completa, con su botón de cerrar. */
+#scoreboard .score-close {
+  display: none;
+}
+body.touch #scoreboard {
+  inset: 0;
+  transform: none;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: calc(var(--safe-t) + 10px) calc(var(--safe-r) + 16px) calc(var(--safe-b) + 10px) calc(var(--safe-l) + 16px);
+  overflow-y: auto;
+  clip-path: none;
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+body.touch #scoreboard .score-close {
+  position: sticky;
+  top: 0;
+  float: right;
+  display: block;
+  min-height: 48px;
+  margin: 0 0 4px 12px;
+  padding: 0 22px;
+}
+body.touch #scoreboard :is(th, td) {
+  padding: 5px 6px;
+}
+body.touch #match-end .plate {
+  max-height: 100vh;
+  max-height: 100dvh;
+  box-sizing: border-box;
+  padding: 6px 18px 0;
+  overflow-y: auto;
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+body.touch .end-title {
+  font-size: 24px;
+}
+body.touch .end-mvp {
+  margin: 4px 0;
+}
+body.touch #match-end :is(th, td) {
+  padding: 1px 8px;
+}
+/* Siempre a la vista, aunque la tabla sea larga. */
+body.touch .end-countdown {
+  position: sticky;
+  bottom: 0;
+  margin-top: 4px;
+  padding: 5px 0 7px;
+  background: #070a18;
+}
+@media (max-height: 330px) {
+  body.touch .end-title {
+    font-size: 20px;
+    line-height: 1.2;
+  }
+  body.touch .end-subtitle {
+    display: none;
+  }
+  body.touch .end-mvp {
+    margin: 2px 0;
+  }
+}
+
+/*
+ * ── Menús en celular ──
+ * Acostado: todo el menú se ve de una vez, sin desplazarse, en dos columnas (quién eres · a qué
+ * juegas) y con los botones que importan abajo, al alcance de los pulgares.
+ */
+body.touch :is(#menu, .overlay) {
+  padding: max(8px, var(--safe-t)) max(12px, var(--safe-r)) max(8px, var(--safe-b)) max(12px, var(--safe-l));
+  box-sizing: border-box;
+  font-size: 14px;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+body.touch .menu-panel {
+  box-sizing: border-box;
+  padding: 8px 16px 10px;
+}
+body.touch .btn {
+  min-height: 46px;
+  padding: 4px 14px;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  touch-action: manipulation;
+}
+body.touch.offer-fullscreen .fullscreen-btn {
+  display: block;
+}
+body.touch .note {
+  font-size: 12px;
+}
+body.touch :is(#name-input, #join-code) {
+  min-height: 46px;
+  padding: 4px 12px;
+}
+body.touch #menu > .menu-panel {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 0.62fr) minmax(0, 1fr);
+  grid-template-areas: 'head head' 'form play';
+  gap: 6px 18px;
+  width: min(1000px, 100%);
+  height: 100%;
+  min-height: 248px;
+  max-height: 470px;
+}
+body.touch .menu-head {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+}
+body.touch .menu-title {
+  font-size: 22px;
+  line-height: 1.2;
+  letter-spacing: 0.22em;
+}
+body.touch :is(.menu-sub, #open-settings, .mode-full, .mode-option > span) {
+  display: none;
+}
+body.touch .menu-tools {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+body.touch .menu-tools .btn {
+  min-height: 38px;
+  font-size: 12px;
+}
+body.touch .menu-body {
+  display: contents;
+}
+body.touch .menu-form {
+  grid-area: form;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+body.touch .menu-form > label {
+  display: none;
+}
+body.touch .menu-label {
+  margin: 0 0 5px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+body.touch #name-input {
+  margin-bottom: 8px;
+}
+body.touch #palette {
+  flex: 1 1 100px;
+  max-height: 130px;
+  grid-auto-rows: minmax(30px, 1fr);
+  gap: 5px;
+}
+body.touch .swatch {
+  aspect-ratio: auto;
+  min-width: 0;
+}
+body.touch .custom-row {
+  margin-top: 8px;
+}
+body.touch .custom-btn {
+  min-height: 34px;
+  box-sizing: border-box;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+body.touch #preview {
+  display: none;
+}
+body.touch .menu-play {
+  grid-area: play;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 0;
+}
+body.touch .menu-play > .menu-label {
+  margin: 0;
+}
+body.touch #mode-picker {
+  flex: 1 1 148px;
+  max-height: 190px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: minmax(40px, 1fr);
+  gap: 6px;
+  margin: 0;
+}
+body.touch .mode-option {
+  place-content: center;
+  padding: 0 2px;
+  text-align: center;
+}
+body.touch .mode-option b {
+  font-size: clamp(11px, 1.75vw, 14px);
+  line-height: 1.2;
+  letter-spacing: 0;
+}
+body.touch .mode-short {
+  display: inline;
+}
+body.touch #mode-note {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body.touch #menu-actions {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 8px;
+  margin-top: auto;
+}
+body.touch #menu-actions > .btn {
+  grid-column: auto;
+  min-height: 50px;
+}
+body.touch .join-row {
+  grid-column: auto;
+  gap: 6px;
+}
+body.touch .join-row > * {
+  min-height: 50px;
+}
+body.touch #join-code {
+  padding: 4px 6px;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  text-align: center;
+}
+body.touch #join-room {
+  padding: 4px 10px;
+  letter-spacing: 0.02em;
+}
+/* Con un link, lo que importa es entrar a esa sala. */
+body.touch #menu.has-link .join-row {
+  display: none;
+}
+body.touch #menu-error {
+  margin: 0;
+  padding: 5px 10px;
+}
+body.touch #menu-status {
+  min-height: 0;
+  margin: 0;
+}
+body.touch #menu-status:empty {
+  display: none;
+}
+@media (max-height: 330px) {
+  body.touch .menu-play > .menu-label {
+    display: none;
+  }
+}
+@media (min-width: 800px) {
+  /* Cabe el soldado girando entre las dos columnas. */
+  body.touch #menu > .menu-panel {
+    grid-template-columns: minmax(0, 0.62fr) 120px minmax(0, 1fr);
+    grid-template-areas: 'head head head' 'form preview play';
+  }
+  body.touch #preview {
+    grid-area: preview;
+    display: block;
+    height: auto;
+  }
+}
+
+/* Ajustes: las pestañas al lado, para que las opciones tengan todo el alto. */
+body.touch .settings-panel {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / 168px minmax(0, 1fr) auto;
+  grid-template-areas: 'title reset close' 'tabs rows rows';
+  gap: 6px 14px;
+  width: 100%;
+  height: 100%;
+  padding: 8px 14px;
+}
+body.touch :is(.settings-head, .settings-foot) {
+  display: contents;
+}
+body.touch .settings-title {
+  grid-area: title;
+  align-self: center;
+  letter-spacing: 0.2em;
+}
+body.touch :is(.settings-head, .settings-foot) .btn {
+  grid-area: close;
+  min-height: 40px;
+  font-size: 12px;
+}
+body.touch .settings-foot .btn {
+  grid-area: reset;
+  justify-self: end;
+}
+body.touch .settings-foot .note {
+  display: none;
+}
+body.touch .settings-tabs {
+  grid-area: tabs;
+  flex-flow: column nowrap;
+  gap: 4px;
+  margin: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+  scrollbar-width: none;
+}
+body.touch .settings-rows {
+  grid-area: rows;
+}
+body.touch :is(.settings-tab, .settings-option, .key-btn, .settings-row select) {
+  min-height: 42px;
+  font-size: 13px;
+}
+/* Las seis pestañas a la vista aunque haya poco alto: se reparten la columna. */
+body.touch .settings-tabs .settings-tab {
+  flex: 1 1 46px;
+  min-height: 29px;
+  max-height: 46px;
+  padding: 2px 12px;
+  letter-spacing: 0.02em;
+}
+body.touch .settings-row {
+  min-height: 54px;
+}
+body.touch .settings-control input[type='range'] {
+  height: 46px;
+}
+body.touch .switch {
+  width: 60px;
+  height: 34px;
+}
+body.touch .switch::before {
+  width: 26px;
+  height: 26px;
+}
+body.touch .switch:checked::before {
+  transform: translateX(26px);
+}
+/* Pausa: los botones a la izquierda y la sala a la derecha. */
+body.touch .pause-panel.with-room {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 0 20px;
+  width: min(760px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+}
+body.touch .pause-panel.with-room:has(#room-card[hidden]) {
+  grid-template-columns: 1fr;
+  width: min(380px, 100%);
+}
+body.touch .pause-actions {
+  gap: 8px;
+  margin: 10px 0 0;
+}
+body.touch .pause-panel.with-room #room-card {
+  padding: 0 0 0 20px;
+  font-size: 14px;
+  border-top: none;
+  border-left: 1px solid rgba(216, 228, 255, 0.18);
+}
+body.touch #room-players {
+  max-height: clamp(60px, calc(100dvh - 210px), 168px);
+}

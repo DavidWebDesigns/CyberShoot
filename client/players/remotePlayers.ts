@@ -1,4 +1,4 @@
-import { BoxGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Vector3, type PerspectiveCamera } from 'three';
+import { BoxGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Vector3, type Material, type Mesh, type PerspectiveCamera } from 'three';
 import { BLOCK_OPAQUE } from '@cybershoot/shared/blocks';
 import { aimDirection } from '@cybershoot/shared/combat';
 import {
@@ -16,6 +16,7 @@ import { raycastVoxels } from '@cybershoot/shared/raycast';
 import { FootstepTracker, type StepSound } from '../audio/footsteps';
 import { RemoteTrack, ServerClock } from '../net/interpolation';
 import type { Character, CharacterFactory } from '../render/characters';
+import { createContactShadow, placeContactShadow } from '../render/contactShadow';
 import { ACTOR_LIGHT, AUDIO_STYLE, COMBAT_FEEL, NAME_TAG_STYLE, STATUS_STYLE } from '../render/style';
 import { inDarkZone } from '../world/darkness';
 
@@ -60,6 +61,8 @@ interface Avatar {
   hitFlashS: number;
   /** Silueta roja que se ve a través de las paredes (revelado por un sensor). */
   ghost: LineSegments;
+  /** Mancha oscura en el piso bajo los pies (gráficos en Media y Alta). */
+  shadow: Mesh;
 }
 
 // Silueta del revelado: cuerpo y cabeza en cajas de contorno, sin prueba de profundidad.
@@ -77,6 +80,8 @@ export interface RemoteEvents {
 
 export class RemotePlayers {
   readonly root = new Group();
+  /** Sombra de contacto bajo los pies (gráficos en Media y Alta). */
+  shadows = true;
   private readonly avatars = new Map<number, Avatar>();
   private readonly clock = new ServerClock();
   private localId = -1;
@@ -156,6 +161,7 @@ export class RemotePlayers {
       const root = avatar.character.root;
       avatar.pose = null;
       avatar.ghost.visible = false;
+      avatar.shadow.visible = false;
       if (!state || stale) {
         root.visible = false;
         avatar.tag.hidden = true;
@@ -177,6 +183,7 @@ export class RemotePlayers {
       avatar.dead = false;
       root.visible = true;
       root.position.set(state.x, state.y, state.z);
+      if (this.shadows) placeContactShadow(avatar.shadow, this.grid, state.x, state.y, state.z);
       if ((state.flags & PlayerFlag.revealed) !== 0) {
         avatar.ghost.visible = true;
         avatar.ghost.position.set(state.x, state.y, state.z);
@@ -304,6 +311,8 @@ export class RemotePlayers {
     ghost.renderOrder = 10;
     ghost.frustumCulled = false;
     this.root.add(ghost);
+    const shadow = createContactShadow();
+    this.root.add(shadow);
     const tag = document.createElement('div');
     tag.className = 'name-tag';
     tag.textContent = info.name; // siempre como texto, nunca como HTML
@@ -325,11 +334,13 @@ export class RemotePlayers {
       dead: false,
       hitFlashS: 0,
       ghost,
+      shadow,
     };
   }
 
   private removeAvatar(avatar: Avatar): void {
-    this.root.remove(avatar.ghost);
+    this.root.remove(avatar.ghost, avatar.shadow);
+    (avatar.shadow.material as Material).dispose();
     avatar.character.dispose();
     avatar.tag.remove();
   }
